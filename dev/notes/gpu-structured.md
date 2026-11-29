@@ -75,8 +75,13 @@ inputs would first need the float GPU kernel (see `gpu-floats.md`).
   frontiers of about 20–25 columns or wider. Typical banded inputs have hundreds to
   thousands of states per layer. A 200×200 matrix of bandwidth 4 takes 2 ms on one CPU
   thread, so launch overhead would dominate.
-* **Better first step (CPU).** Parallelise each layer over the CPU threads: partition
-  the states, expand into per-thread tables, then merge in a fixed order for
-  determinism. Revisit the GPU only if a real workload has wide frontiers.
+* **Better first step (CPU) — done (2026-11-29).** Layers of at least 4096 states are
+  expanded in parallel: chunks of states, contributions grouped by a hash of the
+  successor state, then per-group tables merged in chunk order, bitwise independent of
+  the thread count. On the M1 with 8 threads: bandwidth 10, 60 × 60 Float64 went from
+  1.16 s to 0.23 s (0.79 s on one thread); BigInt from 13.3 s to 5.1 s; bandwidth 8,
+  100 × 100 Float64 from 0.137 s to 0.048 s. The same grouping is the natural shape
+  for a GPU version (expand, group, merge per group), if a real workload with wide
+  frontiers ever needs one.
 * **Rough effort.** CPU threading takes about half a day. GPU sort plus reduce-by-key
   takes 2–3 days, with sort determinism and memory sizing as the main risks.

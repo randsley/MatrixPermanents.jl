@@ -278,6 +278,36 @@ end
             S = rand(rng, -2:2, 6, 11) .* (rand(rng, 6, 11) .< 0.4)
             @test permanent(S; method = :frontier) == ref_perm(big.(S))
         end
+        # Parallel layers. Bandwidth 8 gives layers of up to binomial(17, 8) = 24310
+        # states, above FRONTIER_PARALLEL_STATES. Exact results against dense Glynn;
+        # floats bitwise independent of the thread count.
+        Bp = banded(rng, 24, 8, r -> rand(r, -2:2))
+        refp = permanent(BigInt, Bp; method = :glynn)
+        @test permanent(BigInt, Bp; method = :frontier) == refp
+        @test permanent(BigInt, Bp; method = :frontier, threads = false) == refp
+        @test permanent(Bp .// 3; method = :frontier) == refp // big(3)^24
+        Gp = big.(Complex.(Bp, Bp .* rand(rng, -1:1, 24, 24)))
+        @test permanent(Gp; method = :frontier) == permanent(Gp; method = :glynn)
+        Fp = banded(rng, 24, 8, randn)
+        x1 = permanent(Fp; method = :frontier, threads = false)
+        @test permanent(Fp; method = :frontier, threads = true) === x1
+        @test x1 ≈ permanent(Fp; method = :glynn) rtol = 1e-9
+        Rp = banded(rng, 22, 7, r -> rand(r, -2:2))[1:16, :]                   # 16×22
+        @test permanent(BigInt, Rp; method = :frontier) == permanent(BigInt, Rp; method = :glynn)
+        # Either path forced for every layer (including layers of one state): identical
+        # exact results, and for floats bitwise thread-count invariance on each path.
+        for A in (big.(Bp), big.(Rp), Gp)
+            plan = MP._frontier_plan(A)
+            B = plan.transpose ? permutedims(A) : A
+            r0 = MP._frontier_dp(B, plan.order, false; parallel_states = typemax(Int))
+            @test MP._frontier_dp(B, plan.order, false; parallel_states = 1) == r0
+            @test MP._frontier_dp(B, plan.order, true; parallel_states = 1) == r0
+        end
+        planf = MP._frontier_plan(Fp)
+        Bf2 = planf.transpose ? permutedims(Fp) : Fp
+        y1 = MP._frontier_dp(Bf2, planf.order, false; parallel_states = 1)
+        @test MP._frontier_dp(Bf2, planf.order, true; parallel_states = 1) === y1
+        @test y1 ≈ x1 rtol = 1e-12
         # Accumulator tiers: Int128 (bound ≈ 2^78) and BigInt (bound ≈ 2^239 and beyond).
         B128 = banded(rng, 20, 2, r -> rand(r, 5:9))
         @test MP._select_exact(:frontier, B128, MP._magnitude_bound(B128), nothing)[3] == 128

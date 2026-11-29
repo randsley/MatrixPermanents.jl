@@ -43,6 +43,17 @@ const MOD_LANE_COST = 0.68
 # FRONTIER_BIGINT_COST. Measured with banded 40…100 × 40…100 and repeated-column
 # 24 × 24 matrices.
 const STRUCTURE_MIN_COST = 1.0e6
+
+# Frontier layers with at least FRONTIER_PARALLEL_STATES states are expanded in
+# parallel, with contributions grouped into 2^FRONTIER_BUCKETS_LOG2 hash groups. These
+# two are fixed (independent of the thread count), which keeps the result identical for
+# every thread count. The chunk size does not affect the result: about one wave of four
+# chunks per thread, clamped to FRONTIER_CHUNK_MIN…FRONTIER_CHUNK_MAX states. Measured on
+# banded 60…100 × 60…100 matrices of bandwidth 8–10.
+const FRONTIER_PARALLEL_STATES = 1 << 12
+const FRONTIER_BUCKETS_LOG2 = 6
+const FRONTIER_CHUNK_MIN = 1 << 9
+const FRONTIER_CHUNK_MAX = 1 << 12
 const MULTISET_DIGIT_COST = 2.0
 const FRONTIER_COST = 100.0
 const FRONTIER_SETUP_COST = 250.0

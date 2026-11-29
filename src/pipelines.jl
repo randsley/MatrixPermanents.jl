@@ -178,7 +178,7 @@ function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool) wh
     m, n = size(Aw)
     alg === :naive && return _naive(Aw)
     alg === :multiset && return _run_multiset(Aw, threads)
-    alg === :frontier && return _run_frontier(Aw)
+    alg === :frontier && return _run_frontier(Aw, threads)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(Aw)
         o = m == n ? nothing : _glynn_odd_factor(m, n)
@@ -329,7 +329,7 @@ function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool) whe
     m, n = size(A)
     alg === :naive && return _naive(A)
     alg === :multiset && return halving ? _run_multiset_glynn(A, threads) : _run_multiset(A, threads)
-    alg === :frontier && return _run_frontier(A)
+    alg === :frontier && return _run_frontier(A, threads)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(A)
         S = _pow2_scale(_gray_sum(D, v0, w, nbits, threads), n - 1)

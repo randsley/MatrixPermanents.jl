@@ -277,6 +277,19 @@ states live in a hash table (one per row), so a transition costs about 100 dense
 units; `:auto` charges it accordingly. Matrices with more than half their entries
 nonzero are not planned, since the frontier is then too wide to compete.
 
+Layers of at least 4096 states are expanded in parallel, with results independent of
+the thread count, including for floats. The states are cut into chunks of consecutive
+states. Each chunk expands its states on some thread and sorts its contributions,
+stably, into 64 groups by a hash of the successor state. Then each group's hash table
+absorbs its contributions, chunk by chunk, also in parallel. Every successor state is
+in one group and receives its terms in the order of a serial pass over the states. The
+next layer lists the group tables in group order. Only the serial/parallel switch and
+the number of groups affect the order of additions. Both are fixed constants, while
+the chunk size adapts to the layer and the thread count. On the M1 (8 threads) a
+bandwidth-10, 60 × 60 Float64 matrix (about 10^8 transitions) takes 0.23 s, against
+1.16 s for the earlier single-table version (0.79 s on one thread). With `BigInt`
+entries the gain is 2.6×, limited by allocation.
+
 ## GPUs: the multi-modular kernel on an accelerator
 
 The multi-modular kernel is a natural fit for GPUs: 32-bit integer arithmetic, no

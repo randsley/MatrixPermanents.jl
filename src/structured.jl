@@ -670,22 +670,204 @@ function _frontier_cost(A::Matrix)
     return isfinite(c) ? FRONTIER_SETUP_COST * length(A) + FRONTIER_COST * c : Inf
 end
 
-function _run_frontier(A::Matrix{T}) where {T}
+function _run_frontier(A::Matrix{T}, threads::Bool) where {T}
     plan = _frontier_plan(A)
     isfinite(plan.cost) ||
         throw(ArgumentError("method = :frontier supports at most 64 simultaneously open " *
                             "columns; this matrix needs more in every row order tried"))
-    return _frontier_dp(plan.transpose ? permutedims(A) : A, plan.order)
+    return _frontier_dp(plan.transpose ? permutedims(A) : A, plan.order, threads)
+end
+
+# One frontier layer: the states (keys[s], vals[s]) in their canonical order, the
+# current row's nonzeros as (slot bit, entry), and the closing mask R.
+struct FrontierRow{T}
+    bits::Vector{UInt64}
+    vals::Vector{T}
+    R::UInt64
+    square::Bool
+end
+
+# Successor of `mask` through entry e of the row, or `nothing` (column used, or a
+# closing column left unused in the square case).
+@inline function _frontier_next(mask::UInt64, bit::UInt64, R::UInt64, square::Bool)
+    iszero(mask & bit) || return nothing
+    nm = mask | bit
+    square && (nm & R) != R && return nothing
+    return nm & ~R
+end
+
+# Group of a successor state (Fibonacci hashing of the mask), 0-based.
+@inline _frontier_bucket(nm::UInt64) = Int((nm * 0x9e3779b97f4a7c15) >> (64 - FRONTIER_BUCKETS_LOG2))
+
+# Small layer: one hash table, states visited in order.
+function _frontier_layer_serial(keys::Vector{UInt64}, vals::Vector{T}, row::FrontierRow{T}) where {T}
+    nxt = Dict{UInt64, T}()
+    sizehint!(nxt, length(keys))
+    @inbounds for s in eachindex(keys)
+        mask = keys[s]
+        val = vals[s]
+        for e in eachindex(row.bits)
+            nm = _frontier_next(mask, row.bits[e], row.R, row.square)
+            nm === nothing && continue
+            nxt[nm] = get(nxt, nm, zero(T)) + val * row.vals[e]
+        end
+    end
+    return collect(Base.keys(nxt)), collect(Base.values(nxt))
+end
+
+# Reusable buffers of the parallel layers: one set of contribution buffers per wave
+# slot (raw and group-sorted keys and values, group offsets) and the group tables.
+struct FrontierWork{T}
+    ck::Vector{Vector{UInt64}}
+    cv::Vector{Vector{T}}
+    sk::Vector{Vector{UInt64}}
+    sv::Vector{Vector{T}}
+    off::Vector{Vector{Int}}
+    tables::Vector{Dict{UInt64, T}}
+end
+
+function FrontierWork{T}(slots::Int) where {T}
+    NB = 1 << FRONTIER_BUCKETS_LOG2
+    return FrontierWork{T}([UInt64[] for _ in 1:slots], [T[] for _ in 1:slots],
+                           [UInt64[] for _ in 1:slots], [T[] for _ in 1:slots],
+                           [zeros(Int, NB + 1) for _ in 1:slots],
+                           [Dict{UInt64, T}() for _ in 1:NB])
+end
+
+# States lo:hi of a large layer, expanded into slot x: the contributions, stably sorted
+# by group (group g occupies off[g+1]:off[g+2]-1 of sk/sv).
+function _frontier_chunk!(W::FrontierWork{T}, x::Int, keys::Vector{UInt64}, vals::Vector{T},
+                          row::FrontierRow{T}, lo::Int, hi::Int) where {T}
+    NB = 1 << FRONTIER_BUCKETS_LOG2
+    ck = W.ck[x]; cv = W.cv[x]; off = W.off[x]
+    cap = (hi - lo + 1) * length(row.bits)
+    length(ck) < cap && (resize!(ck, cap); resize!(cv, cap))
+    fill!(off, 0)
+    nc = 0
+    @inbounds for s in lo:hi
+        mask = keys[s]
+        val = vals[s]
+        for e in eachindex(row.bits)
+            nm = _frontier_next(mask, row.bits[e], row.R, row.square)
+            nm === nothing && continue
+            nc += 1
+            ck[nc] = nm
+            cv[nc] = val * row.vals[e]
+            off[_frontier_bucket(nm) + 2] += 1
+        end
+    end
+    off[1] = 1
+    @inbounds for g in 2:(NB + 1)
+        off[g] += off[g - 1]
+    end
+    sk = W.sk[x]; sv = W.sv[x]
+    length(sk) < nc && (resize!(sk, nc); resize!(sv, nc))
+    pos = off                                   # advance the starts, then restore them
+    @inbounds for y in 1:nc
+        g = _frontier_bucket(ck[y]) + 1
+        sk[pos[g]] = ck[y]
+        sv[pos[g]] = cv[y]
+        pos[g] += 1
+    end
+    @inbounds for g in (NB + 1):-1:2
+        off[g] = off[g - 1]
+    end
+    off[1] = 1
+    return nothing
 end
 
 """
-    _frontier_dp(A, order) -> per(A)
+    _frontier_layer_parallel(keys, vals, row, W, ntasks) -> (keys, vals)
+
+One large frontier layer on `ntasks` tasks. Chunks of consecutive source states are
+expanded in parallel, in waves of one chunk per buffer slot of `W` to bound memory.
+Each chunk's contributions are sorted stably into 2^FRONTIER_BUCKETS_LOG2 groups by a
+hash of the successor state. Then each group's table absorbs its contributions chunk
+by chunk. Every successor state therefore receives its terms in exactly the order of
+a serial pass over the states, and the next layer lists the groups' tables in group
+order. The result is independent of the thread count, bitwise, also for floats.
+"""
+function _frontier_layer_parallel(keys::Vector{UInt64}, vals::Vector{T}, row::FrontierRow{T},
+                                  W::FrontierWork{T}, ntasks::Int) where {T}
+    NB = 1 << FRONTIER_BUCKETS_LOG2
+    S = length(keys)
+    wave = length(W.ck)
+    chunk = clamp(cld(S, wave), FRONTIER_CHUNK_MIN, FRONTIER_CHUNK_MAX)
+    nchunk = cld(S, chunk)
+    for tab in W.tables
+        empty!(tab)
+    end
+    c0 = 1
+    while c0 <= nchunk
+        nw = min(wave, nchunk - c0 + 1)
+        cbase = c0 - 1                          # loop-local, so the closure does not box c0
+        _frontier_foreach(nw, ntasks) do x
+            c = cbase + x
+            _frontier_chunk!(W, x, keys, vals, row, (c - 1) * chunk + 1, min(S, c * chunk))
+        end
+        _frontier_foreach(NB, ntasks) do g
+            tab = W.tables[g]
+            for x in 1:nw
+                sk = W.sk[x]; sv = W.sv[x]; off = W.off[x]
+                @inbounds for y in off[g]:(off[g + 1] - 1)
+                    nm = sk[y]
+                    tab[nm] = get(tab, nm, zero(T)) + sv[y]
+                end
+            end
+        end
+        c0 += nw
+    end
+    start = Vector{Int}(undef, NB + 1)          # group g fills start[g]:start[g+1]-1
+    start[1] = 1
+    for g in 1:NB
+        start[g + 1] = start[g] + length(W.tables[g])
+    end
+    nk = Vector{UInt64}(undef, start[NB + 1] - 1)
+    nv = Vector{T}(undef, start[NB + 1] - 1)
+    _frontier_foreach(NB, ntasks) do g
+        y = start[g] - 1
+        @inbounds for (k, v) in W.tables[g]
+            y += 1
+            nk[y] = k
+            nv[y] = v
+        end
+    end
+    return nk, nv
+end
+
+# Run f(1), …, f(N) on up to ntasks tasks (any assignment: the callers' results do not
+# depend on it).
+function _frontier_foreach(f::F, N::Int, ntasks::Int) where {F}
+    nt = min(ntasks, N)
+    if nt <= 1
+        for x in 1:N
+            f(x)
+        end
+    else
+        tasks = Vector{Task}(undef, nt)
+        for t in 1:nt
+            tasks[t] = Threads.@spawn for x in t:nt:N
+                f(x)
+            end
+        end
+        foreach(wait, tasks)
+    end
+    return nothing
+end
+
+"""
+    _frontier_dp(A, order, threads; parallel_states = FRONTIER_PARALLEL_STATES) -> per(A)
 
 Row-by-row expansion of the permanent in the given row order, memoised on the set of
 used open columns (a bit mask over at most 64 slots, slots reused as columns close).
-Uses only ring operations, so it is exact in wrapping machine arithmetic.
+Uses only ring operations, so it is exact in wrapping machine arithmetic. Layers with
+at least `parallel_states` states are expanded in parallel (see
+`_frontier_layer_parallel`); the choice depends only on the layer size, so results are
+identical for every thread count. The keyword exists so that tests can force either
+path.
 """
-function _frontier_dp(A::Matrix{T}, order::Vector{Int}) where {T}
+function _frontier_dp(A::Matrix{T}, order::Vector{Int}, threads::Bool;
+                      parallel_states::Int = FRONTIER_PARALLEL_STATES) where {T}
     m, n = size(A)
     square = m == n
     rows = [Tuple{Int, T}[(j, A[i, j]) for j in 1:n if !iszero(A[i, j])] for i in order]
@@ -704,8 +886,10 @@ function _frontier_dp(A::Matrix{T}, order::Vector{Int}) where {T}
     end
     slot = zeros(Int, n)
     free = collect(63:-1:0)                    # pop! yields the lowest free slot
-    cur = Dict{UInt64, T}(UInt64(0) => one(T))
-    nxt = Dict{UInt64, T}()
+    keys = UInt64[0]
+    vals = T[one(T)]
+    ntasks = threads ? Threads.nthreads() : 1
+    work = nothing
     for t in 1:m
         for j in opening[t]
             slot[j] = pop!(free)
@@ -714,26 +898,21 @@ function _frontier_dp(A::Matrix{T}, order::Vector{Int}) where {T}
         for j in closing[t]
             R |= UInt64(1) << slot[j]
         end
-        empty!(nxt)
-        row = rows[t]
-        for (mask, val) in cur
-            for (j, a) in row
-                bit = UInt64(1) << slot[j]
-                iszero(mask & bit) || continue
-                nm = mask | bit
-                square && (nm & R) != R && continue
-                nm &= ~R
-                nxt[nm] = get(nxt, nm, zero(T)) + val * a
-            end
+        row = FrontierRow{T}(UInt64[UInt64(1) << slot[j] for (j, _) in rows[t]],
+                             T[a for (_, a) in rows[t]], R, square)
+        if length(keys) >= parallel_states
+            work === nothing && (work = FrontierWork{T}(4 * ntasks))
+            keys, vals = _frontier_layer_parallel(keys, vals, row, work, ntasks)
+        else
+            keys, vals = _frontier_layer_serial(keys, vals, row)
         end
         for j in sort(closing[t]; by = j -> slot[j], rev = true)
             push!(free, slot[j])
         end
-        cur, nxt = nxt, cur
-        isempty(cur) && return zero(T)
+        isempty(keys) && return zero(T)
     end
     s = zero(T)
-    for (_, v) in cur
+    for v in vals
         s += v
     end
     return s
