@@ -11,3 +11,4 @@
 .CondaPkg/
 /benchmark/python/Manifest*.toml
 /benchmark/external/
+.DS_Store

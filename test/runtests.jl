@@ -6,7 +6,7 @@ using Aqua
 using JET
 
 const MP = MatrixPermanents
-const METHODS = (:naive, :ryser, :glynn, :auto)
+const METHODS = (:naive, :ryser, :glynn, :multiset, :frontier, :auto)
 
 # Independent reference: sum over injective maps by plain recursion, in BigInt/BigFloat.
 function ref_perm(A::AbstractMatrix)
@@ -17,6 +17,9 @@ function ref_perm(A::AbstractMatrix)
         sum((A[i, j] * rec(i + 1, used | (1 << j)) for j in 1:n if used & (1 << j) == 0); init = zero(eltype(A)))
     return rec(1, 0)
 end
+
+fibonacci(n) = (a = big(0); b = big(1); for _ in 1:n; a, b = b, a + b; end; a)
+banded(rng, n, w, gen) = [abs(i - j) <= w ? gen(rng) : zero(gen(rng)) for i in 1:n, j in 1:n]
 
 fourier(n) = [cispi(2 * j * k / n) for j in 0:(n - 1), k in 0:(n - 1)]
 lucas(n) = n == 0 ? 2 : n == 1 ? 1 : (a = 2; b = 1; for _ in 2:n; a, b = b, a + b; end; b)
@@ -187,6 +190,115 @@ end
     @test_throws ArgumentError permanent(ones(Int, 30, 30); method = :dft)   # no p ≡ 1 mod 2^30 in range
 end
 
+@testset "structure-aware methods" begin
+    rng = MersenneTwister(11)
+    @testset "random patterns, all paths" begin
+        for _ in 1:150
+            m = rand(rng, 1:7); n = rand(rng, m:8)
+            base = rand(rng, -2:2, m, rand(rng, 1:n))
+            A = base[:, rand(rng, 1:size(base, 2), n)]          # repeated columns
+            m == n && rand(rng, Bool) && (A = permutedims(A))   # or repeated rows
+            rand(rng, Bool) && (A .*= rand(rng, 0:1, m, n))     # sparsity
+            r = ref_perm(big.(A))
+            for meth in (:multiset, :frontier, :auto)
+                @test permanent(BigInt, A; method = meth) == r
+                @test permanent(Complex.(A, A); method = meth) == r * (1 + im)^m
+                @test permanent(A .// 3; method = meth) == r // 3^m
+                @test permanent(Float64.(A); method = meth) ≈ r atol = 1e-9
+            end
+        end
+    end
+    @testset "repeated columns and rows (:multiset)" begin
+        # J_n: one class of n equal columns, n + 1 terms, every tier.
+        for n in (5, 20, 21, 34, 40, 60)
+            @test permanent(BigInt, ones(Int, n, n); method = :multiset) == factorial(big(n))
+        end
+        @test MP._select_exact(:auto, ones(Int, 40, 40), Inf, nothing)[1] === :multiset
+        @test permanent(BigInt, ones(Int, 60, 60)) == factorial(big(60))   # auto, 61 terms
+        # Gaussian-integer and rectangular classes against dense Ryser.
+        C = rand(rng, -3:3, 18, 6)
+        A = C[:, repeat(1:6, inner = 3)]
+        @test permanent(A; method = :multiset) == permanent(A; method = :ryser)
+        @test permanent(permutedims(A); method = :multiset) == permanent(A; method = :ryser)
+        G = Complex.(A, C[:, repeat(1:6, outer = 3)])
+        @test permanent(G; method = :multiset) == permanent(G; method = :glynn)
+        W = rand(rng, -3:3, 7, 4)[:, rand(rng, 1:4, 15)]                  # 7×15, m < n
+        @test permanent(W; method = :multiset) == permanent(W; method = :ryser)
+        # Float: accuracy and thread-count invariance (enough terms for several blocks).
+        F = randn(rng, 24, 12)[:, repeat(1:12, inner = 2)]
+        @test permanent(F; method = :multiset) ≈ permanent(F; method = :glynn) rtol = 1e-10
+        @test permanent(F; method = :multiset, threads = true) === permanent(F; method = :multiset, threads = false)
+        @test MP._select_field(:auto, F, true, Float64) === :multiset
+    end
+    @testset "banded and sparse (:frontier)" begin
+        # Tridiagonal all-ones: per = F_{n+1}.
+        for n in (1, 2, 3, 10, 50, 90)
+            T = [abs(i - j) <= 1 ? 1 : 0 for i in 1:n, j in 1:n]
+            @test permanent(BigInt, T; method = :frontier) == fibonacci(n + 1)
+        end
+        @test permanent(BigInt, [abs(i - j) <= 1 ? 1 : 0 for i in 1:90, j in 1:90]) == fibonacci(91)
+        # Banded matrices against dense methods, exact and float, with rows and columns
+        # permuted (the row-order heuristics must recover a narrow frontier or stay exact).
+        for (n, w) in ((14, 2), (16, 3), (18, 4))
+            B = banded(rng, n, w, r -> rand(r, -3:3))
+            P = B[randperm(rng, n), randperm(rng, n)]
+            ref = permanent(BigInt, B; method = :ryser)
+            @test permanent(BigInt, B; method = :frontier) == ref
+            @test permanent(BigInt, P; method = :frontier) == ref
+            @test permanent(Float64.(P); method = :frontier) ≈ ref rtol = 1e-10
+        end
+        Bf = banded(rng, 22, 4, randn)
+        @test permanent(Bf; method = :frontier) ≈ permanent(Bf; method = :glynn) rtol = 1e-10
+        @test MP._select_field(:auto, Bf, true, Float64) === :frontier
+        Bb = banded(rng, 200, 3, randn)                     # far beyond the dense limit
+        @test isfinite(permanent(Bb))
+        @test permanent(Bb) == permanent(Bb; method = :frontier)
+        # Rectangular sparse (unused closed columns are merged, not discarded).
+        for _ in 1:30
+            S = rand(rng, -2:2, 6, 11) .* (rand(rng, 6, 11) .< 0.4)
+            @test permanent(S; method = :frontier) == ref_perm(big.(S))
+        end
+        # Accumulator tiers: Int128 (bound ≈ 2^78) and BigInt (bound ≈ 2^239 and beyond).
+        B128 = banded(rng, 20, 2, r -> rand(r, 5:9))
+        @test MP._select_exact(:frontier, B128, MP._magnitude_bound(B128), nothing)[3] == 128
+        @test permanent(BigInt, B128; method = :frontier) == permanent(BigInt, B128; method = :ryser)
+        Bw = banded(rng, 40, 3, r -> rand(r, 1:9))
+        x = permanent(BigInt, Bw; method = :frontier)
+        @test Float64(x) ≈ permanent(Float64.(Bw); method = :frontier) rtol = 1e-10
+        @test permanent(BigInt, Bw .* big(2)^40; method = :frontier) == x * big(2)^1600
+    end
+    @testset "block decomposition" begin
+        D = zeros(Int, 30, 30)
+        blocks = [rand(rng, -3:3, 10, 10) for _ in 1:3]
+        for b in 1:3
+            D[10b-9:10b, 10b-9:10b] = blocks[b]
+        end
+        p = prod(permanent(BigInt, b) for b in blocks)
+        q = randperm(rng, 30); r = randperm(rng, 30)
+        @test permanent(BigInt, D) == p
+        @test permanent(BigInt, D[q, r]) == p
+        @test permanent(Float64.(D[q, r])) ≈ p rtol = 1e-10
+        @test length(MP._components(D)) == 3
+        # A component with more rows than columns forces zero; so does a zero row, even
+        # when another block alone would overflow the result type.
+        Z = zeros(Int, 25, 25); Z[1:24, 1:24] .= 1
+        @test permanent(Z) === 0
+        Y = zeros(Int, 26, 26); Y[1:21, 1:21] .= 1; Y[22:26, 22:25] .= 1; Y[22:26, 26] .= 0
+        @test permanent(Y) === 0
+        @test_throws OverflowError permanent(Matrix{Int}(I, 25, 25) + [i <= 21 && j <= 21 for i in 1:25, j in 1:25])
+        E = zeros(Int, 25, 25); E[1:21, 1:21] .= 1; E[22:25, 22:25] .= 2
+        @test permanent(BigInt, E) == factorial(big(21)) * 2^4 * 24
+        @test_throws OverflowError permanent(E)
+        # Rectangular: isolated columns are free.
+        R = [1 1 0 0 0; 0 0 1 1 0]
+        @test permanent(R) == 4
+    end
+    @testset "limits" begin
+        @test_throws ArgumentError permanent(randn(70, 70); method = :frontier)
+        @test_throws ArgumentError permanent(randn(70, 70); method = :multiset)
+    end
+end
+
 @testset "identities" begin
     @testset "per(J_n) = n!" begin
         for n in 1:20
@@ -263,6 +375,8 @@ end
     expected = Z8(mod(permanent(BigInt, A), 8))
     @test permanent(Z; method = :ryser) == expected
     @test permanent(Z; method = :naive) == expected
+    @test permanent(Z; method = :multiset) == expected
+    @test permanent(Z; method = :frontier) == expected
     @test permanent(Z) == expected
     @test_throws ArgumentError permanent(Z; method = :glynn)
     # Complex rationals take the generic exact path.
@@ -365,7 +479,9 @@ end
 @testset "type stability (JET)" begin
     for A in (randn(6, 6), randn(ComplexF64, 6, 6), rand(0:1, 6, 6), rand(-3:3, 4, 7),
               big.(rand(0:1, 5, 5)), rand(Int8, 3, 3), [1//2 1//3; 1//5 1//7], rand(Bool, 4, 4),
-              Complex.(rand(-2:2, 4, 4), 1), randn(Float32, 3, 5), rand(-big(2)^300:big(2)^300, 5, 5))
+              Complex.(rand(-2:2, 4, 4), 1), randn(Float32, 3, 5), rand(-big(2)^300:big(2)^300, 5, 5),
+              [abs(i - j) <= 1 ? 1.0 : 0.0 for i in 1:30, j in 1:30], ones(Int, 18, 18),
+              [i == j || (i <= 3 && j <= 3) ? 1 : 0 for i in 1:8, j in 1:8])
         @test_opt target_modules = (MatrixPermanents,) permanent(A)
         @test_call permanent(A)
         @inferred permanent(A)

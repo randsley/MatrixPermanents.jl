@@ -22,4 +22,9 @@ _mod_block_sum
 _run_modular
 _dft_block_sum
 _run_dft
+_components
+_column_classes
+_multiset_sum
+FrontierPlan
+_frontier_dp
 ```

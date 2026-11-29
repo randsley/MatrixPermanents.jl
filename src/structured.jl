@@ -1,0 +1,514 @@
+# Structure-aware methods. Each is exact over any commutative ring (ring operations
+# only, no division), so it runs in the same wrapping machine-integer tiers as Ryser.
+#
+# • Block decomposition. per(A) factorises over the connected components of the
+#   bipartite graph of nonzeros (rows and columns as vertices, a_ij ≠ 0 as edges).
+# • `:multiset` — Ryser's formula with repeated columns (or, via Aᵀ, repeated rows).
+# • `:frontier` — row-by-row expansion memoised on the set of used "open" columns, whose
+#   cost is exponential in the frontier width rather than in n (banded and other
+#   sparse matrices of small pathwidth).
+#
+# A is m×n with 1 ≤ m ≤ n throughout.
+
+# ------------------------------------------------------------- block decomposition
+
+function _uf_find(parent::Vector{Int}, x::Int)
+    while parent[x] != x
+        parent[x] = parent[parent[x]]
+        x = parent[x]
+    end
+    return x
+end
+
+"""
+    _components(A) -> Vector{Tuple{Vector{Int}, Vector{Int}}}
+
+The connected components `(rows, cols)` of the bipartite graph of the nonzeros of `A`,
+ordered by their smallest row. Columns without nonzeros are left out. A zero row forms
+a component with no columns.
+"""
+function _components(A::Matrix)
+    m, n = size(A)
+    parent = collect(1:(m + n))                # rows 1:m, columns m+1:m+n
+    @inbounds for j in 1:n, i in 1:m
+        iszero(A[i, j]) && continue
+        a = _uf_find(parent, i)
+        b = _uf_find(parent, m + j)
+        a == b || (parent[max(a, b)] = min(a, b))
+    end
+    id = Dict{Int, Int}()
+    comps = Tuple{Vector{Int}, Vector{Int}}[]
+    for i in 1:m
+        r = _uf_find(parent, i)
+        k = get!(id, r) do
+            push!(comps, (Int[], Int[]))
+            length(comps)
+        end
+        push!(comps[k][1], i)
+    end
+    for j in 1:n
+        k = get(id, _uf_find(parent, m + j), 0)
+        k == 0 || push!(comps[k][2], j)
+    end
+    return comps
+end
+
+# ------------------------------------------------------------ repeated columns
+#
+# Group the n columns into K classes of identical columns c_1, …, c_K with multiplicities
+# μ_1, …, μ_K. In Ryser's formula the summand f(S) = Π_i Σ_{j∈S} a_ij depends on S only
+# through s_k = #(S ∩ class k), and there are Π_k binom(μ_k, s_k) subsets with the same
+# s. Hence (square case, Σ s_k = |S|)
+#
+#     per(A) = Σ_{0 ≤ s_k ≤ μ_k} (-1)^{n - Σ s_k} Π_k binom(μ_k, s_k) Π_i Σ_k s_k c_{k,i},
+#
+# and, for m < n, the same with the rectangular weight (-1)^{m-t} binom(n-t, m-t),
+# t = Σ s_k (zero for t > m). This has Π_k (μ_k + 1) terms instead of 2^n. The terms
+# are visited in a reflected mixed-radix Gray code, in which each step changes one s_k
+# by ±1, so v = Σ_k s_k c_k is updated by ±c_k in O(m) (Knuth, TAOCP 4A, §7.2.1.1,
+# Algorithm H). Repeated rows of a square matrix are repeated columns of Aᵀ.
+
+"""
+    _column_classes(A) -> (C, μ)
+
+Distinct columns `C` (m×K) of `A` and their multiplicities `μ`, sorted by increasing
+multiplicity (stable). Columns are compared with `isequal`.
+"""
+function _column_classes(A::Matrix{T}) where {T}
+    m, n = size(A)
+    index = Dict{Vector{T}, Int}()
+    first = Int[]
+    μ = Int[]
+    for j in 1:n
+        k = get!(index, A[:, j], length(first) + 1)
+        if k > length(first)
+            push!(first, j)
+            push!(μ, 1)
+        else
+            μ[k] += 1
+        end
+    end
+    p = sortperm(μ)                            # stable: ties keep column order
+    return A[:, first[p]], μ[p]
+end
+
+# Number of terms Π(μ_k + 1) as a Float64 (only compared against limits).
+_multiset_terms(μ::Vector{Int}) = prod(Float64(x + 1) for x in μ; init = 1.0)
+
+# For square A: true if the repeated-row form (columns of Aᵀ) has fewer terms.
+function _multiset_transpose(A::Matrix)
+    m, n = size(A)
+    m == n || return false
+    return _multiset_terms(_column_classes(permutedims(A))[2]) < _multiset_terms(_column_classes(A)[2])
+end
+
+# Number of terms with Σ s_k ≤ m, i.e. whose product is needed (Float64 counts).
+function _multiset_products(μ::Vector{Int}, m::Int)
+    cnt = zeros(Float64, m + 1)                # cnt[t+1] = #{s : Σ s = t}, t ≤ m
+    cnt[1] = 1.0
+    for x in μ
+        new = zeros(Float64, m + 1)
+        for t in 0:m, s in 0:min(x, m - t)
+            new[t + s + 1] += cnt[t + 1]
+        end
+        cnt = new
+    end
+    return sum(cnt)
+end
+
+# Glynn form, used for floating point. Group the columns as above and let p_k be the
+# number of columns of class k with sign δ_j = -1. The column-signed row sums are
+# Σ_k (μ_k - 2p_k) c_{k,i}, and Π_j δ_j = (-1)^{Σ p_k}, so (square case, summing over
+# all δ rather than fixing δ_n, which doubles the sum)
+#
+#     per(A) = 2^{-n} Σ_{0 ≤ p_k ≤ μ_k} (-1)^{Σ p_k} Π_k binom(μ_k, p_k) Π_i Σ_k (μ_k - 2p_k) c_{k,i}.
+#
+# If some column is unrepeated (μ_k = 1), its sign is fixed to +1 instead, which halves
+# the sum and the factor becomes 2^{-(n-1)}, exactly as in Glynn's formula. For m < n,
+# the rectangular weight (-1)^t (n - 2t)^{n-m}, t = Σ p_k, and the extra factor
+# 1/(n-m)! apply (see `_glynn_parts`). This form is used for floating point because the
+# Ryser form cancels badly: for per(J_25) its terms reach 10^37 against a result of
+# 1.6·10^25, while the Glynn terms stay within a factor 10^3 of 2^n·per(A).
+
+struct MultisetParts{T}
+    C::Matrix{T}                    # m×K update columns: digit k adds ±C[:, k]
+    v0::Vector{T}                   # row sums at the all-zero digit vector
+    μ::Vector{Int}                  # digit k ranges over 0:μ[k]
+    binom::Vector{Vector{T}}        # binom[k][s+1] = binomial(μ_k, s)
+    w::Vector{T}                    # w[t+1]: weight for t = Σ s_k
+    heavy::Vector{Int}              # digits with μ_k > 1 (binomials ≠ 1)
+end
+
+function MultisetParts(C::Matrix{T}, v0::Vector{T}, μ::Vector{Int}, w::Vector{T}) where {T}
+    binom = [T[_ring_int(T, binomial(big(x), s)) for s in 0:x] for x in μ]
+    return MultisetParts{T}(C, v0, μ, binom, w, findall(>(1), μ))
+end
+
+function _multiset_ryser_parts(A::Matrix{T}) where {T}
+    m, n = size(A)
+    C, μ = _column_classes(A)
+    w = Vector{T}(undef, n + 1)
+    for t in 0:n
+        w[t + 1] = t <= m ? _ring_int(T, (-1)^(m - t) * binomial(big(n - t), m - t)) : zero(T)
+    end
+    return MultisetParts(C, T[zero(T) for _ in 1:m], μ, w)
+end
+
+# Returns the parts and whether one unrepeated column had its sign fixed.
+function _multiset_glynn_parts(A::Matrix{T}) where {T}
+    m, n = size(A)
+    C, μ = _column_classes(A)
+    fixed = !isempty(μ) && μ[1] == 1                 # μ is sorted: an unrepeated class first
+    v0 = T[zero(T) for _ in 1:m]
+    @inbounds for k in eachindex(μ), i in 1:m
+        v0[i] += _ring_int(T, μ[k]) * C[i, k]
+    end
+    digits = fixed ? (2:length(μ)) : (1:length(μ))
+    D = -(C[:, digits] + C[:, digits])
+    w = Vector{T}(undef, n + 1)
+    for t in 0:n
+        x = _ring_power(T, n - 2t, n - m)
+        w[t + 1] = isodd(t) ? -x : x
+    end
+    return MultisetParts(D, v0, μ[digits], w), fixed
+end
+
+# Σ over the inner digits 1:L of the mixed-radix series, with the outer digits fixed:
+# `v0` = P.v0 + Σ_{outer} s_k C[:, k], `t0` = Σ_{outer} s_k, `coef0` = Π_{outer} binomial(μ_k, s_k).
+function _multiset_block_sum(P::MultisetParts{T}, v0::Vector{T}, t0::Int, coef0::T,
+                             L::Int) where {T}
+    C, μ, binom, w = P.C, P.μ, P.binom, P.w
+    hv = [k for k in P.heavy if k <= L]
+    v = copy(v0)
+    s = zeros(Int, L)
+    o = ones(Int, L)
+    f = collect(0:L)                           # focus pointers f_0 … f_L (Algorithm H)
+    t = t0
+    acc = zero(T)
+    @inbounds begin
+        if !iszero(w[t + 1])
+            acc += w[t + 1] * coef0 * _product(v)
+        end
+        while true
+            j = f[1]
+            f[1] = 0
+            j == L && break
+            k = j + 1
+            up = o[k] > 0
+            s[k] += o[k]
+            t += up ? 1 : -1
+            wt = w[t + 1]
+            if iszero(wt)
+                up ? _update!(+, v, C, k) : _update!(-, v, C, k)
+            else
+                p = up ? _update_product!(+, v, C, k) : _update_product!(-, v, C, k)
+                c = coef0
+                for h in hv
+                    c *= binom[h][s[h] + 1]
+                end
+                acc += wt * c * p
+            end
+            if s[k] == 0 || s[k] == μ[k]
+                o[k] = -o[k]
+                f[k] = f[k + 1]
+                f[k + 1] = k
+            end
+        end
+    end
+    return acc
+end
+
+"""
+    _multiset_sum(P, threads) -> S
+
+The full multiset series. The highest-multiplicity digits are enumerated outside as
+independent blocks (each at least 2^MIN_BLOCK_BITS terms, at most 2^MAX_BLOCKS_LOG2
+blocks; the layout depends only on the multiplicities). Block sums are added in block
+order, so the result is identical for every thread count.
+"""
+function _multiset_sum(P::MultisetParts{T}, threads::Bool) where {T}
+    L, nb = _multiset_layout(P.μ)
+    partial = Vector{T}(undef, nb)
+    ntasks = threads ? min(Threads.nthreads(), nb) : 1
+    if ntasks == 1
+        for b in 1:nb
+            partial[b] = _multiset_outer_block(P, b - 1, L)
+        end
+    else
+        tasks = Vector{Task}(undef, ntasks)
+        for t in 1:ntasks
+            tasks[t] = Threads.@spawn for b in t:ntasks:nb
+                partial[b] = _multiset_outer_block(P, b - 1, L)
+            end
+        end
+        foreach(wait, tasks)
+    end
+    s = partial[1]
+    for b in 2:nb
+        s += partial[b]
+    end
+    return s
+end
+
+# Digits 1:L are summed inside a block and L+1:K enumerate the nb blocks.
+function _multiset_layout(μ::Vector{Int})
+    L = length(μ)
+    inner = _multiset_terms(μ)
+    nb = 1
+    if inner >= exp2(MIN_BLOCK_BITS + 1)
+        while L > 0 && inner / (μ[L] + 1) >= exp2(MIN_BLOCK_BITS) &&
+              nb * (μ[L] + 1) <= (1 << MAX_BLOCKS_LOG2)
+            inner /= μ[L] + 1
+            nb *= μ[L] + 1
+            L -= 1
+        end
+    end
+    return L, nb
+end
+
+# Block b (0-based): decode the outer digits L+1:K from b in mixed radix, then sum
+# over the inner digits.
+function _multiset_outer_block(P::MultisetParts{T}, b::Int, L::Int) where {T}
+    μ = P.μ
+    m = size(P.C, 1)
+    v0 = copy(P.v0)
+    t0 = 0
+    coef = one(T)
+    r = b
+    @inbounds for k in (L + 1):length(μ)
+        sk = r % (μ[k] + 1)
+        r ÷= μ[k] + 1
+        if sk > 0
+            skT = _ring_int(T, sk)
+            for i in 1:m
+                v0[i] += skT * P.C[i, k]
+            end
+            coef *= P.binom[k][sk + 1]
+            t0 += sk
+        end
+    end
+    return _multiset_block_sum(P, v0, t0, coef, L)
+end
+
+function _check_multiset_terms(μ::Vector{Int})
+    if _multiset_terms(μ) > exp2(MAX_GRAY_BITS)
+        throw(ArgumentError("method = :multiset needs Π(μ_k+1) ≤ 2^$(MAX_GRAY_BITS) terms " *
+                            "for the column multiplicities μ_k of this matrix"))
+    end
+    return nothing
+end
+
+# Division-free Ryser form: exact types and generic rings.
+function _run_multiset(A::Matrix{T}, threads::Bool) where {T}
+    B = _multiset_transpose(A) ? permutedims(A) : A
+    P = _multiset_ryser_parts(B)
+    _check_multiset_terms(P.μ)
+    return _multiset_sum(P, threads)
+end
+
+# Glynn form: floating point (types with exact halving).
+function _run_multiset_glynn(A::Matrix{T}, threads::Bool) where {T}
+    B = _multiset_transpose(A) ? permutedims(A) : A
+    m, n = size(B)
+    P, fixed = _multiset_glynn_parts(B)
+    _check_multiset_terms(P.μ)
+    S = _pow2_scale(_multiset_sum(P, threads), fixed ? n - 1 : n)
+    return m == n ? S : S / _factorial_in(T, n - m)
+end
+
+# Cost in Gray-loop units (see `_base_cost`), for the better orientation.
+function _multiset_cost(A::Matrix, glynn::Bool)
+    B = _multiset_transpose(A) ? permutedims(A) : A
+    m, n = size(B)
+    _, μ = _column_classes(B)
+    terms = _multiset_terms(μ)
+    glynn && !isempty(μ) && μ[1] == 1 && (terms /= 2)
+    terms > exp2(MAX_GRAY_BITS) && return Inf
+    products = (m == n || glynn) ? terms : _multiset_products(μ, m)
+    heavy = count(>(1), μ)
+    return GRAY_SETUP_COST + terms * (GRAY_STEP_COST + m) + products * (m + MULTISET_DIGIT_COST * heavy)
+end
+
+# ------------------------------------------------------------------- frontier DP
+#
+# Expand the permanent row by row: after processing the first t rows (in a chosen
+# order), the partial sums are indexed by the set U of columns already used,
+#
+#     F_t(U) = Σ_{σ : [t] ↪ U bijective} Π_{r ≤ t} a_{r,σ(r)}.
+#
+# A column is *open* at step t once some processed row has a nonzero in it and while
+# some later row still does. Columns whose last nonzero row has been processed are
+# *closed*. Their membership in U no longer matters for the future, so they are dropped
+# from the state: for square A a closed column must be used (states where it is not can
+# never be completed and are discarded); for m < n both cases are merged. The state is
+# therefore the set of used open columns, a bit mask over at most 64 slots, and there are
+# at most binomial(f, u) states for f open columns of which u are used. For a matrix of
+# bandwidth w (a_ij = 0 for |i - j| > w), f ≤ 2w + 1, so the cost is O(n · 4^w · w)
+# instead of O(n · 2^n). This is the transfer-matrix idea used by Lundow & Markström
+# (2022) for banded matrices, applied to any sparsity pattern.
+
+"""
+    FrontierPlan(transpose, order, cost)
+
+A row order for the frontier DP: whether to work on `Aᵀ`, the order in which rows are
+expanded, and the estimated number of state transitions (`Inf` if more than 64 columns
+would be open at once).
+"""
+struct FrontierPlan
+    transpose::Bool
+    order::Vector{Int}
+    cost::Float64                 # estimated state transitions (Inf if infeasible)
+end
+
+# Rows ordered by (first nonzero column, last nonzero column), stable.
+function _band_order(A::Matrix)
+    m, n = size(A)
+    key = Vector{Tuple{Int, Int}}(undef, m)
+    @inbounds for i in 1:m
+        lo = 0
+        hi = 0
+        for j in 1:n
+            iszero(A[i, j]) && continue
+            lo == 0 && (lo = j)
+            hi = j
+        end
+        key[i] = (lo, hi)
+    end
+    return sortperm(key)
+end
+
+# Simulate the frontier for a row order: the estimated number of state transitions
+# Σ_t (states before row t)·nnz(row t), or Inf if more than 64 columns are ever open.
+function _frontier_estimate(A::Matrix, order::Vector{Int})
+    m, n = size(A)
+    firstpos = zeros(Int, n)
+    lastpos = zeros(Int, n)
+    nnz = zeros(Int, m)
+    for (t, i) in enumerate(order), j in 1:n
+        iszero(A[i, j]) && continue
+        nnz[t] += 1
+        firstpos[j] == 0 && (firstpos[j] = t)
+        lastpos[j] = t
+    end
+    opens = zeros(Int, m + 1)                  # columns opened at step t
+    closes = zeros(Int, m + 1)
+    for j in 1:n
+        firstpos[j] == 0 && continue
+        opens[firstpos[j]] += 1
+        closes[lastpos[j]] += 1
+    end
+    square = m == n
+    f = 0
+    closed = 0
+    states = 1.0
+    cost = 0.0
+    for t in 1:m
+        f += opens[t]
+        f > 64 && return Inf
+        cost += states * nnz[t]
+        # states after row t: open columns f - closes[t]; used among them
+        f -= closes[t]
+        closed += closes[t]
+        used = t - closed                      # square: every closed column is used
+        if square
+            states = used < 0 ? 0.0 : _binomial_float(f, min(used, f))
+        else
+            states = 0.0
+            for u in 0:min(f, t)
+                states += _binomial_float(f, u)
+            end
+        end
+        states == 0.0 && break
+    end
+    return cost
+end
+
+function _frontier_plan(A::Matrix)
+    m, n = size(A)
+    best = FrontierPlan(false, collect(1:m), Inf)
+    for tr in (m == n ? (false, true) : (false,))
+        B = tr ? permutedims(A) : A
+        for order in (collect(1:m), _band_order(B))
+            c = _frontier_estimate(B, order)
+            c < best.cost && (best = FrontierPlan(tr, order, c))
+        end
+    end
+    return best
+end
+
+# Cost for `:auto`. Matrices with more than half their entries nonzero are not planned:
+# their frontier is about n/2 or more, so the DP cannot beat the dense methods there.
+function _frontier_cost(A::Matrix)
+    count(!iszero, A) > length(A) ÷ 2 && return Inf
+    c = _frontier_plan(A).cost
+    return isfinite(c) ? FRONTIER_SETUP_COST * length(A) + FRONTIER_COST * c : Inf
+end
+
+function _run_frontier(A::Matrix{T}) where {T}
+    plan = _frontier_plan(A)
+    isfinite(plan.cost) ||
+        throw(ArgumentError("method = :frontier supports at most 64 simultaneously open " *
+                            "columns; this matrix needs more in every row order tried"))
+    return _frontier_dp(plan.transpose ? permutedims(A) : A, plan.order)
+end
+
+"""
+    _frontier_dp(A, order) -> per(A)
+
+Row-by-row expansion of the permanent in the given row order, memoised on the set of
+used open columns (a bit mask over at most 64 slots, slots reused as columns close).
+Uses only ring operations, so it is exact in wrapping machine arithmetic.
+"""
+function _frontier_dp(A::Matrix{T}, order::Vector{Int}) where {T}
+    m, n = size(A)
+    square = m == n
+    rows = [Tuple{Int, T}[(j, A[i, j]) for j in 1:n if !iszero(A[i, j])] for i in order]
+    lastpos = zeros(Int, n)
+    firstpos = zeros(Int, n)
+    for t in 1:m, (j, _) in rows[t]
+        firstpos[j] == 0 && (firstpos[j] = t)
+        lastpos[j] = t
+    end
+    opening = [Int[] for _ in 1:m]
+    closing = [Int[] for _ in 1:m]
+    for j in 1:n
+        firstpos[j] == 0 && continue
+        push!(opening[firstpos[j]], j)
+        push!(closing[lastpos[j]], j)
+    end
+    slot = zeros(Int, n)
+    free = collect(63:-1:0)                    # pop! yields the lowest free slot
+    cur = Dict{UInt64, T}(UInt64(0) => one(T))
+    nxt = Dict{UInt64, T}()
+    for t in 1:m
+        for j in opening[t]
+            slot[j] = pop!(free)
+        end
+        R = UInt64(0)
+        for j in closing[t]
+            R |= UInt64(1) << slot[j]
+        end
+        empty!(nxt)
+        row = rows[t]
+        for (mask, val) in cur
+            for (j, a) in row
+                bit = UInt64(1) << slot[j]
+                iszero(mask & bit) || continue
+                nm = mask | bit
+                square && (nm & R) != R && continue
+                nm &= ~R
+                nxt[nm] = get(nxt, nm, zero(T)) + val * a
+            end
+        end
+        for j in sort(closing[t]; by = j -> slot[j], rev = true)
+            push!(free, slot[j])
+        end
+        cur, nxt = nxt, cur
+        isempty(cur) && return zero(T)
+    end
+    s = zero(T)
+    for (_, v) in cur
+        s += v
+    end
+    return s
+end

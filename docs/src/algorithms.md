@@ -176,6 +176,95 @@ never returned.
 and the integer permanent goes through the pipeline above, so it uses machine words
 whenever the bound allows.
 
+## Structured matrices
+
+The methods above cost ``2^{n-1}`` terms or more whatever the entries. Three
+techniques exploit structure instead. All three use only ring operations, so they are
+exact in the wrapping `Int64`/`Int128` tiers (and in `BigInt` beyond 128 bits) exactly
+like Ryser. `:auto` considers them when the best dense method would cost more than
+`STRUCTURE_MIN_COST` (about 75 µs on the M1), so that the O(mn) analysis never
+dominates a small call.
+
+### Block decomposition
+
+Make a bipartite graph with the rows and columns as vertices and an edge for every
+nonzero ``a_{ij}``. An injective map ``\sigma`` with a nonzero product maps every row
+to a column of the same connected component. If some component has more rows than
+columns, the permanent is therefore zero. Otherwise it is the product of the
+permanents of the components' submatrices (rectangular ones included; columns outside
+every component are never used). `:auto` finds the components by union–find. It
+computes each factor separately, in `BigInt` for integer inputs, so a huge factor
+cannot overflow when another factor is zero, and range-checks the product once.
+
+### Repeated columns or rows: `:multiset`
+
+Group the ``n`` columns into ``K`` classes of identical columns
+``c_1, \dots, c_K`` with multiplicities ``\mu_1, \dots, \mu_K``. In Ryser's formula
+the summand ``\prod_i \sum_{j\in S} a_{ij}`` depends on ``S`` only through the numbers
+``s_k = |S \cap \text{class } k|``, and ``\prod_k \binom{\mu_k}{s_k}`` subsets share
+the same ``s``. Hence
+
+```math
+\operatorname{per}(A) = \sum_{0\le s_k\le\mu_k} w\Bigl(\sum_k s_k\Bigr)
+\prod_k \binom{\mu_k}{s_k} \prod_{i=1}^m \sum_{k} s_k\, c_{k,i},
+```
+
+with the Ryser weight ``w(t) = (-1)^{n-t}`` (square) or
+``(-1)^{m-t}\binom{n-t}{m-t}`` (rectangular). There are ``\prod_k(\mu_k+1)`` terms
+instead of ``2^n``. Repeated rows of a square matrix are repeated columns of
+``A^{\mathsf T}``; the orientation with fewer terms is used.
+
+The terms are visited in the reflected mixed-radix Gray code (Knuth, Algorithm H), in
+which each step changes one ``s_k`` by ±1. The row sums change by ``\pm c_k`` in
+O(m), exactly as in the binary Gray-code engine. The binomial weight is the product
+over the classes with ``\mu_k > 1``. As in the dense engine, the highest-multiplicity
+digits are enumerated outside as independent blocks, giving deterministic
+multithreading.
+
+In floating point the Ryser form cancels catastrophically when classes are large: for
+``J_{25}`` its terms reach ``10^{37}`` against ``\operatorname{per}(J_{25}) \approx
+1.6\cdot 10^{25}``. Floating point therefore uses the Glynn form. With ``p_k`` sign
+flips in class ``k``, the signed row sums are ``\sum_k(\mu_k - 2p_k)c_{k,i}``, and
+
+```math
+\operatorname{per}(A) = \frac{1}{2^{n}} \sum_{0\le p_k\le\mu_k} (-1)^{\sum p_k}
+\prod_k \binom{\mu_k}{p_k} \prod_{i=1}^n \sum_k (\mu_k - 2p_k)\, c_{k,i}.
+```
+
+If some column is unrepeated, its sign is fixed instead (halving the sum, factor
+``2^{-(n-1)}``), as in Glynn's formula. The rectangular weight and ``1/(n-m)!`` carry
+over from rectangular Glynn. The relative error for ``J_{25}`` is then 4e-13.
+
+### Sparse and banded matrices: `:frontier`
+
+Expand the permanent one row at a time, in some row order. After ``t`` rows the partial
+sums are indexed by the set ``U`` of columns used so far:
+
+```math
+F_t(U) = \sum_{\sigma:[t]\to U \text{ bijective}} \prod_{r\le t} a_{r,\sigma(r)}, \qquad
+F_{t}(U \cup \{j\}) \mathrel{+}= F_{t-1}(U)\, a_{t,j} \quad (j\notin U,\ a_{t,j}\ne 0).
+```
+
+Over all subsets this is the classical ``O(n\,2^n)`` dynamic programme. A column is
+*open* after the first processed row that uses it and until the last row that does.
+Once it is closed, only whether it was used matters: for square ``A`` it must have
+been used, so states where it was not are discarded, and for ``m < n`` the two cases
+are merged. The state is therefore the set of used **open** columns, a bit mask over
+at most 64 slots, and with ``f`` open columns of which ``u`` are used there are at most
+``\binom{f}{u}`` states. For bandwidth ``w`` (``a_{ij} = 0`` for ``|i-j| > w``) at most
+``2w+1`` columns are open, so the cost is ``O(n\,\binom{2w+1}{w}\,w)``, linear in
+``n``. This is the regime of Lundow & Markström's linear-time algorithm for matrices of
+limited bandwidth. A block-diagonal or otherwise sparse pattern with a small frontier
+benefits in the same way.
+
+The frontier depends on the row order. The planner simulates it for the given order
+and for rows sorted by (first, last) nonzero column, and for square matrices also for
+``A^{\mathsf T}``. It picks the order with the fewest estimated state transitions. If
+more than 64 columns are open in every candidate, `:frontier` is unavailable. The
+states live in a hash table (one per row), so a transition costs about 100 dense Gray
+units; `:auto` charges it accordingly. Matrices with more than half their entries
+nonzero are not planned, since the frontier is then too wide to compete.
+
 ## Floating point
 
 Square matrices use Glynn (the default) or Nijenhuis–Wilf, both with ``2^{n-1}`` terms.
@@ -204,7 +293,12 @@ case.
   multiplied steps (``p = s``, except rectangular Ryser, where ``p = \sum_{c≤m}\binom{n}{c}``).
 
 For exact integers, each cost is multiplied by `INT128_COST` or `BIGINT_COST` for the
-accumulator that the method needs. The constants live in `src/thresholds.jl`. They were
+accumulator that the method needs. When the best of these exceeds `STRUCTURE_MIN_COST`,
+`:multiset` (a Gray series of ``\prod_k(\mu_k+1)`` steps plus `MULTISET_DIGIT_COST` per
+repeated class in each multiplied term) and `:frontier` (`FRONTIER_SETUP_COST` per
+entry plus `FRONTIER_COST` per estimated state transition, scaled by
+`FRONTIER_INT128_COST`/`FRONTIER_BIGINT_COST` for wide accumulators) are also costed.
+Before any of this, `:auto` splits the matrix into its connected components. The constants live in `src/thresholds.jl`. They were
 calibrated on an Apple M1 with `benchmark/calibrate.jl`, which times every method across
 sizes and element types and prints the fitted constants. To re-tune on another machine:
 
@@ -233,6 +327,10 @@ The constants affect only speed, never results.
   schemes for the permanent*, arXiv:2607.09949 (2026).
 * J. A. R. Fonollosa, *Minimum modulus for the unique multiset-sum problem*,
   arXiv:2607.08366 (2026) (cited above as Fonollosa 2026b).
+* D. E. Knuth, *The Art of Computer Programming*, vol. 4A: *Combinatorial Algorithms,
+  Part 1*, Addison-Wesley (2011), §7.2.1.1, Algorithm H.
+* P. H. Lundow and K. Markström, *Efficient computation of permanents, with
+  applications to Boson sampling and random matrices*, arXiv:1904.06229.
 * P. L. Montgomery, *Modular multiplication without trial division*, Math. Comp. 44
   (1985) 519–521.
 * H. L. Garner, *The residue number system*, IRE Trans. Electron. Comput. EC-8 (1959)

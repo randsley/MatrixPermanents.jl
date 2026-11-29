@@ -31,6 +31,22 @@ const BIGINT_COST = 75.0
 const MOD_BASE_COST = 9.0
 const MOD_LANE_COST = 0.68
 
+# Structure-aware methods (`structured.jl`). `:auto` analyses the structure only when
+# the best dense method would cost more than STRUCTURE_MIN_COST units (≈ 75 µs on the
+# M1), so the O(mn) analysis (≈ 10 µs at 20 × 20) adds at most ≈ 10% to a dense call. The multiset series
+# costs like a Gray series plus MULTISET_DIGIT_COST per repeated column class in each
+# multiplied term (its binomial weight). The frontier DP costs FRONTIER_COST units per
+# state transition (a hash-table update) plus FRONTIER_SETUP_COST per matrix entry
+# (row orders, plans, tables); wider accumulators scale it by FRONTIER_INT128_COST /
+# FRONTIER_BIGINT_COST. Measured with banded 40…100 × 40…100 and repeated-column
+# 24 × 24 matrices.
+const STRUCTURE_MIN_COST = 1.0e6
+const MULTISET_DIGIT_COST = 2.0
+const FRONTIER_COST = 100.0
+const FRONTIER_SETUP_COST = 250.0
+const FRONTIER_INT128_COST = 1.5
+const FRONTIER_BIGINT_COST = 10.0
+
 # Gray-code series are split into ≥ 2^MIN_BLOCK_BITS-term blocks, at most
 # 2^MAX_BLOCKS_LOG2 blocks. A series shorter than 2^(MIN_BLOCK_BITS+1) terms runs in a
 # single block on the calling thread. On the M1 the measured crossover sits between 12

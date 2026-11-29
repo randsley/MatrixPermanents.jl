@@ -23,7 +23,9 @@ entries of `A` to `T` first, e.g. `permanent(BigInt, A)`.
 |          | Nijenhuis–Wilf (1978) halved form (square, exact halving) | ``2^{n-1}`` | exact ``x/2`` |
 | `:glynn` | Glynn (2010) / Balasubramanian–Bax–Franklin–Glynn, Gray-code order | ``2^{n-1}`` | exact ``x/2``, or integers |
 | `:dft`   | Fonollosa (2026) discrete-Fourier formula, modulo primes ``p \\equiv 1 \\pmod{2^n}`` | ``2^n`` | exact inputs (cross-check) |
-| `:auto`  | cheapest of `:naive`, `:ryser`, `:glynn` by a calibrated cost model | | |
+| `:multiset` | Ryser/Glynn over classes of repeated columns (or rows) | ``\\prod_k (\\mu_k+1)`` | ring operations only |
+| `:frontier` | row expansion memoised on the used open columns (sparse, banded) | ``\\lesssim m\\,2^{f}`` | ring operations only |
+| `:auto`  | block decomposition, then the cheapest method by a calibrated cost model | | |
 
 Each Gray-code step updates the m running row sums with one column and forms their
 product, in O(m) work and with no allocation. Square formulas:
@@ -57,6 +59,37 @@ or the rectangular Glynn formula. That formula pads `A` with ``n-m`` rows of one
 
 For random Gaussian matrices, rectangular Glynn is also the more accurate floating-point
 method: about 2e-12 relative error at 12×20, against 1e-10 for rectangular Ryser.
+
+# Structured matrices
+
+Three structure-aware techniques reduce the cost below ``2^n`` when the matrix allows it.
+`:auto` applies them automatically, and each is exact in the same accumulator tiers as
+Ryser (they use only ring operations):
+
+* **Block decomposition** (`:auto`). If the bipartite graph of nonzero entries splits
+  into connected components, the permanent is the product of the components'
+  permanents (zero if a component has more rows than columns). Each component is then
+  computed by `:auto` on its own.
+* **Repeated columns or rows** (`:multiset`). If the columns fall into ``K`` classes of
+  identical columns with multiplicities ``\\mu_k``, the subsets in Ryser's formula that
+  pick the same number ``s_k`` from each class contribute equally, so
+
+  ```math
+  \\operatorname{per}(A) = \\sum_{0\\le s_k\\le \\mu_k} (-1)^{n-\\sum s_k}
+  \\prod_k \\binom{\\mu_k}{s_k} \\prod_{i} \\sum_k s_k\\, c_{k,i}
+  ```
+
+  with ``\\prod_k(\\mu_k+1)`` terms, visited in a mixed-radix Gray code (one class
+  changes per step, O(m) work). Floating point uses the analogous Glynn form, which is
+  far more accurate. Repeated rows of a square matrix are handled through ``A^{\\mathsf T}``.
+  For example `permanent(BigInt, ones(Int, 60, 60))` takes 61 terms.
+* **Sparse and banded matrices** (`:frontier`). Rows are expanded one at a time, and the
+  partial sums are indexed by the set of used columns that still occur in later rows
+  (the *frontier*, at most 64 columns). For bandwidth ``w`` the frontier has at most
+  ``2w+1`` columns, so the cost is linear in ``n``: a 200×200 matrix of bandwidth 4
+  takes about 2 ms. Two row orders (as given, and sorted by first nonzero column) and,
+  for square matrices, ``A^{\\mathsf T}`` are tried, and the cheapest is used. This
+  method runs on one thread.
 
 `:dft` is an independent exact method, intended for cross-checking, and is never chosen
 by `:auto`. With ``\\omega`` of order ``N = 2^n`` it evaluates
@@ -142,6 +175,11 @@ true
 * J. A. R. Fonollosa, *Ryser, Glynn, and the discrete Fourier transform: orthogonal
   schemes for the permanent*, arXiv:2607.09949 (2026); *Minimum modulus for the unique
   multiset-sum problem*, arXiv:2607.08366 (2026).
+* D. E. Knuth, *The Art of Computer Programming*, vol. 4A, Addison-Wesley (2011),
+  §7.2.1.1, Algorithm H (loopless reflected mixed-radix Gray code).
+* P. H. Lundow and K. Markström, *Efficient computation of permanents, with
+  applications to Boson sampling and random matrices*, arXiv:1904.06229 (banded and
+  sparse matrices).
 * P. L. Montgomery, *Modular multiplication without trial division*, Math. Comp. 44
   (1985) 519–521; H. L. Garner, *The residue number system*, IRE Trans. Electron.
   Comput. EC-8 (1959) 140–147.
@@ -202,8 +240,34 @@ _result_type(::Type{T}) where {T <: Number} = T
 function _permanent(A::Matrix{T}, method::Symbol, threads::Bool) where {T <: Number}
     R = _result_type(T)
     isempty(A) && return one(R)
+    if method === :auto && size(A, 1) >= 4
+        comps = _components(A)
+        length(comps) > 1 && return _permanent_blocks(A, comps, R, threads)
+    end
     return _dispatch(A, R, method, threads)
 end
+
+# Block decomposition. Every injective map from rows to columns maps the rows of each
+# connected component of the nonzero pattern into the columns of the same component, so
+# per(A) is the product of the components' permanents, and it is zero if some component
+# has more rows than columns. The factors are computed in a wide type (BigInt for
+# integers), so a large factor of a zero or small product cannot overflow; the product
+# is range-checked once.
+function _permanent_blocks(A::Matrix, comps, ::Type{R}, threads::Bool) where {R}
+    any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
+    W = _wide_result(R)
+    p = one(W)
+    for (r, c) in comps
+        p *= _dispatch(A[r, c], W, :auto, threads)
+        iszero(p) && return zero(R)
+    end
+    return W === R ? p : _checked_result(R, p)
+end
+
+_wide_result(::Type{<:Integer}) = BigInt
+_wide_result(::Type{<:Complex{<:Integer}}) = Complex{BigInt}
+_wide_result(::Type{<:Rational}) = Rational{BigInt}
+_wide_result(::Type{R}) where {R} = R
 
 _dispatch(A::Matrix{<:Union{Integer, Complex{<:Integer}}}, ::Type{R}, method, threads) where {R} =
     _permanent_exact(A, R, method, threads)

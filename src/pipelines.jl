@@ -1,7 +1,8 @@
 # Element-type pipelines. Each takes a dense m×n matrix with 1 ≤ m ≤ n, picks a method,
 # runs it in a suitable computation type and converts the result to the result type R.
 
-const METHODS = (:auto, :naive, :ryser, :glynn, :dft)
+const METHODS = (:auto, :naive, :ryser, :glynn, :dft, :multiset, :frontier)
+const STRUCTURED = (:multiset, :frontier)
 
 # ------------------------------------------------------------------ cost model
 
@@ -39,6 +40,7 @@ function _binomial_float(n::Int, k::Int)
 end
 
 function _check_gray_size(alg::Symbol, m::Int, n::Int, halved::Bool)
+    alg in STRUCTURED && return nothing        # these check their own limits
     if alg !== :naive && _gray_bits(alg, m, n, halved) > MAX_GRAY_BITS
         throw(ArgumentError("method = :$alg is limited to matrices with at most " *
                             "$(MAX_GRAY_BITS) columns (got $m×$n); its cost is " *
@@ -49,6 +51,20 @@ end
 
 _feasible(alg::Symbol, m::Int, n::Int, halved::Bool) =
     alg === :naive || _gray_bits(alg, m, n, halved) <= MAX_GRAY_BITS
+
+# Structure-aware candidates, considered by `:auto` only when the best dense method
+# costs more than STRUCTURE_MIN_COST (so small matrices skip the O(mn) analysis).
+# `wcost(alg)` is the relative cost of the accumulator for that method, and `glynn`
+# whether the multiset series runs in its Glynn form (floating point). Returns the
+# cheaper of (best, cost) and the structured methods.
+function _consider_structured(A::Matrix, best::Symbol, cost::Float64, wcost, glynn::Bool)
+    cost <= STRUCTURE_MIN_COST && return best, cost
+    c = _multiset_cost(A, glynn) * wcost(:multiset)
+    c < cost && ((best, cost) = (:multiset, c))
+    c = _frontier_cost(A) * wcost(:frontier)
+    c < cost && ((best, cost) = (:frontier, c))
+    return best, cost
+end
 
 # --------------------------------------------------------- exact integer pipeline
 
@@ -85,6 +101,7 @@ _exact_shift(alg::Symbol, m::Int, n::Int) = alg === :glynn ? _glynn_shift(m, n) 
 function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, Int})
     m, n = size(A)
     if method !== :auto
+        method in STRUCTURED && return method, 0, _required_width(B, 0)
         _check_gray_size(method, m, n, false)
         k = _exact_shift(method, m, n)
         return method, k, _required_width(B, k)
@@ -106,7 +123,21 @@ function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, 
             best, k, bits, cost = alg, ka, ba, ca
         end
     end
+    b0 = _required_width(B, 0)
+    s, _ = _consider_structured(A, best, cost, alg -> _structured_width_cost(alg, b0), false)
+    s === best || return s, 0, b0
     return best, k, bits
+end
+
+# The structured kernels run in plain wrapping Int64/Int128 or in BigInt (no split-word
+# or multi-modular variant). The frontier DP is dominated by hashing, so a wider word
+# costs it relatively little.
+function _structured_width_cost(alg::Symbol, bits::Int)
+    bits == 64 && return 1.0
+    if alg === :frontier
+        return bits == 128 ? FRONTIER_INT128_COST : FRONTIER_BIGINT_COST
+    end
+    return bits == 128 ? INT128_COST : BIGINT_COST
 end
 
 # Inverse of an odd integer modulo 2^w by Newton–Hensel iteration x ← x(2 - o x):
@@ -137,6 +168,8 @@ function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool) wh
     end
     m, n = size(Aw)
     alg === :naive && return _naive(Aw)
+    alg === :multiset && return _run_multiset(Aw, threads)
+    alg === :frontier && return _run_frontier(Aw)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(Aw)
         o = m == n ? nothing : _glynn_odd_factor(m, n)
@@ -159,6 +192,7 @@ end
 
 _fits(::Type{R}, x::Integer) where {R <: Integer} = R === BigInt || typemin(R) <= x <= typemax(R)
 _fits(::Type{Complex{R}}, z::Complex) where {R <: Integer} = _fits(R, real(z)) && _fits(R, imag(z))
+_fits(::Type{Rational{R}}, q::Rational) where {R <: Integer} = _fits(R, numerator(q)) && _fits(R, denominator(q))
 
 function _checked_result(::Type{R}, P) where {R}
     _fits(R, P) || throw(OverflowError(
@@ -180,7 +214,7 @@ function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol,
         return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads))
     elseif bits == 128
         return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads))
-    elseif alg !== :naive && K !== nothing
+    elseif (alg === :ryser || alg === :glynn) && K !== nothing
         return _checked_result(R, _run_modular(A, alg, K, threads))
     else
         return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads))
@@ -245,7 +279,8 @@ _pow2_scale(x::AbstractFloat, k::Int) = ldexp(x, -k)
 _pow2_scale(z::Complex{<:AbstractFloat}, k::Int) = complex(ldexp(real(z), -k), ldexp(imag(z), -k))
 _pow2_scale(x, k::Int) = x / big(2)^k
 
-function _select_field(method::Symbol, m::Int, n::Int, halving::Bool, ::Type{T}) where {T}
+function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T}) where {T}
+    m, n = size(A)
     if method !== :auto
         if method === :dft
             throw(ArgumentError("method = :dft is implemented in modular arithmetic, for " *
@@ -270,12 +305,15 @@ function _select_field(method::Symbol, m::Int, n::Int, halving::Bool, ::Type{T})
             best, cost = alg, c
         end
     end
+    best, _ = _consider_structured(A, best, cost, _ -> 1.0, halving)
     return best
 end
 
 function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool) where {T}
     m, n = size(A)
     alg === :naive && return _naive(A)
+    alg === :multiset && return halving ? _run_multiset_glynn(A, threads) : _run_multiset(A, threads)
+    alg === :frontier && return _run_frontier(A)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(A)
         S = _pow2_scale(_gray_sum(D, v0, w, nbits, threads), n - 1)
@@ -293,7 +331,7 @@ function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
     m, n = size(A)
     C = _compute_type(T)
     halving = exact_halving(C)
-    alg = _select_field(method, m, n, halving, T)
     Ac = C === T ? A : convert(Matrix{C}, A)
+    alg = _select_field(method, Ac, halving, T)
     return convert(R, _run_field(Ac, alg, halving, threads))
 end

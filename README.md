@@ -26,7 +26,7 @@ true
 julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (Apple M1)
 ```
 
-* `permanent(A; method = :auto | :naive | :ryser | :glynn | :dft, threads = true)` for square
+* `permanent(A; method = :auto | :naive | :ryser | :glynn | :dft | :multiset | :frontier, threads = true)` for square
   and rectangular matrices of any `Number` type.
 * Gray-code Ryser, Nijenhuis–Wilf and Glynn kernels, including rectangular Ryser and a
   rectangular Glynn variant with O(m) work per term. There is no allocation in the hot
@@ -38,6 +38,10 @@ julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (A
   rather than returning a wrong value.
 * `method = :dft`: Fonollosa's discrete-Fourier formula in modular arithmetic, an
   exact cross-check that shares no algebra with Ryser or Glynn.
+* Structure-aware methods, chosen automatically by `:auto`: block decomposition into
+  connected components, `:multiset` for repeated columns or rows (Π(μ_k+1) terms), and
+  `:frontier` for sparse and banded matrices (cost exponential in the frontier width,
+  linear in n for fixed bandwidth).
 * Deterministic multithreading: bitwise identical results for any thread count.
 * No dependencies.
 
