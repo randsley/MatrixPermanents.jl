@@ -191,7 +191,7 @@ true
   count paths and cycles by length*, Inf. Process. Lett. 60 (1996); D. G. Glynn,
   *The permanent of a square matrix*, Eur. J. Combin. 31 (2010) 1887–1891.
 * E. Carlen, E. H. Lieb and M. Loss, *An inequality of Hadamard type for permanents*,
-  Methods Appl. Anal. 13 (2006) 1–17.
+  Methods Appl. Anal. 13 (2006) 1–18.
 * C. Masschelein, M. Richer and P. W. Ayers, *Optimizing and benchmarking the
   computation of the permanent of general matrices*, arXiv:2510.03421 (2025).
 * J. A. R. Fonollosa, *Ryser, Glynn, and the discrete Fourier transform: orthogonal

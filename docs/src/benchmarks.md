@@ -10,7 +10,7 @@ relative tolerance 1e-6).
 approximation of an exact integer permanent; `error` = threw (for example
 `InexactError`); `n/a` = element type not supported; `—` = skipped because the
 predicted time exceeded the 120 s budget.
-Permanents.jl, thewalrus and qc-permanent are single-threaded; SUperman (OpenMP) and
+Permanents.jl, thewalrus [Gupt2019](@cite) and qc-permanent are single-threaded; SUperman (OpenMP) and
 MatrixPermanents are measured on 1 thread and on all threads. For integer inputs,
 MatrixPermanents is called as `permanent(BigInt, A)`. `permanent(A)` would return
 an `Int` and raise `OverflowError` once the exact permanent exceeds `typemax(Int)`.
@@ -120,8 +120,8 @@ should be correspondingly faster; that has not been measured here.
 
 ## SUperman
 
-[SUperman](https://github.com/SU-HPC/superman) (Elbek, Taşyaran, Uçar & Kaya,
-*Comput. Phys. Commun.* 321, 110027, 2026; MIT) is primarily a CUDA code. Its CPU
+[SUperman](https://github.com/SU-HPC/superman) [Elbek2026](@cite),
+MIT-licensed, is primarily a CUDA code. Its CPU
 mode, measured here, is an OpenMP Gray-code Ryser kernel with the Nijenhuis–Wilf
 half-row-sum shift (2^(n−1) terms), in `double` or `complex<double>` arithmetic; it has no exact integer mode, so `BigInt` is `n/a`
 and 0/1 results are floating point. It is a command-line program that reads a
@@ -134,7 +134,7 @@ supports Linux; here it is built with Homebrew GCC on macOS.
 
 ## Not included
 
-* **Lundow & Markström** (*J. Comput. Phys.* 2022, Fortran + OpenMP/MPI): the
+* **Lundow & Markström** [LundowMarkstrom2022](@cite), Fortran + OpenMP/MPI: the
   download page cited in the paper (`abel.math.umu.se/~klasm/PERM/`) returns 404,
   and no public copy of the code could be found.
 
@@ -150,4 +150,12 @@ BenchmarkTools, CairoMakie) and `benchmark/python/` (PythonCall + CondaPkg, with
 thewalrus and qc-permanent from conda-forge/PyPI), and builds SUperman's CPU mode
 (needs CMake and a GCC with OpenMP). It then runs the Julia, Python and SUperman
 benchmarks one after the other and regenerates this page.
+
+
+## References
+
+```@bibliography
+Pages = ["benchmarks.md"]
+Canonical = false
+```
 

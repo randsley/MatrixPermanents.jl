@@ -6,7 +6,8 @@ and columns by ``j``.
 
 ## One Gray-code engine
 
-Ryser's formula, the Nijenhuis–Wilf formula and Glynn's formula, square or rectangular,
+Ryser's formula [Ryser1963](@cite), the Nijenhuis–Wilf formula [NijenhuisWilf1978](@cite)
+and Glynn's formula [Balasubramanian1980, BaxFranklin1996, Glynn2010](@cite), square or rectangular,
 are all instances of one sum over the binary reflected Gray code
 ``g_k = k ⊻ (k ≫ 1)``:
 
@@ -42,11 +43,11 @@ so summing over ``|T| = m`` gives
 \operatorname{per}(A) = \sum_{|S| ≤ m} (-1)^{m-|S|} \binom{n-|S|}{m-|S|} f(S)
 ```
 
-(Ryser 1963; Masschelein, Richer & Ayers 2025, eq. 6).
+([Ryser1963](@citet); see also [Masschelein2025; eq. 6](@citet)).
 
 ### Rectangular Glynn
 
-Masschelein, Richer & Ayers (2025) pad ``A`` with ``n-m`` rows of ones to an ``n × n``
+[Masschelein2025](@citet) pad ``A`` with ``n-m`` rows of ones to an ``n × n``
 matrix ``A'``. Then ``\operatorname{per}(A') = (n-m)!\,\operatorname{per}(A)``, because
 each injective map ``[m] ↪ [n]`` extends to ``(n-m)!`` permutations. They then apply
 Glynn's formula to ``A'``, at O(n) per term. Here the signs ``δ`` act on the *columns*
@@ -77,7 +78,7 @@ Write ``r_i = \sum_j |a_{ij}|``. Before running anything, an a priori bound
 ``B ≥ |\operatorname{per}(A)|`` is computed. It is the smallest of:
 
 * the row-sum bound ``\prod_i r_i``, and for square ``A`` the column-sum bound;
-* for square ``A``, the Carlen–Lieb–Loss bound
+* for square ``A``, the Carlen–Lieb–Loss bound [CarlenLiebLoss2006](@cite)
   ``\frac{n!}{n^{n/2}} \prod_i \lVert a_{i,:}\rVert_2`` and its column analogue. This
   is exact for the all-ones matrix.
 
@@ -111,12 +112,12 @@ division by ``2^{n-1}(n-m)!``, which is invertible modulo any prime ``p > n``. S
 ``\operatorname{per}(A) \bmod p`` comes from running the same Gray-code series in
 ``\mathbb{F}_p`` and multiplying by the inverse of the normalisation. With primes
 ``p_1, …, p_K`` whose product ``M`` exceeds ``2B``, the residues determine
-``\operatorname{per}(A)`` uniquely in ``(-M/2, M/2]``. Garner's algorithm recovers it.
+``\operatorname{per}(A)`` uniquely in ``(-M/2, M/2]``. Garner's algorithm [Garner1959](@cite) recovers it.
 
 * **Primes.** The 4096 largest primes ``p \equiv 1 \pmod 4`` below ``2^{31}``, found
   at precompile time by a deterministic Miller–Rabin test with bases 2, 7 and 61
-  (correct below ``4.7 \cdot 10^9``).
-* **Arithmetic.** Montgomery form with ``R = 2^{32}``: a product is one widening
+  (correct below ``4.7 \cdot 10^9`` [Jaeschke1993](@cite)).
+* **Arithmetic.** Montgomery form [Montgomery1985](@cite) with ``R = 2^{32}``: a product is one widening
   ``32 × 32`` multiply, one low multiply and one multiply-add, followed by one unsigned
   `min`. Additions and subtractions also use a single `min` against the wrapped
   candidate, so there are no branches. Residues of all primes are stored contiguously
@@ -136,7 +137,8 @@ division by ``2^{n-1}(n-m)!``, which is invertible modulo any prime ``p > n``. S
 
 ### An independent cross-check: the DFT formula
 
-`method = :dft` implements Fonollosa's discrete-Fourier formula (Fonollosa 2026). The
+`method = :dft` implements the discrete-Fourier formula of
+[Fonollosa (2026, *Ryser, Glynn, and the discrete Fourier transform*)](@cite Fonollosa2026a). The
 coefficient of ``x_0 \cdots x_{n-1}`` in ``\prod_i \sum_j a_{ij} x_j`` is the
 permanent. With ``x_j = z^{2^j}``, it is the coefficient of ``z^{2^n-1}``, and a
 length-``N = 2^n`` discrete Fourier transform reads it off:
@@ -150,7 +152,7 @@ length-``N = 2^n`` discrete Fourier transform reads it off:
 No other multiset of ``n`` powers of two sums to ``2^n - 1`` modulo ``2^n``: such a sum
 is at most ``n 2^{n-1} < 2^{n+1} - 1``, and the binary expansion is the unique
 representation with the fewest terms. So no other monomial aliases onto the target.
-Fonollosa (2026b) shows that ``2^n - 2^{\lfloor \log_2 n\rfloor}`` is the smallest valid
+[Fonollosa (2026, *Minimum modulus for the unique multiset-sum problem*)](@cite Fonollosa2026b) shows that ``2^n - 2^{\lfloor \log_2 n\rfloor}`` is the smallest valid
 length for this exponent family. The implementation keeps ``N = 2^n``, because of the
 bit structure used next.
 
@@ -211,10 +213,11 @@ the same ``s``. Hence
 
 with the Ryser weight ``w(t) = (-1)^{n-t}`` (square) or
 ``(-1)^{m-t}\binom{n-t}{m-t}`` (rectangular). There are ``\prod_k(\mu_k+1)`` terms
-instead of ``2^n``. Repeated rows of a square matrix are repeated columns of
+instead of ``2^n``. [Morse2024](@citet) use the same grouping, in Glynn form, for
+repeated photon modes in boson sampling. Repeated rows of a square matrix are repeated columns of
 ``A^{\mathsf T}``; the orientation with fewer terms is used.
 
-The terms are visited in the reflected mixed-radix Gray code (Knuth, Algorithm H), in
+The terms are visited in the reflected mixed-radix Gray code [Knuth2011; Algorithm H](@cite), in
 which each step changes one ``s_k`` by ±1. The row sums change by ``\pm c_k`` in
 O(m), exactly as in the binary Gray-code engine. The binomial weight is the product
 over the classes with ``\mu_k > 1``. As in the dense engine, the highest-multiplicity
@@ -265,8 +268,8 @@ are merged. The state is therefore the set of used **open** columns, a bit mask 
 at most 64 slots, and with ``f`` open columns of which ``u`` are used there are at most
 ``\binom{f}{u}`` states. For bandwidth ``w`` (``a_{ij} = 0`` for ``|i-j| > w``) at most
 ``2w+1`` columns are open, so the cost is ``O(n\,\binom{2w+1}{w}\,w)``, linear in
-``n``. This is the regime of Lundow & Markström's linear-time algorithm for matrices of
-limited bandwidth. A block-diagonal or otherwise sparse pattern with a small frontier
+``n``. This is the regime of the linear-time algorithm of [LundowMarkstrom2022](@citet) for
+matrices of limited bandwidth. A block-diagonal or otherwise sparse pattern with a small frontier
 benefits in the same way.
 
 The frontier depends on the row order. The planner simulates it for the given order
@@ -374,29 +377,7 @@ The constants affect only speed, never results.
 
 ## References
 
-* H. J. Ryser, *Combinatorial Mathematics*, Carus Mathematical Monographs 14, MAA (1963).
-* A. Nijenhuis and H. S. Wilf, *Combinatorial Algorithms*, 2nd ed., Academic Press (1978),
-  ch. 23.
-* K. Balasubramanian, *Combinatorics and diagonals of matrices*, PhD thesis, Indian
-  Statistical Institute, Calcutta (1980).
-* E. Bax and J. Franklin, *A finite-difference sieve to count paths and cycles by length*,
-  Inform. Process. Lett. 60 (1996) 171–176.
-* D. G. Glynn, *The permanent of a square matrix*, European J. Combin. 31 (2010)
-  1887–1891.
-* E. Carlen, E. H. Lieb and M. Loss, *An inequality of Hadamard type for permanents*,
-  Methods Appl. Anal. 13 (2006) 1–17.
-* C. Masschelein, M. Richer and P. W. Ayers, *Optimizing and benchmarking the computation
-  of the permanent of general matrices*, arXiv:2510.03421 (2025).
-* J. A. R. Fonollosa, *Ryser, Glynn, and the discrete Fourier transform: orthogonal
-  schemes for the permanent*, arXiv:2607.09949 (2026).
-* J. A. R. Fonollosa, *Minimum modulus for the unique multiset-sum problem*,
-  arXiv:2607.08366 (2026) (cited above as Fonollosa 2026b).
-* D. E. Knuth, *The Art of Computer Programming*, vol. 4A: *Combinatorial Algorithms,
-  Part 1*, Addison-Wesley (2011), §7.2.1.1, Algorithm H.
-* P. H. Lundow and K. Markström, *Efficient computation of permanents, with
-  applications to Boson sampling and random matrices*, arXiv:1904.06229.
-* P. L. Montgomery, *Modular multiplication without trial division*, Math. Comp. 44
-  (1985) 519–521.
-* H. L. Garner, *The residue number system*, IRE Trans. Electron. Comput. EC-8 (1959)
-  140–147.
-* G. Jaeschke, *On strong pseudoprimes to several bases*, Math. Comp. 61 (1993) 915–926.
+```@bibliography
+Pages = ["algorithms.md"]
+Canonical = false
+```
