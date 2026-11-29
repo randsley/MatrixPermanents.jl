@@ -4,3 +4,8 @@
 /Manifest*.toml
 /docs/Manifest*.toml
 /docs/build/
+/test/Manifest*.toml
+/benchmark/Manifest*.toml
+/audit/Permanents.jl/
+/audit/env_*/Manifest*.toml
+.CondaPkg/

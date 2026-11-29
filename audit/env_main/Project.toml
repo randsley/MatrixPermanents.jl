@@ -1,0 +1,6 @@
+[deps]
+BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
+Permanents = "e0809bc7-674c-4283-bd35-3a6d484c6d12"
+
+[sources]
+Permanents = {path = "../Permanents.jl"}

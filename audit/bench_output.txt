@@ -1,0 +1,14 @@
+| n | eltype | function | min time | allocs | memory |
+|---|---|---|---|---|---|
+| 20 | Float64 | ryser | 0.004 s | 2 | 240 bytes |
+| 20 | Float64 | fast_glynn_perm | 0.016 s | 1048624 | 112.01 MiB |
+| 22 | Float64 | ryser | 0.018 s | 2 | 256 bytes |
+| 22 | Float64 | fast_glynn_perm | 0.068 s | 4194356 | 480.01 MiB |
+| 24 | Float64 | ryser | 0.055 s | 2 | 272 bytes |
+| 24 | Float64 | fast_glynn_perm | 0.272 s | 16777272 | 2.00 GiB |
+| 20 | ComplexF64 | ryser | 0.015 s | 2 | 416 bytes |
+| 20 | ComplexF64 | fast_glynn_perm | 0.042 s | 1048624 | 200.01 MiB |
+| 22 | ComplexF64 | ryser | 0.066 s | 2 | 448 bytes |
+| 22 | ComplexF64 | fast_glynn_perm | 0.185 s | 4194356 | 864.01 MiB |
+| 24 | ComplexF64 | ryser | 0.304 s | 2 | 496 bytes |
+| 24 | ComplexF64 | fast_glynn_perm | 0.801 s | 16777272 | 3.75 GiB |
