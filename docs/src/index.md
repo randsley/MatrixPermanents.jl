@@ -16,7 +16,8 @@ Fast matrix permanents in Julia, exact when the inputs are exact:
   integers. The result type follows the input. Intermediate overflow is impossible, and
   an `OverflowError` is raised if the exact result does not fit the result type.
 * **Gray-code Ryser, Nijenhuis–Wilf and Glynn** kernels with O(m) work and no allocation
-  per term. BigInt uses in-place GMP operations.
+  per term. Results wider than 128 bits use multi-modular arithmetic: residues modulo
+  many 31-bit primes, vectorised across primes, recombined by the Chinese remainder theorem.
 * **Deterministic multithreading.** The result is bitwise identical for any thread
   count, including for floating point.
 * **No dependencies** beyond Julia's standard library.

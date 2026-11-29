@@ -86,7 +86,8 @@ end
     for n in 1:8, m in 1:n, rep in 1:2
         A = gen(m, n)
         exact = ref_perm(T <: AbstractFloat || T <: Complex ? big.(A) : (T <: Integer ? big.(A) : Rational{BigInt}.(A)))
-        for meth in METHODS, B in (A, permutedims(A))
+        methods = T <: Union{Integer, Rational} ? (METHODS..., :dft) : METHODS
+        for meth in methods, B in (A, permutedims(A))
             p = permanent(B; method = meth)
             if T <: Union{Integer, Rational}
                 @test p == exact
@@ -104,7 +105,7 @@ end
         rand(rng, 0:1, 12, 12),                     # Int64 tier
         rand(rng, 0:1, 22, 22),                     # Int128 split-word (lanes) tier
         rand(rng, -2^40:2^40, 6, 6),                # Int128 plain tier (lanes infeasible)
-        rand(rng, big(2)^70:big(2)^71, 5, 5),       # BigInt (in-place GMP) tier
+        rand(rng, big(2)^70:big(2)^71, 5, 5),       # wide tier (multi-modular + CRT)
         rand(rng, -9:9, 5, 9),                      # rectangular
         Complex.(rand(rng, -5:5, 6, 6), rand(rng, -5:5, 6, 6)),   # Gaussian integers
     )
@@ -118,6 +119,72 @@ end
     # Unsigned entries ≥ 2^63 reduce correctly modulo 2^64.
     U = rand(rng, UInt64(2)^63:UInt64(2)^63 + 100, 3, 3)
     @test permanent(BigInt, U) == ref_perm(big.(U))
+end
+
+@testset "multi-modular arithmetic and CRT" begin
+    ps = MP.MOD_PRIMES
+    @test length(unique(ps)) == length(ps)
+    @test all(p -> 2^30 < p < 2^31 && p % 4 == 1, ps)
+    @test all(p -> MP._isprime_u32(UInt64(p)), ps[1:50])
+    @test all(p -> all(d -> p % d != 0, 3:2:46341), ps[1:5])       # trial division to √(2^31)
+    @test !MP._isprime_u32(UInt64(3215031751))                       # strong pseudoprime to 2, 3, 5, 7
+    for p in ps[1:20]
+        @test p * MP._neg_inv32(p) == typemax(UInt32)                # p · (-p⁻¹) ≡ -1 (mod 2^32)
+        ι = MP._sqrt_minus_one(p)
+        @test widemul(ι, ι) % p == p - 1
+    end
+    rng = MersenneTwister(11)
+    for p in ps[1:4], _ in 1:1000
+        a, b = rand(rng, UInt32(0):(p - one(p))), rand(rng, UInt32(0):(p - one(p)))
+        q = MP._neg_inv32(p)
+        am, bm = MP._to_mont(Int64(a), p), MP._to_mont(Int64(b), p)
+        @test MP._from_mont(MP._mulm(am, bm, p, q), p, q) == widemul(a, b) % p
+        @test MP._addm(a, b, p) == (UInt64(a) + b) % p
+        @test MP._subm(a, b, p) == mod(Int64(a) - Int64(b), Int64(p))
+    end
+    # CRT in the symmetric range, including values near ±M/2.
+    P = Int64.(ps[1:3]); M = prod(big.(P))
+    for x in (big(0), big(-1), M ÷ 2, -(M ÷ 2) + 1, rand(rng, -(M ÷ 2):(M ÷ 2)))
+        @test MP._crt([Int64(mod(x, p)) for p in P], P) == x
+    end
+    # Modular kernel against the GMP kernel, both formulas, square, rectangular, Gaussian.
+    for (m, n) in ((1, 1), (2, 2), (7, 7), (11, 11), (4, 9), (9, 13)), gauss in (false, true)
+        A = gauss ? Complex{BigInt}.(complex.(rand(rng, -big(2)^80:big(2)^80, m, n), rand(rng, -9:9, m, n))) :
+                    rand(rng, -big(2)^200:big(2)^200, m, n)
+        K = MP._mod_prime_count(MP._log2_magnitude_bound(A))
+        @test K % 4 == 0
+        ref = MP._run_exact(eltype(A), A, :ryser, 0, false)
+        for alg in (:ryser, :glynn)
+            @test MP._run_modular(A, alg, K, false) == ref
+            @test MP._run_modular(A, alg, K, true) == ref
+        end
+    end
+    # Signs: J_n − 2I has permanents of both signs; entries far beyond Float64.
+    for n in 1:9
+        A = big.(ones(Int, n, n)) .- 2 .* big.(Matrix{Int}(I, n, n))
+        @test permanent(A) == ref_perm(A)
+    end
+    H = rand(rng, -big(2)^1500:big(2)^1500, 6, 6)
+    @test isfinite(MP._log2_magnitude_bound(H)) && MP._magnitude_bound(H) == Inf
+    @test permanent(H) == ref_perm(H)
+end
+
+@testset "DFT method (Fonollosa)" begin
+    rng = MersenneTwister(13)
+    for n in 1:9, m in 1:n
+        A = rand(rng, -50:50, m, n)
+        @test permanent(A; method = :dft) == ref_perm(big.(A))
+        G = Complex.(rand(rng, -5:5, m, n), rand(rng, -5:5, m, n))
+        @test permanent(G; method = :dft) == ref_perm(Complex{BigInt}.(G))
+    end
+    A = rand(rng, 0:1, 18, 18)
+    @test permanent(A; method = :dft) == permanent(A; method = :glynn)
+    @test permanent(A; method = :dft, threads = false) == permanent(A; method = :dft)
+    W = rand(rng, -big(2)^62:big(2)^62, 12, 16)
+    @test permanent(W; method = :dft) == permanent(W; method = :ryser)
+    @test permanent([1//2 1//3; 1//5 1//7]; method = :dft) == 29 // 210
+    @test_throws ArgumentError permanent(randn(4, 4); method = :dft)
+    @test_throws ArgumentError permanent(ones(Int, 30, 30); method = :dft)   # no p ≡ 1 mod 2^30 in range
 end
 
 @testset "identities" begin
@@ -276,6 +343,19 @@ end
     Ds, v0s = MP._split_parts(D, v0, MP._lane_layout(A))
     MP._gray_block_sum(Ds, v0s, w, 0, 1 << nb)
     @test (@allocated MP._gray_block_sum(Ds, v0s, w, 0, 1 << nb)) <= 512
+    Am = rand(-big(2)^90:big(2)^90, 14, 14)
+    D, v0, w, nb = MP._glynn_parts(Am)
+    K = MP._mod_prime_count(MP._log2_magnitude_bound(Am))
+    L = MP._mod_lanes(K, false)
+    Dm = Array{UInt32, 3}(undef, K, 14, nb); v0m = Matrix{UInt32}(undef, K, 14)
+    for k in 1:K, i in 1:14
+        v0m[k, i] = MP._to_mont(MP._residue(v0[i], L, k), L.p[k])
+        for j in 1:nb
+            Dm[k, i, j] = MP._to_mont(MP._residue(D[i, j], L, k), L.p[k])
+        end
+    end
+    MP._mod_block_sum(Dm, v0m, w, L, 0, 1 << nb)
+    @test (@allocated MP._mod_block_sum(Dm, v0m, w, L, 0, 1 << nb)) <= 16 * 1024   # fixed temporaries
     Bg = rand(big(2)^70:big(2)^71, 14, 14)
     D, v0, w, nb = MP._glynn_parts(Bg)
     MP._gray_block_sum(D, v0, w, 0, 1 << nb)
@@ -285,7 +365,7 @@ end
 @testset "type stability (JET)" begin
     for A in (randn(6, 6), randn(ComplexF64, 6, 6), rand(0:1, 6, 6), rand(-3:3, 4, 7),
               big.(rand(0:1, 5, 5)), rand(Int8, 3, 3), [1//2 1//3; 1//5 1//7], rand(Bool, 4, 4),
-              Complex.(rand(-2:2, 4, 4), 1), randn(Float32, 3, 5))
+              Complex.(rand(-2:2, 4, 4), 1), randn(Float32, 3, 5), rand(-big(2)^300:big(2)^300, 5, 5))
         @test_opt target_modules = (MatrixPermanents,) permanent(A)
         @test_call permanent(A)
         @inferred permanent(A)

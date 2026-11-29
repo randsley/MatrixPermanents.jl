@@ -19,12 +19,17 @@ const GRAY_STEP_COST = 37.0
 
 # Relative per-unit cost of the exact integer kernels by accumulator width (Int64 = 1).
 # INT128_SPLIT_COST applies when the split-word (lane) kernel is usable, i.e. rows with
-# small absolute sums; INT128_COST is the plain wrapping Int128 kernel. BIGINT_COST is
-# measured for entries of about 70 bits and is only a coarse guide: GMP cost grows with
-# operand size, but BigInt is chosen only when no machine word suffices anyway.
+# small absolute sums; INT128_COST is the plain wrapping Int128 kernel. BIGINT_COST
+# (GMP, measured for entries of about 70 bits) applies only beyond the modular prime
+# table, where no other exact kernel remains.
 const INT128_SPLIT_COST = 1.0
 const INT128_COST = 2.2
 const BIGINT_COST = 75.0
+
+# Multi-modular wide tier with K 31-bit primes (K a multiple of 4): cost per unit
+# ≈ MOD_BASE_COST + MOD_LANE_COST·K. Fitted for K = 8…168 on 20×20 Glynn.
+const MOD_BASE_COST = 9.0
+const MOD_LANE_COST = 0.68
 
 # Gray-code series are split into ≥ 2^MIN_BLOCK_BITS-term blocks, at most
 # 2^MAX_BLOCKS_LOG2 blocks. A series shorter than 2^(MIN_BLOCK_BITS+1) terms runs in a

@@ -89,13 +89,13 @@ Only correct results are plotted. Each other library is shown by its fastest cor
 
 | n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 16 | 3.7 ms | 12.9 ms | error | 94.4 ms ≈ | n/a | n/a | n/a | n/a | n/a |
-| 18 | 12.4 ms | 59.0 ms | error | 428.6 ms ≈ | n/a | n/a | n/a | n/a | n/a |
-| 20 | 53.4 ms | 270.4 ms | error | 3.06 s ≈ | n/a | n/a | n/a | n/a | n/a |
-| 22 | 241.4 ms | 1.24 s | error | 13.95 s ≈ | n/a | n/a | n/a | n/a | n/a |
-| 24 | 1.08 s | 5.58 s | error | 63.76 s ≈ | n/a | n/a | n/a | n/a | n/a |
-| 26 | 4.80 s | 24.35 s | error | — | n/a | n/a | n/a | n/a | n/a |
-| 28 | 20.85 s | 108.29 s | error | — | n/a | n/a | n/a | n/a | n/a |
+| 16 | 2.8 ms | 7.7 ms | error | 89.7 ms ≈ | n/a | n/a | n/a | n/a | n/a |
+| 18 | 8.9 ms | 33.7 ms | error | 407.8 ms ≈ | n/a | n/a | n/a | n/a | n/a |
+| 20 | 36.9 ms | 160.9 ms | error | 2.84 s ≈ | n/a | n/a | n/a | n/a | n/a |
+| 22 | 159.9 ms | 747.1 ms | error | 13.93 s ≈ | n/a | n/a | n/a | n/a | n/a |
+| 24 | 744.2 ms | 3.51 s | error | 62.38 s ≈ | n/a | n/a | n/a | n/a | n/a |
+| 26 | 3.35 s | 15.88 s | error | — | n/a | n/a | n/a | n/a | n/a |
+| 28 | 15.88 s | 72.72 s | error | — | n/a | n/a | n/a | n/a | n/a |
 
 ## Not included
 

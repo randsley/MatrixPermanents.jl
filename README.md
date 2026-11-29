@@ -26,15 +26,18 @@ true
 julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (Apple M1)
 ```
 
-* `permanent(A; method = :auto | :naive | :ryser | :glynn, threads = true)` for square
+* `permanent(A; method = :auto | :naive | :ryser | :glynn | :dft, threads = true)` for square
   and rectangular matrices of any `Number` type.
 * Gray-code Ryser, Nijenhuis–Wilf and Glynn kernels, including rectangular Ryser and a
   rectangular Glynn variant with O(m) work per term. There is no allocation in the hot
-  loop, and BigInt uses in-place GMP operations.
+  loop.
 * Exact `Bool`/integer/`BigInt`/`Rational`/Gaussian-integer results, whose type follows
-  the input. An a priori bound selects wrapping `Int64`, `Int128` or `BigInt`
-  accumulation. Intermediate overflow is harmless, and an `OverflowError` is raised
+  the input. An a priori bound selects wrapping `Int64` or `Int128` accumulation, or,
+  for wider results, multi-modular arithmetic: residues modulo many 31-bit primes,
+  vectorised across primes, followed by the Chinese remainder theorem. Intermediate overflow is harmless, and an `OverflowError` is raised
   rather than returning a wrong value.
+* `method = :dft`: Fonollosa's discrete-Fourier formula in modular arithmetic, an
+  exact cross-check that shares no algebra with Ryser or Glynn.
 * Deterministic multithreading: bitwise identical results for any thread count.
 * No dependencies.
 

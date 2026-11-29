@@ -14,5 +14,12 @@ TableWeights
 _gray_block_sum
 _gray_sum
 _magnitude_bound
+_log2_magnitude_bound
 _lane_layout
+ModLanes
+ModTable
+_mod_block_sum
+_run_modular
+_dft_block_sum
+_run_dft
 ```

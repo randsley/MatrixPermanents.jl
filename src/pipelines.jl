@@ -1,7 +1,7 @@
 # Element-type pipelines. Each takes a dense m×n matrix with 1 ≤ m ≤ n, picks a method,
 # runs it in a suitable computation type and converts the result to the result type R.
 
-const METHODS = (:auto, :naive, :ryser, :glynn)
+const METHODS = (:auto, :naive, :ryser, :glynn, :dft)
 
 # ------------------------------------------------------------------ cost model
 
@@ -68,15 +68,21 @@ function _required_width(B::Float64, k::Int)
     return 0
 end
 
-_width_cost(bits::Int, split::Bool) =
-    bits == 64 ? 1.0 : bits == 128 ? (split ? INT128_SPLIT_COST : INT128_COST) : BIGINT_COST
+# Relative cost of an accumulator tier. Width 0 is the wide tier: the multi-modular
+# kernel with K word primes (`modular.jl`), or GMP when the bound exceeds the prime table.
+function _width_cost(bits::Int, split::Bool, K::Union{Nothing, Int})
+    bits == 64 && return 1.0
+    bits == 128 && return split ? INT128_SPLIT_COST : INT128_COST
+    return K === nothing ? BIGINT_COST : MOD_BASE_COST + MOD_LANE_COST * K
+end
 
 # Power of two k in the final division by 2^k·o (o odd; only rectangular Glynn has o > 1).
 _exact_shift(alg::Symbol, m::Int, n::Int) = alg === :glynn ? _glynn_shift(m, n) : 0
 
 # Choose method and accumulator width. `split` is whether the split-word Int128 kernel
-# applies. It is evaluated lazily, only when some candidate needs 128 bits.
-function _select_exact(method::Symbol, A::Matrix, B::Float64)
+# applies. It is evaluated lazily, only when some candidate needs 128 bits. `K` is the
+# number of primes for the wide tier (`nothing`: beyond the prime table, use GMP).
+function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, Int})
     m, n = size(A)
     if method !== :auto
         _check_gray_size(method, m, n, false)
@@ -87,7 +93,7 @@ function _select_exact(method::Symbol, A::Matrix, B::Float64)
     best = :naive
     k = 0
     bits = _required_width(B, 0)
-    cost = _base_cost(:naive, m, n, false) * _width_cost(bits, false)
+    cost = _base_cost(:naive, m, n, false) * _width_cost(bits, false, nothing)
     for alg in (:glynn, :ryser)
         _feasible(alg, m, n, false) || continue
         ka = _exact_shift(alg, m, n)
@@ -95,7 +101,7 @@ function _select_exact(method::Symbol, A::Matrix, B::Float64)
         if ba == 128 && split == 0
             split = _lane_layout(A) === nothing ? 1 : 2
         end
-        ca = _base_cost(alg, m, n, false) * _width_cost(ba, split == 2)
+        ca = _base_cost(alg, m, n, false) * _width_cost(ba, split == 2, K)
         if ca < cost
             best, k, bits, cost = alg, ka, ba, ca
         end
@@ -164,13 +170,18 @@ end
 function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol,
                           threads::Bool) where {T <: Union{Integer, Complex{<:Integer}}, R}
     m, n = size(A)
-    B = _magnitude_bound(A)
-    B == 0.0 && return zero(R)
-    alg, k, bits = _select_exact(method, A, B)
+    lB = _log2_magnitude_bound(A)
+    lB == -Inf && return zero(R)
+    method === :dft && return _checked_result(R, _run_dft(A, lB, threads))
+    B = exp2(lB)
+    K = _mod_prime_count(lB)
+    alg, k, bits = _select_exact(method, A, B, K)
     if bits == 64
         return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads))
     elseif bits == 128
         return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads))
+    elseif alg !== :naive && K !== nothing
+        return _checked_result(R, _run_modular(A, alg, K, threads))
     else
         return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads))
     end
@@ -236,6 +247,11 @@ _pow2_scale(x, k::Int) = x / big(2)^k
 
 function _select_field(method::Symbol, m::Int, n::Int, halving::Bool, ::Type{T}) where {T}
     if method !== :auto
+        if method === :dft
+            throw(ArgumentError("method = :dft is implemented in modular arithmetic, for " *
+                                "integer, Gaussian-integer and rational matrices only; " *
+                                "element type $T is not supported"))
+        end
         if method === :glynn && !halving
             throw(ArgumentError("method = :glynn divides by 2^(n-1), which is not exact " *
                                 "for element type $T; use method = :ryser, or define " *

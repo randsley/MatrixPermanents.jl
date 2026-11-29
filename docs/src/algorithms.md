@@ -97,11 +97,74 @@ method:
    lane's product is formed exactly in `Int64`, and the four lane products are combined
    with two widening multiplies. This runs four independent one-cycle multiply chains
    instead of one serial chain of 128-bit multiplies, about 2.3× faster;
-3. `BigInt`, with every operation in place through `Base.GMP.MPZ`
-   (`mpz_add`, `mpz_sub`, `mpz_mul` into preallocated values).
+3. multi-modular arithmetic (below) for anything wider. In-place GMP `BigInt`
+   arithmetic through `Base.GMP.MPZ` remains only as a fallback for bounds beyond the
+   prime table, ``B > 2^{126\,900}``.
 
 `:auto` weighs the cost of each method by the relative cost of its accumulator width.
 For example, ``2^n``-term Ryser in `Int64` can beat ``2^{n-1}``-term Glynn in `Int128`.
+
+### Multi-modular arithmetic and the Chinese remainder theorem
+
+Every formula is a polynomial identity over ``\mathbb{Z}``, apart from Glynn's final
+division by ``2^{n-1}(n-m)!``, which is invertible modulo any prime ``p > n``. So
+``\operatorname{per}(A) \bmod p`` comes from running the same Gray-code series in
+``\mathbb{F}_p`` and multiplying by the inverse of the normalisation. With primes
+``p_1, …, p_K`` whose product ``M`` exceeds ``2B``, the residues determine
+``\operatorname{per}(A)`` uniquely in ``(-M/2, M/2]``. Garner's algorithm recovers it.
+
+* **Primes.** The 4096 largest primes ``p \equiv 1 \pmod 4`` below ``2^{31}``, found
+  at precompile time by a deterministic Miller–Rabin test with bases 2, 7 and 61
+  (correct below ``4.7 \cdot 10^9``).
+* **Arithmetic.** Montgomery form with ``R = 2^{32}``: a product is one widening
+  ``32 × 32`` multiply, one low multiply and one multiply-add, followed by one unsigned
+  `min`. Additions and subtractions also use a single `min` against the wrapped
+  candidate, so there are no branches. Residues of all primes are stored contiguously
+  (lane index innermost), so each step of the series is a short loop of independent
+  32-bit operations. LLVM vectorises it, four lanes per NEON register on AArch64. ``K``
+  is rounded up to a multiple of four so the loops have no scalar tail.
+* **Gaussian integers.** Because ``p \equiv 1 \pmod 4``, ``\mathbb{F}_p`` contains
+  ``ι = \sqrt{-1}``. Each prime gets two lanes, one for each embedding
+  ``i \mapsto \pm ι``. From ``P_\pm = \operatorname{re} \pm ι\,\operatorname{im}``,
+  ``\operatorname{re} = (P_+ + P_-)/2`` and ``\operatorname{im} = (P_+ - P_-)/(2ι)``.
+* **Cost.** About one cycle per lane per row on an Apple M1, i.e. ``O(m K)`` per term
+  with ``K ≈ \log_2(2B)/31``. GMP's cost per term is also quadratic in the operand size,
+  but with much larger constants and per-call overheads. On 20×20 matrices the modular
+  kernel is 1.7–3.6× faster than the in-place GMP kernel for entries of 1 to 256 bits.
+  It also parallelises across primes as well as across Gray-code blocks, and it maps
+  directly onto 32-bit GPU arithmetic.
+
+### An independent cross-check: the DFT formula
+
+`method = :dft` implements Fonollosa's discrete-Fourier formula (Fonollosa 2026). The
+coefficient of ``x_0 \cdots x_{n-1}`` in ``\prod_i \sum_j a_{ij} x_j`` is the
+permanent. With ``x_j = z^{2^j}``, it is the coefficient of ``z^{2^n-1}``, and a
+length-``N = 2^n`` discrete Fourier transform reads it off:
+
+```math
+\operatorname{per}(A) = \frac{1}{N} \sum_{r=0}^{N-1} \omega^{r}
+\prod_{i=1}^{n} \sum_{j=0}^{n-1} a_{ij}\, \omega^{2^j r},
+\qquad \operatorname{ord}(\omega) = N .
+```
+
+No other multiset of ``n`` powers of two sums to ``2^n - 1`` modulo ``2^n``: such a sum
+is at most ``n 2^{n-1} < 2^{n+1} - 1``, and the binary expansion is the unique
+representation with the fewest terms. So no other monomial aliases onto the target.
+Fonollosa (2026b) shows that ``2^n - 2^{\lfloor \log_2 n\rfloor}`` is the smallest valid
+length for this exponent family. The implementation keeps ``N = 2^n``, because of the
+bit structure used next.
+
+The coordinate ``\omega^{2^j r}`` depends only on bits ``0 … n-1-j`` of ``r``. Points
+are visited in Gray-code order with Gray bit ``b`` driving bit ``n-1-b`` of ``r``, so
+frequent flips touch few coordinates: ``b + 1`` of them, two on average. Each changed
+coordinate is a rank-one update of the row sums. The method runs in ``\mathbb{F}_p``
+for primes ``p \equiv 1 \pmod{2^n}`` with the modular kernel's arithmetic, then CRT. A
+rectangular ``A`` is padded with rows of ones, whose common row sum is tracked
+separately. At about ``3m`` modular operations per point over ``2^n`` points, it costs
+roughly five times as much as Glynn (measured: 8× at ``n = 20``). Its value is that it
+shares no algebra with Ryser or Glynn, so agreement between them is a strong
+end-to-end check. The test suite compares it with the definition for every shape up to
+9×9.
 
 **Overflow policy.** The computation never overflows. The exact permanent is converted
 to the result type `promote_type(T, Int)` with a range check. If it does not fit, an
@@ -166,3 +229,12 @@ The constants affect only speed, never results.
   Methods Appl. Anal. 13 (2006) 1–17.
 * C. Masschelein, M. Richer and P. W. Ayers, *Optimizing and benchmarking the computation
   of the permanent of general matrices*, arXiv:2510.03421 (2025).
+* J. A. R. Fonollosa, *Ryser, Glynn, and the discrete Fourier transform: orthogonal
+  schemes for the permanent*, arXiv:2607.09949 (2026).
+* J. A. R. Fonollosa, *Minimum modulus for the unique multiset-sum problem*,
+  arXiv:2607.08366 (2026) (cited above as Fonollosa 2026b).
+* P. L. Montgomery, *Modular multiplication without trial division*, Math. Comp. 44
+  (1985) 519–521.
+* H. L. Garner, *The residue number system*, IRE Trans. Electron. Comput. EC-8 (1959)
+  140–147.
+* G. Jaeschke, *On strong pseudoprimes to several bases*, Math. Comp. 61 (1993) 915–926.

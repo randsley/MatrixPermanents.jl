@@ -22,7 +22,8 @@ entries of `A` to `T` first, e.g. `permanent(BigInt, A)`.
 | `:ryser` | Ryser (1963), Gray-code order | ``2^n`` | ring operations only |
 |          | Nijenhuis–Wilf (1978) halved form (square, exact halving) | ``2^{n-1}`` | exact ``x/2`` |
 | `:glynn` | Glynn (2010) / Balasubramanian–Bax–Franklin–Glynn, Gray-code order | ``2^{n-1}`` | exact ``x/2``, or integers |
-| `:auto`  | cheapest of the above by a calibrated cost model | | |
+| `:dft`   | Fonollosa (2026) discrete-Fourier formula, modulo primes ``p \\equiv 1 \\pmod{2^n}`` | ``2^n`` | exact inputs (cross-check) |
+| `:auto`  | cheapest of `:naive`, `:ryser`, `:glynn` by a calibrated cost model | | |
 
 Each Gray-code step updates the m running row sums with one column and forms their
 product, in O(m) work and with no allocation. Square formulas:
@@ -57,6 +58,20 @@ or the rectangular Glynn formula. That formula pads `A` with ``n-m`` rows of one
 For random Gaussian matrices, rectangular Glynn is also the more accurate floating-point
 method: about 2e-12 relative error at 12×20, against 1e-10 for rectangular Ryser.
 
+`:dft` is an independent exact method, intended for cross-checking, and is never chosen
+by `:auto`. With ``\\omega`` of order ``N = 2^n`` it evaluates
+
+```math
+\\operatorname{per}(A) = \\frac{1}{N} \\sum_{r=0}^{N-1} \\omega^{r}
+\\prod_{i=1}^{n} \\sum_{j=0}^{n-1} a_{ij}\\, \\omega^{2^j r}
+```
+
+in ``\\mathbb{F}_p`` for word primes ``p \\equiv 1 \\pmod{2^n}``, visiting the points in a
+Gray-code order in which an average step changes two of the ``\\omega^{2^j r}``. It does
+about five times the work of `:glynn`. It applies to integer, Gaussian-integer and
+rational matrices up to roughly ``n \\approx 24`` (beyond that there are too few such
+primes below ``2^{31}``).
+
 # Exactness and result type
 
 * **Integers** (`Bool`, `Int8`…`Int128`, unsigned types, `BigInt`, and `Complex` of
@@ -64,9 +79,14 @@ method: about 2e-12 relative error at 12×20, against 1e-10 for rectangular Ryse
   `Int`, `Int128` gives `Int128` and `BigInt` gives `BigInt`. Internally, an a priori
   bound ``B \\ge |\\operatorname{per}(A)|`` (row/column sums, Carlen–Lieb–Loss) selects
   the narrowest accumulator that determines the result exactly: wrapping `Int64`,
-  wrapping `Int128`, or in-place GMP `BigInt`. Machine arithmetic wraps modulo ``2^w``,
-  so intermediate overflow is harmless. Glynn's division by ``2^{n-1}`` becomes an exact
-  shift, valid whenever ``B < 2^{w-n}``. **Int overflow:** the computation itself never
+  wrapping `Int128`, or, beyond 128 bits, multi-modular arithmetic. Machine arithmetic
+  wraps modulo ``2^w``, so intermediate overflow is harmless, and Glynn's division by
+  ``2^{n-1}`` becomes an exact shift, valid whenever ``B < 2^{w-n}``. The wide tier runs
+  the same formula modulo ``K \\approx \\log_2(2B)/31`` primes ``p < 2^{31}`` at once
+  (Montgomery arithmetic, vectorised across primes; Gaussian integers use the two
+  embeddings ``i \\mapsto \\pm\\sqrt{-1} \\bmod p``) and reconstructs the result by the
+  Chinese remainder theorem. In-place GMP arithmetic remains only as a fallback for bounds
+  beyond ``2^{126\\,900}``. **Int overflow:** the computation itself never
   overflows. If the exact permanent does not fit in the result type, an `OverflowError`
   is thrown instead of returning a wrapped value; use `permanent(BigInt, A)` to get it.
 * **Rationals.** Rows are scaled to integers by the lcm of their denominators, the
@@ -119,6 +139,12 @@ true
   Methods Appl. Anal. 13 (2006) 1–17.
 * C. Masschelein, M. Richer and P. W. Ayers, *Optimizing and benchmarking the
   computation of the permanent of general matrices*, arXiv:2510.03421 (2025).
+* J. A. R. Fonollosa, *Ryser, Glynn, and the discrete Fourier transform: orthogonal
+  schemes for the permanent*, arXiv:2607.09949 (2026); *Minimum modulus for the unique
+  multiset-sum problem*, arXiv:2607.08366 (2026).
+* P. L. Montgomery, *Modular multiplication without trial division*, Math. Comp. 44
+  (1985) 519–521; H. L. Garner, *The residue number system*, IRE Trans. Electron.
+  Comput. EC-8 (1959) 140–147.
 """
 function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = true)
     method in METHODS ||
