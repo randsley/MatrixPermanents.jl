@@ -1,0 +1,8 @@
+MatrixPermanents = "0.1.0-DEV"
+Permanents = "0.2.0"
+cpu = "Apple M1 (4 performance + 4 efficiency cores)"
+julia = "1.13.3"
+julia_threads = "8"
+logical_cores = "8"
+memory_gb = "16"
+os = "macOS 27.2.1"

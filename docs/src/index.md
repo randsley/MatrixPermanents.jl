@@ -43,6 +43,6 @@ Start Julia with several threads (`julia -t auto`) to parallelise large permanen
 ## Contents
 
 ```@contents
-Pages = ["algorithms.md", "api.md"]
+Pages = ["algorithms.md", "benchmarks.md", "api.md"]
 Depth = 2
 ```

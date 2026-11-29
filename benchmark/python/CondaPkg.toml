@@ -1,0 +1,9 @@
+channels = ["conda-forge"]
+
+[deps]
+python = ">=3.11,<3.13"
+numpy = ""
+thewalrus = ""
+
+[pip.deps]
+qc-permanent = ""

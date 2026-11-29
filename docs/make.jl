@@ -15,6 +15,7 @@ makedocs(;
     pages=[
         "Home" => "index.md",
         "Algorithms" => "algorithms.md",
+        "Benchmarks" => "benchmarks.md",
         "API" => "api.md",
         "Internals" => "internals.md",
     ],
