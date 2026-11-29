@@ -20,6 +20,9 @@ ModLanes
 ModTable
 _mod_block_sum
 _run_modular
+_mod_setup
+_mod_finish
+_mod_sum_backend
 _dft_block_sum
 _run_dft
 _components

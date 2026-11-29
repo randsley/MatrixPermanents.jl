@@ -139,15 +139,16 @@ function _mod_lanes(ps::Vector{UInt32}, gaussian::Bool)
 end
 
 # Number of primes whose product exceeds 2^(log2B + 1), i.e. M > 2B, rounded up to a
-# multiple of 4 so that the lane loops have no scalar remainder (one NEON/SSE register
-# holds four lanes; surplus primes only add redundancy). Returns `nothing` when the
-# prime table is too short (the GMP kernel is used instead).
-function _mod_prime_count(log2B::Float64)
+# multiple of `multiple` (4 for the CPU kernel, so that the lane loops have no scalar
+# remainder: one NEON/SSE register holds four lanes; surplus primes only add
+# redundancy). Returns `nothing` when the prime table is too short (the GMP kernel is
+# used instead).
+function _mod_prime_count(log2B::Float64, multiple::Int = 4)
     need = log2B + 1.0 + 1e-6
     acc = 0.0
     for (k, p) in enumerate(MOD_PRIMES)
         acc += log2(Float64(p))
-        acc > need && return min(cld(k, 4) * 4, length(MOD_PRIMES))
+        acc > need && return min(cld(k, multiple) * multiple, length(MOD_PRIMES))
     end
     return nothing
 end
@@ -366,6 +367,19 @@ Exact permanent of an integer or Gaussian-integer matrix by `alg ∈ (:ryser, :g
 modulo the first `K` primes of `MOD_PRIMES` (product > 2·bound), then CRT.
 """
 function _run_modular(A::Matrix{T}, alg::Symbol, K::Int, threads::Bool) where {T}
+    Dm, v0m, wm, L, nbits = _mod_setup(A, alg, K)
+    return _mod_finish(_mod_sum(Dm, v0m, wm, L, nbits, threads), alg, size(A)..., L, T)
+end
+
+"""
+    _mod_setup(A, alg, K) -> (D, v0, w, L, nbits)
+
+The Gray-code series of `alg` for `A`, reduced into the Montgomery residues of the first
+`K` primes (two lanes per prime for Gaussian integers): `D[k, i, j]`, `v0[k, i]`, the
+weights (`AlternatingWeights` or a [`ModTable`](@ref)), the lanes and the series length.
+Shared by the CPU kernel and the GPU extension.
+"""
+function _mod_setup(A::Matrix{T}, alg::Symbol, K::Int) where {T}
     m, n = size(A)
     gaussian = T <: Complex
     Ab = gaussian ? Matrix{Complex{BigInt}}(A) : Matrix{BigInt}(A)
@@ -393,8 +407,17 @@ function _run_modular(A::Matrix{T}, alg::Symbol, K::Int, threads::Bool) where {T
     else
         w
     end
-    S = _mod_sum(Dm, v0m, wm, L, nbits, threads)
-    # Normalise each lane: Glynn divides by 2^(n-1)·(n-m)!, square Ryser carries (-1)^n.
+    return Dm, v0m, wm, L, nbits
+end
+
+"""
+    _mod_finish(S, alg, m, n, L, T) -> BigInt or Complex{BigInt}
+
+Normalise the lane sums `S` (Montgomery form) of the series of `alg` for an m×n matrix:
+Glynn divides by 2^(n-1)·(n-m)!, square Ryser carries (-1)^n. Then CRT.
+"""
+function _mod_finish(S::Vector{UInt32}, alg::Symbol, m::Int, n::Int, L::ModLanes, ::Type{T}) where {T}
+    NL = length(L)
     norm = alg === :glynn ? big(2)^(n - 1) * factorial(big(n - m)) : big(1)
     sgn = (alg === :ryser && m == n && isodd(n)) ? -1 : 1
     r = Vector{Int64}(undef, NL)
@@ -405,6 +428,37 @@ function _run_modular(A::Matrix{T}, alg::Symbol, K::Int, threads::Bool) where {T
         r[k] = _mulmod64(_from_mont(S[k], L.p[k], L.q[k]), f, p)
     end
     return _mod_combine(r, L, T)
+end
+
+# --------------------------------------------------------------- accelerators
+#
+# `permanent(A; backend)` runs the series on a KernelAbstractions backend (Metal, CUDA,
+# ROCm, oneAPI, or KernelAbstractions.CPU()). The kernel lives in the package extension
+# `MatrixPermanentsKernelAbstractionsExt`, which adds a method to `_mod_sum_backend`.
+
+"""
+    _mod_sum_backend(backend, D, v0, w, L, nbits) -> Vector{UInt32}
+
+Lane sums of the modular Gray-code series computed on `backend`. Implemented by the
+KernelAbstractions extension; this fallback explains how to load it.
+"""
+function _mod_sum_backend(backend, D, v0, w, L, nbits)
+    throw(ArgumentError("backend = $(repr(backend)) needs the KernelAbstractions extension: " *
+                        "load KernelAbstractions.jl and a GPU package first (e.g. `using Metal` " *
+                        "and pass `backend = MetalBackend()`)"))
+end
+
+# Exact permanent on an accelerator: the multi-modular series with the minimal number of
+# primes (no padding), summed by `_mod_sum_backend`, normalised and recombined on the CPU.
+function _run_backend(backend, A::Matrix{T}, alg::Symbol, lB::Float64) where {T}
+    K = _mod_prime_count(lB, 1)
+    K === nothing && throw(ArgumentError("the permanent bound 2^$(round(Int, lB)) exceeds the " *
+                                         "prime table of the accelerator kernel; use the CPU"))
+    _, n = size(A)
+    nbits = alg === :glynn ? n - 1 : n
+    nbits > MAX_GRAY_BITS && throw(ArgumentError("matrix too large for method = :$alg"))
+    Dm, v0m, wm, L, nbits = _mod_setup(A, alg, K)
+    return _mod_finish(_mod_sum_backend(backend, Dm, v0m, wm, L, nbits), alg, size(A)..., L, T)
 end
 
 # CRT of lane residues r, dispatched on the element type T of the input so that the

@@ -32,6 +32,7 @@ an `Int` and raise `OverflowError` once the exact permanent exceeds `typemax(Int
 | Numba | 0.68.1 |
 | thewalrus | 0.21.0 |
 | qc-permanent | 0.0.1 |
+| GPU (Metal) | Apple M1, Metal.jl 1.12.1 |
 | SUperman | commit `27dfe62`, built with g++-16 (Homebrew GCC 16.2.0) 16.2.0 |
 
 ## Summary
@@ -77,27 +78,42 @@ Only correct results are plotted. Each other library is shown by its fastest cor
 
 ## 0/1 integers, exact result required
 
-| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | SUperman cpu (8 threads) | SUperman cpu (1 thread) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 16 | 82 µs | 226 µs | error | 916 µs | 419 µs | 839 µs | 394 µs | 394 µs | 369 µs | 164 µs | 216 µs |
-| 18 | 343 µs | 1.0 ms | error | 4.1 ms | 1.7 ms | 3.3 ms | 1.7 ms | 1.7 ms | 1.6 ms | 312 µs | 887 µs |
-| 20 | 1.1 ms | 4.1 ms | error | 19.8 ms | 6.9 ms | 13.8 ms | 7.5 ms | 7.5 ms | 7.0 ms | 992 µs | 3.8 ms |
-| 22 | 4.3 ms | 18.0 ms | error | 89.6 ms ✗ | 31.3 ms ✗ | 62.4 ms | 28.8 ms ✗ | 28.8 ms ✗ | 30.4 ms | 4.0 ms ≈ | 17.3 ms ≈ |
-| 24 | 16.9 ms | 73.3 ms | error | 366.9 ms ✗ | 122.4 ms ✗ | 247.8 ms | 142.0 ms ✗ | 142.0 ms ✗ | 140.7 ms | 17.8 ms ≈ | 77.5 ms ≈ |
-| 26 | 68.6 ms | 325.7 ms | error | 1.50 s ✗ | 542.0 ms ✗ | 1.09 s ✗ | 630.0 ms ✗ | 630.8 ms ✗ | 599.0 ms ✗ | 72.2 ms ≈ | 344.9 ms ≈ |
-| 28 | 279.3 ms | 1.30 s | error | 6.04 s ✗ | 2.29 s ✗ | 4.53 s ✗ | 2.22 s ✗ | 2.22 s ✗ | 2.54 s ✗ | 313.6 ms ≈ | 1.53 s ≈ |
+| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | MatrixPermanents (Metal GPU) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | SUperman cpu (8 threads) | SUperman cpu (1 thread) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 82 µs | 226 µs | 987 µs | error | 916 µs | 419 µs | 839 µs | 394 µs | 394 µs | 369 µs | 164 µs | 216 µs |
+| 18 | 343 µs | 1.0 ms | 1.3 ms | error | 4.1 ms | 1.7 ms | 3.3 ms | 1.7 ms | 1.7 ms | 1.6 ms | 312 µs | 887 µs |
+| 20 | 1.1 ms | 4.1 ms | 2.5 ms | error | 19.8 ms | 6.9 ms | 13.8 ms | 7.5 ms | 7.5 ms | 7.0 ms | 992 µs | 3.8 ms |
+| 22 | 4.3 ms | 18.0 ms | 4.5 ms | error | 89.6 ms ✗ | 31.3 ms ✗ | 62.4 ms | 28.8 ms ✗ | 28.8 ms ✗ | 30.4 ms | 4.0 ms ≈ | 17.3 ms ≈ |
+| 24 | 16.9 ms | 73.3 ms | 23.6 ms | error | 366.9 ms ✗ | 122.4 ms ✗ | 247.8 ms | 142.0 ms ✗ | 142.0 ms ✗ | 140.7 ms | 17.8 ms ≈ | 77.5 ms ≈ |
+| 26 | 68.6 ms | 325.7 ms | 98.4 ms | error | 1.50 s ✗ | 542.0 ms ✗ | 1.09 s ✗ | 630.0 ms ✗ | 630.8 ms ✗ | 599.0 ms ✗ | 72.2 ms ≈ | 344.9 ms ≈ |
+| 28 | 279.3 ms | 1.30 s | 420.0 ms | error | 6.04 s ✗ | 2.29 s ✗ | 4.53 s ✗ | 2.22 s ✗ | 2.22 s ✗ | 2.54 s ✗ | 313.6 ms ≈ | 1.53 s ≈ |
 
 ## BigInt, entries in [−2⁶², 2⁶²], exact result required
 
-| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | SUperman cpu (8 threads) | SUperman cpu (1 thread) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 16 | 2.8 ms | 7.7 ms | error | 89.7 ms ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| 18 | 8.9 ms | 33.7 ms | error | 407.8 ms ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| 20 | 36.9 ms | 160.9 ms | error | 2.84 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| 22 | 159.9 ms | 747.1 ms | error | 13.93 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| 24 | 744.2 ms | 3.51 s | error | 62.38 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| 26 | 3.35 s | 15.88 s | error | — | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| 28 | 15.88 s | 72.72 s | error | — | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | MatrixPermanents (Metal GPU) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | SUperman cpu (8 threads) | SUperman cpu (1 thread) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 2.8 ms | 7.7 ms | 2.6 ms | error | 89.7 ms ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 18 | 8.9 ms | 33.7 ms | 5.7 ms | error | 407.8 ms ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 20 | 36.9 ms | 160.9 ms | 18.9 ms | error | 2.84 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 22 | 159.9 ms | 747.1 ms | 82.4 ms | error | 13.93 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 24 | 744.2 ms | 3.51 s | 381.1 ms | error | 62.38 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 26 | 3.35 s | 15.88 s | 1.84 s | error | — | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 28 | 15.88 s | 72.72 s | 8.47 s | error | — | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+
+## GPU (Metal)
+
+`permanent(A; backend = MetalBackend())` runs the multi-modular Glynn series on the
+GPU through the KernelAbstractions extension (32-bit Montgomery arithmetic, one
+work-item per prime and block of Gray-code indices). It is exact for integer,
+Gaussian-integer and rational matrices; floating point stays on the CPU because Metal
+has no `Float64`. The column "MatrixPermanents (Metal GPU)" above times it on the
+same inputs; the kernel is compiled once per matrix size, in the untimed warm-up
+call. On the 8-core M1 GPU it is about 1.9× faster than all eight CPU cores for wide
+integers (`BigInt`, where the CPU also uses multi-modular arithmetic). For 0/1
+matrices it is about 1.5× slower: there the CPU's split-word `Int128` kernel needs
+no modular reduction at all, while the GPU kernel is bound by integer-multiply
+throughput. The work is spread evenly over the GPU, so larger GPUs (16–40 cores)
+should be correspondingly faster; that has not been measured here.
 
 ## SUperman
 

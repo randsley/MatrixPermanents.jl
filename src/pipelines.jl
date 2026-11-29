@@ -201,11 +201,14 @@ function _checked_result(::Type{R}, P) where {R}
     return convert(R, P)
 end
 
-function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol,
-                          threads::Bool) where {T <: Union{Integer, Complex{<:Integer}}, R}
+function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool,
+                          backend = nothing) where {T <: Union{Integer, Complex{<:Integer}}, R}
     m, n = size(A)
     lB = _log2_magnitude_bound(A)
     lB == -Inf && return zero(R)
+    if backend !== nothing                     # accelerator: multi-modular Glynn or Ryser
+        return _checked_result(R, _run_backend(backend, A, method === :ryser ? :ryser : :glynn, lB))
+    end
     method === :dft && return _checked_result(R, _run_dft(A, lB, threads))
     B = exp2(lB)
     K = _mod_prime_count(lB)
@@ -228,7 +231,7 @@ end
 # the integer pipeline (machine words when the bound allows) and then divided by Π d_i.
 
 function _permanent_rational(A::Matrix{Rational{T}}, ::Type{Rational{U}}, method::Symbol,
-                             threads::Bool) where {T, U}
+                             threads::Bool, backend = nothing) where {T, U}
     m, n = size(A)
     Z = Matrix{BigInt}(undef, m, n)
     dprod = big(1)
@@ -243,7 +246,7 @@ function _permanent_rational(A::Matrix{Rational{T}}, ::Type{Rational{U}}, method
         end
         dprod *= d
     end
-    q = _permanent_exact(Z, BigInt, method, threads) // dprod
+    q = _permanent_exact(Z, BigInt, method, threads, backend) // dprod
     if !(_fits(U, numerator(q)) && _fits(U, denominator(q)))
         throw(OverflowError("the permanent $q does not fit in Rational{$U}; compute it " *
                             "in a wider type, e.g. permanent(Rational{BigInt}, A)"))

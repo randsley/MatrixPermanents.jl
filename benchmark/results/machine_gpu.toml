@@ -1,0 +1,7 @@
+cpu = "Apple M1 (4 performance + 4 efficiency cores)"
+gpu = "Apple M1"
+julia = "1.13.3"
+logical_cores = "8"
+memory_gb = "16"
+metal_jl = "1.12.1"
+os = "macOS 27.2.1"

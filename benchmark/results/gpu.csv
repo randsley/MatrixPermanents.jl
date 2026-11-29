@@ -1,0 +1,15 @@
+impl,function,eltype,n,threads,time_s,allocs,bytes,status,relerr
+MatrixPermanents,metal,Int01,16,0,9.866670e-04,4528,378728,ok,0.000e+00
+MatrixPermanents,metal,Int01,18,0,1.335584e-03,5635,409136,ok,0.000e+00
+MatrixPermanents,metal,Int01,20,0,2.478791e-03,6937,441536,ok,0.000e+00
+MatrixPermanents,metal,Int01,22,0,4.513333e-03,8375,478096,ok,0.000e+00
+MatrixPermanents,metal,Int01,24,0,2.362833e-02,12469,513264,ok,0.000e+00
+MatrixPermanents,metal,Int01,26,0,9.844538e-02,14691,568112,ok,0.000e+00
+MatrixPermanents,metal,Int01,28,0,4.200415e-01,16957,626888,ok,0.000e+00
+MatrixPermanents,metal,BigInt,16,0,2.601417e-03,41281,1118392,ok,0.000e+00
+MatrixPermanents,metal,BigInt,18,0,5.678250e-03,58426,1531464,ok,0.000e+00
+MatrixPermanents,metal,BigInt,20,0,1.894650e-02,79010,2027864,ok,0.000e+00
+MatrixPermanents,metal,BigInt,22,0,8.239246e-02,104178,2640904,ok,0.000e+00
+MatrixPermanents,metal,BigInt,24,0,3.810578e-01,134150,3348728,ok,0.000e+00
+MatrixPermanents,metal,BigInt,26,0,1.837408e+00,-1,4270928,ok,0.000e+00
+MatrixPermanents,metal,BigInt,28,0,8.467948e+00,-1,5271352,ok,0.000e+00

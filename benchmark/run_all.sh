@@ -14,4 +14,8 @@ benchmark/superman/build.sh
 julia --project=benchmark -t auto benchmark/run_julia.jl
 julia --project=benchmark/python -t 1 benchmark/python/run_python.jl
 julia --project=benchmark benchmark/superman/run_superman.jl
+if [ "$(uname)" = Darwin ]; then                 # Apple GPU via Metal.jl
+    julia --project=benchmark/gpu -e 'using Pkg; Pkg.instantiate()'
+    BENCH_KINDS=Int01,BigInt julia --project=benchmark/gpu benchmark/gpu/run_metal.jl
+fi
 julia --project=benchmark benchmark/report.jl

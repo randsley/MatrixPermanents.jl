@@ -12,3 +12,4 @@
 /benchmark/python/Manifest*.toml
 /benchmark/external/
 .DS_Store
+/benchmark/gpu/Manifest*.toml

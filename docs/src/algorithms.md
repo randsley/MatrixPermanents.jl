@@ -265,6 +265,31 @@ states live in a hash table (one per row), so a transition costs about 100 dense
 units; `:auto` charges it accordingly. Matrices with more than half their entries
 nonzero are not planned, since the frontier is then too wide to compete.
 
+## GPUs: the multi-modular kernel on an accelerator
+
+The multi-modular kernel is a natural fit for GPUs: 32-bit integer arithmetic, no
+`Float64` (which Apple GPUs lack), and a result that is exact whatever the order of
+evaluation. The package extension `MatrixPermanentsKernelAbstractionsExt` implements
+it with KernelAbstractions.jl, so the same source runs on Metal, CUDA, ROCm, oneAPI and
+on the CPU (which the test suite uses).
+
+The ``2^b`` Gray-code indices are cut into blocks of ``2^\ell`` consecutive indices
+(``\ell \le 12``). A work-item takes one block and one lane (a prime, or one embedding
+of a Gaussian prime). It initialises its m row sums from the Gray code at the block
+start, as the CPU blocks do, and performs ``2^\ell`` update-and-product steps in
+Montgomery arithmetic, with the row sums in private memory. Neighbouring work-items
+take neighbouring lanes of the same block, so their reads of ``D_{k,i,j}`` are
+contiguous. Blocks are launched in waves of at most ``2^{16}`` work-items, which keeps
+every dispatch short. After each wave the lane sums are copied to the host and added
+modulo ``p``. Normalisation and the Chinese remainder theorem run on the CPU,
+unchanged. The number of primes is the minimum the bound requires. It is not padded
+to a multiple of 4, since that padding only helps the CPU's SIMD loops.
+
+On the 8-core Apple M1 GPU the kernel is limited by integer-multiply throughput (a
+Montgomery product needs several 32-bit multiplies). It is about 1.9× faster than the
+8-core CPU on wide integers. For 0/1 matrices, whose permanents fit the CPU's
+split-word `Int128` kernel, it is slower. See [Benchmarks](@ref).
+
 ## Floating point
 
 Square matrices use Glynn (the default) or Nijenhuis–Wilf, both with ``2^{n-1}`` terms.

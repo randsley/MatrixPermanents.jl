@@ -1,5 +1,5 @@
 """
-    permanent(A::AbstractMatrix; method = :auto, threads = true)
+    permanent(A::AbstractMatrix; method = :auto, threads = true, backend = nothing)
     permanent(::Type{T}, A::AbstractMatrix; kwargs...)
 
 The permanent of the m×n matrix `A`,
@@ -140,6 +140,24 @@ only on the matrix size, never on the thread count, and block sums are reduced i
 order. Results are therefore bitwise identical for any number of threads, including
 `threads = false`, for floating point as well as exact types.
 
+# GPUs and other accelerators
+
+With `backend` set to a KernelAbstractions backend, for example `MetalBackend()` after
+`using Metal` (Apple GPUs), `CUDABackend()` after `using CUDA`, or
+`KernelAbstractions.CPU()`, the exponential sum runs on that device. The device code
+is the multi-modular kernel above: Glynn (`:auto`, `:glynn`) or Ryser (`:ryser`) modulo
+31-bit primes in 32-bit Montgomery arithmetic, one work-item per prime and block of
+Gray-code indices. The residues are recombined on the CPU. The result is therefore
+exact and identical to the CPU result, for integer, Gaussian-integer and rational
+matrices. Floating-point matrices are not accepted with a backend (Metal has no
+`Float64`). The first call for each matrix size compiles the kernel. The support is a
+package extension that loads automatically when KernelAbstractions is loaded.
+
+```julia
+using MatrixPermanents, Metal
+permanent(BigInt, rand(-2^62:2^62, 26, 26); backend = MetalBackend())
+```
+
 # Examples
 
 ```jldoctest
@@ -184,10 +202,28 @@ true
   (1985) 519–521; H. L. Garner, *The residue number system*, IRE Trans. Electron.
   Comput. EC-8 (1959) 140–147.
 """
-function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = true)
+function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = true,
+                   backend = nothing)
     method in METHODS ||
         throw(ArgumentError("unknown method :$method; expected one of $(join(map(repr, METHODS), ", "))"))
+    backend === nothing || return _permanent_backend(_dense_wide(A), method, backend)
     return _permanent(_dense_wide(A), method, threads)
+end
+
+# Accelerator path: exact element types only, Glynn (default) or Ryser.
+function _permanent_backend(A::Matrix{T}, method::Symbol, backend) where {T <: Number}
+    method in (:auto, :glynn, :ryser) ||
+        throw(ArgumentError("with a backend, method must be :auto, :glynn or :ryser (got :$method)"))
+    R = _result_type(T)
+    isempty(A) && return one(R)
+    if T <: Union{Integer, Complex{<:Integer}}
+        return _permanent_exact(A, R, method, false, backend)
+    elseif T <: Rational
+        return _permanent_rational(A, R, method, false, backend)
+    end
+    throw(ArgumentError("backend computation is exact multi-modular arithmetic and supports " *
+                        "integer, Gaussian-integer and rational matrices; element type $T " *
+                        "is computed on the CPU (omit `backend`)"))
 end
 
 permanent(::Type{T}, A::AbstractMatrix; kwargs...) where {T <: Number} =

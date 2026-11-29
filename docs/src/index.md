@@ -23,7 +23,10 @@ Fast matrix permanents in Julia, exact when the inputs are exact:
   200×200 band matrix of bandwidth 4 in about 2 ms).
 * **Deterministic multithreading.** The result is bitwise identical for any thread
   count, including for floating point.
-* **No dependencies** beyond Julia's standard library.
+* **GPU support** (`backend = MetalBackend()`, CUDA, …) for exact integer
+  permanents, through an optional KernelAbstractions extension.
+* **No dependencies** beyond Julia's standard library (KernelAbstractions is an
+  optional weak dependency).
 
 ```jldoctest
 julia> using MatrixPermanents

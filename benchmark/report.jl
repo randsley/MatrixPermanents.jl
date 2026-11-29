@@ -1,4 +1,4 @@
-# Turn benchmark/results/{julia,python,superman}.csv into
+# Turn benchmark/results/{julia,python,superman,gpu}.csv into
 #   benchmark/results/RESULTS.md                   (tables + machine specs)
 #   benchmark/results/benchmarks-{light,dark}.png  (plots)
 #   docs/src/benchmarks.md, docs/src/assets/benchmarks-{light,dark}.png
@@ -48,17 +48,19 @@ function load_info(path)
 end
 
 rows = vcat(load_rows(joinpath(RES, "julia.csv")), load_rows(joinpath(RES, "python.csv")),
-            load_rows(joinpath(RES, "superman.csv")))
+            load_rows(joinpath(RES, "superman.csv")), load_rows(joinpath(RES, "gpu.csv")))
 isempty(rows) && error("no results found in $RES; run benchmark/run_all.sh first")
 jinfo = load_info(joinpath(RES, "machine_julia.toml"))
 pinfo = load_info(joinpath(RES, "machine_python.toml"))
 sinfo = load_info(joinpath(RES, "machine_superman.toml"))
+ginfo = load_info(joinpath(RES, "machine_gpu.toml"))
 nthreads = maximum(r.threads for r in rows)
 
 # Columns: (label, impl, function, threads). The order is fixed and also fixes plot colours.
 columns = [
     ("MatrixPermanents ($nthreads threads)", "MatrixPermanents", "permanent", nthreads),
     ("MatrixPermanents (1 thread)", "MatrixPermanents", "permanent", 1),
+    ("MatrixPermanents (Metal GPU)", "MatrixPermanents", "metal", 0),
     ("Permanents.jl ryser", "Permanents.jl", "ryser", 1),
     ("Permanents.jl fast_glynn_perm", "Permanents.jl", "fast_glynn_perm", 1),
     ("thewalrus perm (bbfg)", "thewalrus", "perm(bbfg)", 1),
@@ -170,6 +172,8 @@ function write_report(io; docs::Bool)
                      ("thewalrus", "thewalrus"), ("qc-permanent", "qc-permanent"))
         haskey(pinfo, k) && println(io, "| ", lbl, " | ", first(split(pinfo[k], ' ')), " |")
     end
+    haskey(ginfo, "gpu") &&
+        println(io, "| GPU (Metal) | ", ginfo["gpu"], ", Metal.jl ", get(ginfo, "metal_jl", "?"), " |")
     haskey(sinfo, "superman_commit") &&
         println(io, "| SUperman | commit `", sinfo["superman_commit"], "`, built with ", sinfo["superman_compiler"], " |")
     println(io)
@@ -201,6 +205,21 @@ function write_report(io; docs::Bool)
         println(io)
     end
     println(io, """
+        ## GPU (Metal)
+
+        `permanent(A; backend = MetalBackend())` runs the multi-modular Glynn series on the
+        GPU through the KernelAbstractions extension (32-bit Montgomery arithmetic, one
+        work-item per prime and block of Gray-code indices). It is exact for integer,
+        Gaussian-integer and rational matrices; floating point stays on the CPU because Metal
+        has no `Float64`. The column "MatrixPermanents (Metal GPU)" above times it on the
+        same inputs; the kernel is compiled once per matrix size, in the untimed warm-up
+        call. On the 8-core M1 GPU it is about 1.9× faster than all eight CPU cores for wide
+        integers (`BigInt`, where the CPU also uses multi-modular arithmetic). For 0/1
+        matrices it is about 1.5× slower: there the CPU's split-word `Int128` kernel needs
+        no modular reduction at all, while the GPU kernel is bound by integer-multiply
+        throughput. The work is spread evenly over the GPU, so larger GPUs (16–40 cores)
+        should be correspondingly faster; that has not been measured here.
+
         ## SUperman
 
         [SUperman](https://github.com/SU-HPC/superman) (Elbek, Taşyaran, Uçar & Kaya,

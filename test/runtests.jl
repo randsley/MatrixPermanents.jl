@@ -299,6 +299,45 @@ end
     end
 end
 
+@testset "accelerator backend (KernelAbstractions.CPU)" begin
+    # The same KernelAbstractions kernel runs on Metal/CUDA/ROCm; the CPU backend checks
+    # its logic everywhere. (benchmark/gpu/run_metal.jl exercises Metal on Apple GPUs.)
+    # Before the extension is loaded, a backend gives an explanatory error.
+    @test_throws ArgumentError MP._mod_sum_backend(:nobackend, zeros(UInt32, 1, 1, 1),
+                                                   zeros(UInt32, 1, 1), MP.AlternatingWeights(),
+                                                   MP._mod_lanes(1, false), 1)
+    @eval using KernelAbstractions
+    be = KernelAbstractions.CPU()
+    rng = MersenneTwister(13)
+    cases = (rand(rng, 0:1, 6, 6), rand(rng, -3:3, 9, 9), rand(rng, -3:3, 5, 8),
+             Complex.(rand(rng, -2:2, 7, 7), rand(rng, -2:2, 7, 7)),
+             rand(rng, -big(2)^80:big(2)^80, 6, 6), rand(rng, -3:3, 4, 4) .// rand(rng, 1:3, 4, 4),
+             rand(rng, 0:1, 14, 14), Int8[3;;], rand(rng, -2:2, 3, 12))
+    for A in cases, meth in (:auto, :glynn, :ryser)
+        @test permanent(A; backend = be, method = meth) == permanent(A)
+        @test typeof(permanent(A; backend = be, method = meth)) == typeof(permanent(A))
+    end
+    @test permanent(zeros(Int, 3, 3); backend = be) === 0
+    @test permanent(zeros(Int, 0, 0); backend = be) === 1
+    @test_throws OverflowError permanent(ones(Int, 21, 21); backend = be)
+    @test permanent(BigInt, ones(Int, 21, 21); backend = be) == factorial(big(21))
+    @test_throws ArgumentError permanent(randn(4, 4); backend = be)
+    @test_throws ArgumentError permanent(rand(0:1, 4, 4); backend = be, method = :naive)
+    # Many waves and blocks (forced small): the result must not depend on the layout.
+    for A in (rand(rng, -9:9, 12, 12), rand(rng, -4:4, 7, 11),
+              Complex.(rand(rng, -3:3, 10, 10), rand(rng, -3:3, 10, 10)))
+        for alg in (:glynn, :ryser)
+            lB = MP._log2_magnitude_bound(A)
+            K = MP._mod_prime_count(lB, 1)
+            D, v0, w, L, nbits = MP._mod_setup(A, alg, K)
+            ref = MP._mod_sum(D, v0, w, L, nbits, false)
+            for (wi, ml) in ((1, 0), (4, 2), (64, 3), (1 << 16, 12))
+                @test MP._mod_sum_backend(be, D, v0, w, L, nbits; wave_items = wi, max_len_bits = ml) == ref
+            end
+        end
+    end
+end
+
 @testset "identities" begin
     @testset "per(J_n) = n!" begin
         for n in 1:20
