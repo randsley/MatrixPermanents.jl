@@ -10,3 +10,4 @@
 /audit/env_*/Manifest*.toml
 .CondaPkg/
 /benchmark/python/Manifest*.toml
+/benchmark/external/

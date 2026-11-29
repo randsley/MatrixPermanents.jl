@@ -10,6 +10,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 julia --project=benchmark -e 'using Pkg; Pkg.instantiate()'
 julia --project=benchmark/python -e 'using Pkg; Pkg.instantiate(); using CondaPkg; CondaPkg.resolve()'
+benchmark/superman/build.sh
 julia --project=benchmark -t auto benchmark/run_julia.jl
 julia --project=benchmark/python -t 1 benchmark/python/run_python.jl
+julia --project=benchmark benchmark/superman/run_superman.jl
 julia --project=benchmark benchmark/report.jl

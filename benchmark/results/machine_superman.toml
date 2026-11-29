@@ -1,0 +1,8 @@
+cpu = "Apple M1 (4 performance + 4 efficiency cores)"
+julia = "1.13.3"
+logical_cores = "8"
+memory_gb = "16"
+os = "macOS 27.2.1"
+superman_commit = "27dfe62"
+superman_compiler = "g++-16 (Homebrew GCC 16.2.0) 16.2.0"
+superman_threads = "8"

@@ -1,4 +1,4 @@
-# Turn benchmark/results/{julia,python}.csv into
+# Turn benchmark/results/{julia,python,superman}.csv into
 #   benchmark/results/RESULTS.md                   (tables + machine specs)
 #   benchmark/results/benchmarks-{light,dark}.png  (plots)
 #   docs/src/benchmarks.md, docs/src/assets/benchmarks-{light,dark}.png
@@ -47,10 +47,12 @@ function load_info(path)
     return d
 end
 
-rows = vcat(load_rows(joinpath(RES, "julia.csv")), load_rows(joinpath(RES, "python.csv")))
+rows = vcat(load_rows(joinpath(RES, "julia.csv")), load_rows(joinpath(RES, "python.csv")),
+            load_rows(joinpath(RES, "superman.csv")))
 isempty(rows) && error("no results found in $RES; run benchmark/run_all.sh first")
 jinfo = load_info(joinpath(RES, "machine_julia.toml"))
 pinfo = load_info(joinpath(RES, "machine_python.toml"))
+sinfo = load_info(joinpath(RES, "machine_superman.toml"))
 nthreads = maximum(r.threads for r in rows)
 
 # Columns: (label, impl, function, threads). The order is fixed and also fixes plot colours.
@@ -64,6 +66,8 @@ columns = [
     ("qc-permanent opt", "qc-permanent", "opt", 1),
     ("qc-permanent glynn", "qc-permanent", "glynn", 1),
     ("qc-permanent ryser", "qc-permanent", "ryser", 1),
+    ("SUperman cpu ($nthreads threads)", "SUperman", "cpu", nthreads),
+    ("SUperman cpu (1 thread)", "SUperman", "cpu", 1),
 ]
 filter!(c -> any(r -> (r.impl, r.fn, r.threads) == c[2:4], rows), columns)
 
@@ -108,28 +112,34 @@ function kind_table(io, kind)
 end
 
 # Speed-up of MatrixPermanents over the fastest *correct* competitor, per kind, at the
-# largest n where both have a correct measurement.
+# largest n where both have a correct measurement. Like for like: MatrixPermanents on one
+# thread against the fastest single-threaded result; on all threads against the fastest
+# result of any thread count.
+function fastest_other(kind, n; single::Bool)
+    comp = [rows[i] for c in columns if c[2] != "MatrixPermanents" && (!single || c[4] == 1)
+            for i in (lookup(kind, n, c),) if i !== nothing && rows[i].status == "ok"]
+    return isempty(comp) ? nothing : comp[argmin([r.time for r in comp])]
+end
+
 function speedup_rows()
-    out = Tuple{String, Int, String, Float64, Float64, Float64}[]
-    for kind in kinds
-        best = nothing
+    out = []
+    c1 = columns[findfirst(c -> c[2] == "MatrixPermanents" && c[4] == 1, columns)]
+    cT = columns[1]
+    for kind in kinds, (single, mine) in ((true, c1), (false, cT))
         for n in reverse(ns)
-            mine1 = lookup(kind, n, columns[findfirst(c -> c[2] == "MatrixPermanents" && c[4] == 1, columns)])
-            mineT = lookup(kind, n, columns[1])
-            (mine1 === nothing || rows[mine1].status != "ok") && continue
-            comp = [rows[i] for c in columns if c[2] != "MatrixPermanents"
-                    for i in (lookup(kind, n, c),) if i !== nothing && rows[i].status == "ok"]
-            isempty(comp) && continue
-            fastest = comp[argmin([r.time for r in comp])]
-            tT = mineT === nothing ? NaN : rows[mineT].time
-            best = (KIND_TITLE[kind], n, fastest.impl * " " * fastest.fn, fastest.time,
-                    fastest.time / rows[mine1].time, fastest.time / tT)
+            i = lookup(kind, n, mine)
+            (i === nothing || rows[i].status != "ok") && continue
+            other = fastest_other(kind, n; single)
+            other === nothing && continue
+            push!(out, (kind = KIND_TITLE[kind], n = n, single = single, who = other,
+                        mine = rows[i].time, speedup = other.time / rows[i].time))
             break
         end
-        best === nothing || push!(out, best)
     end
     return out
 end
+
+label(r::Row) = r.impl * " " * r.fn * (r.threads > 1 ? " ($(r.threads) threads)" : "")
 
 function write_report(io; docs::Bool)
     println(io, docs ? "# Benchmarks\n" : "# MatrixPermanents.jl benchmark results\n")
@@ -144,7 +154,8 @@ function write_report(io; docs::Bool)
         approximation of an exact integer permanent; `error` = threw (for example
         `InexactError`); `n/a` = element type not supported; `—` = skipped because the
         predicted time exceeded the $(get(ENV, "BENCH_MAX_SECONDS", "120")) s budget.
-        Permanents.jl, thewalrus and qc-permanent are single-threaded. For integer inputs,
+        Permanents.jl, thewalrus and qc-permanent are single-threaded; SUperman (OpenMP) and
+        MatrixPermanents are measured on 1 thread and on all threads. For integer inputs,
         MatrixPermanents is called as `permanent(BigInt, A)`. `permanent(A)` would return
         an `Int` and raise `OverflowError` once the exact permanent exceeds `typemax(Int)`.
         """)
@@ -159,15 +170,19 @@ function write_report(io; docs::Bool)
                      ("thewalrus", "thewalrus"), ("qc-permanent", "qc-permanent"))
         haskey(pinfo, k) && println(io, "| ", lbl, " | ", first(split(pinfo[k], ' ')), " |")
     end
+    haskey(sinfo, "superman_commit") &&
+        println(io, "| SUperman | commit `", sinfo["superman_commit"], "`, built with ", sinfo["superman_compiler"], " |")
     println(io)
     sp = speedup_rows()
     if !isempty(sp)
         println(io, "## Summary\n")
-        println(io, "Speed-up of MatrixPermanents over the fastest *correct* other implementation, at the largest n where both produced a correct result:\n")
-        println(io, "| input | n | fastest other (time) | speed-up, 1 thread | speed-up, $nthreads threads |")
-        println(io, "|---|---:|---|---:|---:|")
-        for (k, n, who, t, s1, sT) in sp
-            @printf(io, "| %s | %d | %s (%s) | %.1f× | %.1f× |\n", k, n, who, fmt_time(t), s1, sT)
+        println(io, "Speed-up of MatrixPermanents over the fastest *correct* other implementation, at the largest n where both produced a correct result. The single-threaded row compares single-threaded runs only; the multi-threaded row compares against the fastest result at any thread count.\n")
+        println(io, "| input | MatrixPermanents | n | time | fastest other (time) | speed-up |")
+        println(io, "|---|---|---:|---:|---|---:|")
+        for r in sp
+            @printf(io, "| %s | %s | %d | %s | %s (%s) | %.1f× |\n", r.kind,
+                    r.single ? "1 thread" : "$nthreads threads", r.n, fmt_time(r.mine), label(r.who),
+                    fmt_time(r.who.time), r.speedup)
         end
         println(io)
     end
@@ -186,13 +201,22 @@ function write_report(io; docs::Bool)
         println(io)
     end
     println(io, """
+        ## SUperman
+
+        [SUperman](https://github.com/SU-HPC/superman) (Elbek, Taşyaran, Uçar & Kaya,
+        *Comput. Phys. Commun.* 321, 110027, 2026; MIT) is primarily a CUDA code. Its CPU
+        mode, measured here, is an OpenMP Gray-code Ryser kernel with the Nijenhuis–Wilf
+        half-row-sum shift (2^(n−1) terms), in `double` or `complex<double>` arithmetic; it has no exact integer mode, so `BigInt` is `n/a`
+        and 0/1 results are floating point. It is a command-line program that reads a
+        Matrix Market file, so `benchmark/superman/run_superman.jl` writes each matrix once
+        (17 significant digits, which round-trips `Float64`). It records the time SUperman
+        reports itself (`omp_get_wtime` around the computation), which excludes reading the
+        file and starting the process. It is built from a pinned commit by
+        `benchmark/superman/build.sh` (CPU only, no CUDA or MPI). SUperman officially
+        supports Linux; here it is built with Homebrew GCC on macOS.
+
         ## Not included
 
-        * **SUperman** (Elbek, Taşyaran, Uçar & Kaya, *Comput. Phys. Commun.* 2026,
-          [github.com/SU-HPC/superman](https://github.com/SU-HPC/superman), MIT) is
-          primarily a CUDA code. Its CPU mode is an OpenMP Gray-code Ryser that its
-          authors describe as "very slow". It officially requires Linux and needs GCC with
-          OpenMP plus GMP. It has not been built or measured on this machine.
         * **Lundow & Markström** (*J. Comput. Phys.* 2022, Fortran + OpenMP/MPI): the
           download page cited in the paper (`abel.math.umu.se/~klasm/PERM/`) returns 404,
           and no public copy of the code could be found.
@@ -206,7 +230,8 @@ function write_report(io; docs::Bool)
 
         The script instantiates `benchmark/` (Julia: MatrixPermanents, Permanents.jl,
         BenchmarkTools, CairoMakie) and `benchmark/python/` (PythonCall + CondaPkg, with
-        thewalrus and qc-permanent from conda-forge/PyPI). It then runs the Julia and Python
+        thewalrus and qc-permanent from conda-forge/PyPI), and builds SUperman's CPU mode
+        (needs CMake and a GCC with OpenMP). It then runs the Julia, Python and SUperman
         benchmarks one after the other and regenerates this page.
         """)
 end
@@ -240,6 +265,7 @@ const SERIES = [
     ("Permanents.jl (best of ryser, fast_glynn_perm)", [c for c in columns if c[2] == "Permanents.jl"]),
     ("thewalrus (best of bbfg, ryser)", [c for c in columns if c[2] == "thewalrus"]),
     ("qc-permanent (best of opt, glynn, ryser)", [c for c in columns if c[2] == "qc-permanent"]),
+    ("SUperman cpu ($nthreads threads)", [c for c in columns if c[2] == "SUperman" && c[4] == nthreads]),
 ]
 plotted = [s for s in SERIES if !isempty(s[2])]
 
