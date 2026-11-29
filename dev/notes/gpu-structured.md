@@ -38,7 +38,8 @@ inputs would first need the float GPU kernel (see `gpu-floats.md`).
   mixed-radix Gray code (Knuth, TAOCP 4A §7.2.1.1, Algorithm H), with focus pointers,
   directions and digits in private arrays. Inner classes are chosen to give at most
   2^12 terms per work-item. Each term multiplies in the binomials of the inner classes
-  with μ > 1.
+  with μ > 1. (Since replaced by a running product updated with modular ratio
+  tables; see `cpu-modular-multiset.md`.)
 * **Choice under `:auto`.** With a backend, `_backend_choice` picks the multiset series
   or dense Glynn by the CPU cost model (`_multiset_cost` against `_base_cost(:glynn)`).
   Both run in the same lanes, so the comparison is fair.
@@ -50,9 +51,9 @@ inputs would first need the float GPU kernel (see `gpu-floats.md`).
 * **Caveat on those ratios.** The 38–90× ratios were a CPU gap, not GPU speed. On the
   CPU, wide-integer `:multiset` then ran in BigInt (GMP). **Done since:** the CPU
   multi-modular multiset (`cpu-modular-multiset.md`). On 8 CPU threads the first two
-  cases now take 0.071 s and 1.50 s, so the GPU is 1.0–1.3× faster. The CPU sum is also
-  the residue-level reference in the GPU tests. A remaining GPU-side improvement is to
-  carry the binomial product with ratio tables, as the CPU kernel now does.
+  cases now take 0.071 s and 1.50 s. The CPU sum is also the residue-level reference in
+  the GPU tests. The GPU kernel now carries the binomial product with the same ratio
+  tables (0.042 s and 1.04 s), so the GPU is 1.5–1.8× faster than 8 CPU threads.
 * **When it is worth it.** Only when Π(μ_k + 1) is large (about 10^6 terms or more).
   J_60 has 61 terms and takes microseconds on the CPU.
 

@@ -159,13 +159,14 @@ end
 # "outer": a work-item decodes their values s_d from its block number (mixed radix) and
 # builds v = Σ s_d c_d and the product of their binomials. Digits 1:LD are "inner": the
 # work-item walks all Π_{d ≤ LD}(μ_d + 1) values in the reflected mixed-radix Gray code
-# (Knuth, Algorithm H), as `_multiset_block_sum` does on the CPU, with the focus
-# pointers and directions in private memory. `hv` lists the inner digits with μ_d > 1,
-# whose binomials enter each term.
+# (Knuth, Algorithm H), as `_mod_multiset_block_sum` does on the CPU, with the focus
+# pointers and directions in private memory. The binomial product is carried in a
+# register: a step of digit d multiplies it by UP or DN[k, boff[d] + s_d + 1], the
+# ratio binomial(μ_d, s_d ± 1)/binomial(μ_d, s_d) modulo p (`_mod_binomial_ratios`).
 
 @kernel function _multiset_mod_kernel!(partial, @Const(C), @Const(v0), @Const(BN), @Const(boff),
-                                       @Const(W), @Const(skip), @Const(mu), @Const(hv),
-                                       @Const(P), @Const(Q), K::Int, nh::Int, b0::Int,
+                                       @Const(W), @Const(skip), @Const(mu), @Const(UP), @Const(DN),
+                                       @Const(P), @Const(Q), K::Int, b0::Int,
                                        nitems::Int, valM::Val{M}, ::Val{LD}) where {M, LD}
     idx = @index(Global, Linear)
     if idx <= nitems
@@ -213,6 +214,10 @@ end
             d = j + 1
             @inbounds begin
                 up = o[d] > 0
+                if mu[d] > 1
+                    rc = Int(boff[d]) + s[d] + 1
+                    coef = _mulm(coef, up ? UP[k, rc] : DN[k, rc], p, q)
+                end
                 s[d] += o[d]
                 if up
                     t += 1
@@ -226,12 +231,7 @@ end
                     end
                 end
                 if skip[t + 1] == 0x00
-                    c = coef
-                    for h in 1:nh
-                        dh = Int(hv[h])
-                        c = _mulm(c, BN[k, Int(boff[dh]) + s[dh] + 1], p, q)
-                    end
-                    term = _mulm(_mulm(W[k, t + 1], c, p, q), _lane_product(v, valM, p, q), p, q)
+                    term = _mulm(_mulm(W[k, t + 1], coef, p, q), _lane_product(v, valM, p, q), p, q)
                     acc = _addm(acc, term, p)
                 end
                 if s[d] == 0 || s[d] == mu[d]
@@ -260,11 +260,11 @@ function MP._mod_multiset_sum_backend(backend::KA.Backend, S::ModMultiset;
     end
     nblocks = prod((μ[d] + 1 for d in (LD + 1):nd); init = 1)
     wave = max(1, min(nblocks, wave_items ÷ K))
-    hv = Int32[d for d in 1:LD if μ[d] > 1]
+    up, down = MP._mod_binomial_ratios(S)
     dev(x) = _device(backend, x)
     Cd, v0d, BNd, boffd = dev(S.C), dev(S.v0), dev(S.binom), dev(S.boff)
     Wd, skipd, mud = dev(S.w), dev(S.skip), dev(S.μ)
-    hvd = dev(isempty(hv) ? Int32[0] : hv)
+    upd, downd = dev(up), dev(down)
     Pd, Qd = dev(S.L.p), dev(S.L.q)
     partial = KA.allocate(backend, UInt32, (K, wave))
     host = Matrix{UInt32}(undef, K, wave)
@@ -273,7 +273,7 @@ function MP._mod_multiset_sum_backend(backend::KA.Backend, S::ModMultiset;
     b0 = 0
     while b0 < nblocks
         nw = min(wave, nblocks - b0)
-        kernel!(partial, Cd, v0d, BNd, boffd, Wd, skipd, mud, hvd, Pd, Qd, K, length(hv),
+        kernel!(partial, Cd, v0d, BNd, boffd, Wd, skipd, mud, upd, downd, Pd, Qd, K,
                 b0, K * nw, Val(m), Val(LD); ndrange = K * nw)
         KA.synchronize(backend)
         copyto!(host, partial)

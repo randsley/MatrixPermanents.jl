@@ -303,7 +303,8 @@ computed on the CPU, since one device launch would cost more. The `:multiset` se
 runs in the same lanes in its Ryser form, which is division-free. A work-item decodes
 the counts of the largest column classes from its block number and walks the
 remaining classes in the mixed-radix Gray code (Algorithm H, with its focus pointers
-in private memory). `:auto` picks dense Glynn or the multiset series per component by
+in private memory). It carries the binomial product in a register, updated by the same
+modular ratio tables as the CPU kernel. `:auto` picks dense Glynn or the multiset series per component by
 the cost model. The `:frontier` dynamic programme stays on the CPU. Its state sets are
 data-dependent and usually small, a poor match for a GPU (see
 `dev/notes/gpu-structured.md`).

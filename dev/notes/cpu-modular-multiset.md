@@ -18,8 +18,9 @@ Status (2026-11-29): **done**. This was the follow-up flagged in `gpu-structured
   * J_50: 0.9 ms (GPU 1.1 ms).
 * At 128 bits, wrapping Int128 stays 5–7× faster than 4–8 primes, and the cost model
   already picks it (2.2 against 11.7–14.4), so no change was needed there.
-* Possible follow-up (GPU): the extension kernel still re-multiplies the inner binomials
-  per term. Passing the same ratio tables would cut its per-term work in the same way.
+* GPU follow-up, done: the extension kernel now takes the same ratio tables and carries
+  the binomial product in a register. M1 GPU: 1.51 → 1.04 s, 0.055 → 0.042 s, and
+  0.110 → 0.074 s (0/1 case), i.e. 1.3–1.5× faster than 8 CPU threads.
 
 ## Original plan
 
