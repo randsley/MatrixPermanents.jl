@@ -323,6 +323,41 @@ end
     @test permanent(BigInt, ones(Int, 21, 21); backend = be) == factorial(big(21))
     @test_throws ArgumentError permanent(randn(4, 4); backend = be)
     @test_throws ArgumentError permanent(rand(0:1, 4, 4); backend = be, method = :naive)
+    @test_throws ArgumentError permanent(rand(0:1, 4, 4); backend = be, method = :frontier)
+    # Multiset series on the device: random repeat patterns (columns or rows), integer,
+    # Gaussian and rational, explicit and automatic.
+    for trial in 1:40
+        m = rand(rng, 1:7); n = rand(rng, m:9)
+        base = rand(rng, -3:3, m, rand(rng, 1:n))
+        A = base[:, rand(rng, 1:size(base, 2), n)]
+        m == n && rand(rng, Bool) && (A = permutedims(A))
+        trial % 3 == 0 && (A = Complex.(A, rand(rng, -1:1, m, n)))
+        trial % 5 == 0 && eltype(A) <: Integer && (A = A .// 2)
+        for meth in (:multiset, :auto)
+            @test permanent(A; backend = be, method = meth) == permanent(A)
+        end
+    end
+    @test permanent(BigInt, ones(Int, 50, 50); backend = be) == factorial(big(50))
+    @test MP._backend_choice(ones(Int, 50, 50)) === :multiset
+    @test MP._backend_choice(rand(rng, -3:3, 20, 20)) === :glynn
+    Cm = rand(rng, -9:9, 20, 7)
+    Am = Cm[:, [d for d in 1:7 for _ in 1:(d < 7 ? 3 : 2)]]
+    Km = MP._mod_prime_count(MP._log2_magnitude_bound(Am), 1)
+    Sm = MP._mod_multiset_setup(Am, Km)
+    for (wi, ml) in ((1, 0), (8, 2), (64, 5), (1 << 16, 12))
+        r = MP._mod_multiset_sum_backend(be, Sm; wave_items = wi, max_len_bits = ml)
+        @test MP._mod_finish(r, :multiset, 20, 20, Sm.L, Int) == permanent(BigInt, Am)
+    end
+    # Block decomposition with a backend: small components on the CPU, large ones on the
+    # device; zero and overflow behaviour as on the CPU.
+    Bd = zeros(Int, 40, 40)
+    Bd[1:18, 1:18] = rand(rng, 0:1, 18, 18)
+    Bd[19:36, 19:36] = rand(rng, -2:2, 18, 18)
+    Bd[37:40, 37:40] = rand(rng, 1:3, 4, 4)
+    q1 = randperm(rng, 40); q2 = randperm(rng, 40)
+    @test permanent(BigInt, Bd[q1, q2]; backend = be) == permanent(BigInt, Bd)
+    Zb = zeros(Int, 25, 25); Zb[1:24, 1:24] .= 1
+    @test permanent(Zb; backend = be) === 0
     # Many waves and blocks (forced small): the result must not depend on the layout.
     for A in (rand(rng, -9:9, 12, 12), rand(rng, -4:4, 7, 11),
               Complex.(rand(rng, -3:3, 10, 10), rand(rng, -3:3, 10, 10)))

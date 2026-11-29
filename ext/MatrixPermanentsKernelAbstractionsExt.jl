@@ -22,7 +22,7 @@ using KernelAbstractions
 const KA = KernelAbstractions
 const MP = MatrixPermanents
 
-using MatrixPermanents: _addm, _subm, _mulm, AlternatingWeights, ModTable, ModLanes
+using MatrixPermanents: _addm, _subm, _mulm, AlternatingWeights, ModTable, ModLanes, ModMultiset
 
 # Work-items per launch, and the block length 2^lenbits (bounded so that a work-item's
 # O(m·lenbits) set-up stays small next to its 2^lenbits steps, and a wave stays short).
@@ -150,6 +150,139 @@ function MP._mod_sum_backend(backend::KA.Backend, D::Array{UInt32, 3}, v0::Matri
         b0 += nw
     end
     return S
+end
+
+
+# ------------------------------------------------------------- multiset series
+#
+# Digits (column classes) are sorted by increasing multiplicity. Digits LD+1:nd are
+# "outer": a work-item decodes their values s_d from its block number (mixed radix) and
+# builds v = Σ s_d c_d and the product of their binomials. Digits 1:LD are "inner": the
+# work-item walks all Π_{d ≤ LD}(μ_d + 1) values in the reflected mixed-radix Gray code
+# (Knuth, Algorithm H), as `_multiset_block_sum` does on the CPU, with the focus
+# pointers and directions in private memory. `hv` lists the inner digits with μ_d > 1,
+# whose binomials enter each term.
+
+@kernel function _multiset_mod_kernel!(partial, @Const(C), @Const(v0), @Const(BN), @Const(boff),
+                                       @Const(W), @Const(skip), @Const(mu), @Const(hv),
+                                       @Const(P), @Const(Q), K::Int, nh::Int, b0::Int,
+                                       nitems::Int, valM::Val{M}, ::Val{LD}) where {M, LD}
+    idx = @index(Global, Linear)
+    if idx <= nitems
+        k = (idx - 1) % K + 1
+        col = (idx - 1) ÷ K + 1
+        p = @inbounds P[k]
+        q = @inbounds Q[k]
+        v = @private UInt32 (M,)
+        @inbounds for i in 1:M
+            v[i] = v0[k, i]
+        end
+        one_m = UInt32((UInt64(1) << 32) % p)              # 1 in Montgomery form
+        coef = one_m
+        t = 0
+        r = b0 + col - 1
+        nd = length(mu)
+        @inbounds for d in (LD + 1):nd
+            base = Int(mu[d]) + 1
+            sd = r % base
+            r ÷= base
+            for _ in 1:sd, i in 1:M
+                v[i] = _addm(v[i], C[k, i, d], p)
+            end
+            coef = _mulm(coef, BN[k, Int(boff[d]) + sd + 1], p, q)
+            t += sd
+        end
+        s = @private Int (LD,)
+        o = @private Int (LD,)
+        f = @private Int (LD + 1,)
+        @inbounds for d in 1:LD
+            s[d] = 0
+            o[d] = 1
+            f[d] = d - 1
+        end
+        @inbounds f[LD + 1] = LD
+        acc = UInt32(0)
+        if @inbounds(skip[t + 1]) == 0x00                  # all inner binomials are 1
+            term = _mulm(_mulm(@inbounds(W[k, t + 1]), coef, p, q), _lane_product(v, valM, p, q), p, q)
+            acc = _addm(acc, term, p)
+        end
+        while true
+            j = @inbounds f[1]
+            @inbounds f[1] = 0
+            j == LD && break
+            d = j + 1
+            @inbounds begin
+                up = o[d] > 0
+                s[d] += o[d]
+                if up
+                    t += 1
+                    for i in 1:M
+                        v[i] = _addm(v[i], C[k, i, d], p)
+                    end
+                else
+                    t -= 1
+                    for i in 1:M
+                        v[i] = _subm(v[i], C[k, i, d], p)
+                    end
+                end
+                if skip[t + 1] == 0x00
+                    c = coef
+                    for h in 1:nh
+                        dh = Int(hv[h])
+                        c = _mulm(c, BN[k, Int(boff[dh]) + s[dh] + 1], p, q)
+                    end
+                    term = _mulm(_mulm(W[k, t + 1], c, p, q), _lane_product(v, valM, p, q), p, q)
+                    acc = _addm(acc, term, p)
+                end
+                if s[d] == 0 || s[d] == mu[d]
+                    o[d] = -o[d]
+                    f[d] = f[d + 1]
+                    f[d + 1] = d
+                end
+            end
+        end
+        @inbounds partial[k, col] = acc
+    end
+end
+
+function MP._mod_multiset_sum_backend(backend::KA.Backend, S::ModMultiset;
+                                      wave_items::Int = WAVE_ITEMS, max_len_bits::Int = MAX_LEN_BITS)
+    K, m = size(S.v0)
+    μ = Int.(S.μ)
+    nd = length(μ)
+    # Inner digits: the smallest classes, as many as keep ≤ 2^max_len_bits terms per
+    # work-item (at least one digit).
+    LD = nd
+    inner = prod(Float64(x + 1) for x in μ)
+    while LD > 1 && inner > exp2(max_len_bits)
+        inner /= μ[LD] + 1
+        LD -= 1
+    end
+    nblocks = prod((μ[d] + 1 for d in (LD + 1):nd); init = 1)
+    wave = max(1, min(nblocks, wave_items ÷ K))
+    hv = Int32[d for d in 1:LD if μ[d] > 1]
+    dev(x) = _device(backend, x)
+    Cd, v0d, BNd, boffd = dev(S.C), dev(S.v0), dev(S.binom), dev(S.boff)
+    Wd, skipd, mud = dev(S.w), dev(S.skip), dev(S.μ)
+    hvd = dev(isempty(hv) ? Int32[0] : hv)
+    Pd, Qd = dev(S.L.p), dev(S.L.q)
+    partial = KA.allocate(backend, UInt32, (K, wave))
+    host = Matrix{UInt32}(undef, K, wave)
+    kernel! = _multiset_mod_kernel!(backend, WORKGROUP)
+    acc = zeros(UInt32, K)
+    b0 = 0
+    while b0 < nblocks
+        nw = min(wave, nblocks - b0)
+        kernel!(partial, Cd, v0d, BNd, boffd, Wd, skipd, mud, hvd, Pd, Qd, K, length(hv),
+                b0, K * nw, Val(m), Val(LD); ndrange = K * nw)
+        KA.synchronize(backend)
+        copyto!(host, partial)
+        for c in 1:nw, k in 1:K
+            acc[k] = _addm(acc[k], host[k, c], S.L.p[k])
+        end
+        b0 += nw
+    end
+    return acc
 end
 
 end

@@ -47,6 +47,11 @@ const FRONTIER_SETUP_COST = 250.0
 const FRONTIER_INT128_COST = 1.5
 const FRONTIER_BIGINT_COST = 10.0
 
+# With an accelerator backend, connected components with at most BACKEND_CPU_MAX_N
+# columns are computed on the CPU: their 2^(n-1) ≤ 2^15 terms take well under a
+# millisecond there, less than one device launch.
+const BACKEND_CPU_MAX_N = 16
+
 # Gray-code series are split into ≥ 2^MIN_BLOCK_BITS-term blocks, at most
 # 2^MAX_BLOCKS_LOG2 blocks. A series shorter than 2^(MIN_BLOCK_BITS+1) terms runs in a
 # single block on the calling thread. On the M1 the measured crossover sits between 12

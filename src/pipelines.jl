@@ -140,6 +140,14 @@ function _structured_width_cost(alg::Symbol, bits::Int)
     return bits == 128 ? INT128_COST : BIGINT_COST
 end
 
+# Method for an accelerator under `:auto`: dense Glynn or the multiset series,
+# whichever the Gray-unit cost model prefers (both run in the same residue lanes).
+function _backend_choice(A::Matrix)
+    m, n = size(A)
+    cg = _feasible(:glynn, m, n, false) ? _base_cost(:glynn, m, n, false) : Inf
+    return _multiset_cost(A, false) < cg ? :multiset : :glynn
+end
+
 # Inverse of an odd integer modulo 2^w by Newton–Hensel iteration x ← x(2 - o x):
 # o·o ≡ 1 (mod 8), and each step doubles the number of correct bits (3 → 6 → … → 192).
 function _inv_odd(::Type{W}, o::BigInt) where {W <: Base.BitInteger}
@@ -206,8 +214,10 @@ function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
     m, n = size(A)
     lB = _log2_magnitude_bound(A)
     lB == -Inf && return zero(R)
-    if backend !== nothing                     # accelerator: multi-modular Glynn or Ryser
-        return _checked_result(R, _run_backend(backend, A, method === :ryser ? :ryser : :glynn, lB))
+    if backend !== nothing                     # accelerator: multi-modular series
+        alg = method === :auto ? _backend_choice(A) : method
+        alg === :multiset && return _checked_result(R, _run_backend_multiset(backend, A, lB))
+        return _checked_result(R, _run_backend(backend, A, alg, lB))
     end
     method === :dft && return _checked_result(R, _run_dft(A, lB, threads))
     B = exp2(lB)

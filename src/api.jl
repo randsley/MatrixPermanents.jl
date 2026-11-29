@@ -149,7 +149,11 @@ is the multi-modular kernel above: Glynn (`:auto`, `:glynn`) or Ryser (`:ryser`)
 31-bit primes in 32-bit Montgomery arithmetic, one work-item per prime and block of
 Gray-code indices. The residues are recombined on the CPU. The result is therefore
 exact and identical to the CPU result, for integer, Gaussian-integer and rational
-matrices. Floating-point matrices are not accepted with a backend (Metal has no
+matrices. With `method = :auto` the matrix is first split into connected components
+(components with at most 16 columns are computed on the CPU, the others on the device),
+and each device component uses dense Glynn or the `:multiset` series, whichever the
+cost model prefers; `method = :multiset` can also be requested. `:frontier` and `:naive`
+run on the CPU only. Floating-point matrices are not accepted with a backend (Metal has no
 `Float64`). The first call for each matrix size compiles the kernel. The support is a
 package extension that loads automatically when KernelAbstractions is loaded.
 
@@ -210,21 +214,46 @@ function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = tr
     return _permanent(_dense_wide(A), method, threads)
 end
 
-# Accelerator path: exact element types only, Glynn (default) or Ryser.
+# Accelerator path: exact element types only. `:auto` first splits the matrix into
+# connected components (as on the CPU); components small enough that a device launch
+# would cost more than the whole computation (n ≤ BACKEND_CPU_MAX_N) run on the CPU,
+# the others on the device with Glynn or the multiset series. Every path is exact, so
+# the result does not depend on where a component runs.
 function _permanent_backend(A::Matrix{T}, method::Symbol, backend) where {T <: Number}
-    method in (:auto, :glynn, :ryser) ||
-        throw(ArgumentError("with a backend, method must be :auto, :glynn or :ryser (got :$method)"))
+    method === :frontier &&
+        throw(ArgumentError("method = :frontier runs on the CPU only; omit `backend`"))
+    method in (:auto, :glynn, :ryser, :multiset) ||
+        throw(ArgumentError("with a backend, method must be :auto, :glynn, :ryser or :multiset (got :$method)"))
     R = _result_type(T)
     isempty(A) && return one(R)
-    if T <: Union{Integer, Complex{<:Integer}}
-        return _permanent_exact(A, R, method, false, backend)
-    elseif T <: Rational
-        return _permanent_rational(A, R, method, false, backend)
+    T <: Union{Integer, Complex{<:Integer}, Rational} ||
+        throw(ArgumentError("backend computation is exact multi-modular arithmetic and supports " *
+                            "integer, Gaussian-integer and rational matrices; element type $T " *
+                            "is computed on the CPU (omit `backend`)"))
+    if method === :auto && size(A, 1) >= 4
+        comps = _components(A)
+        if length(comps) > 1
+            any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
+            W = _wide_result(R)
+            p = one(W)
+            for (r, c) in comps
+                sub = A[r, c]
+                p *= length(c) <= BACKEND_CPU_MAX_N ? _dispatch(sub, W, :auto, true) :
+                                                      _backend_dispatch(sub, W, :auto, backend)
+                iszero(p) && return zero(R)
+            end
+            return W === R ? p : _checked_result(R, p)
+        end
     end
-    throw(ArgumentError("backend computation is exact multi-modular arithmetic and supports " *
-                        "integer, Gaussian-integer and rational matrices; element type $T " *
-                        "is computed on the CPU (omit `backend`)"))
+    return _backend_dispatch(A, R, method, backend)
 end
+
+_backend_dispatch(A::Matrix{<:Union{Integer, Complex{<:Integer}}}, ::Type{R}, method, backend) where {R} =
+    _permanent_exact(A, R, method, false, backend)
+_backend_dispatch(A::Matrix{<:Rational}, ::Type{R}, method, backend) where {R} =
+    _permanent_rational(A, R, method, false, backend)
+_backend_dispatch(A::Matrix, ::Type{R}, method, backend) where {R} =
+    throw(ArgumentError("unsupported element type $(eltype(A)) for a backend"))
 
 permanent(::Type{T}, A::AbstractMatrix; kwargs...) where {T <: Number} =
     permanent(_convert_entries(T, A); kwargs...)

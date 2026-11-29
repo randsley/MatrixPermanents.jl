@@ -316,6 +316,81 @@ function _run_multiset_glynn(A::Matrix{T}, threads::Bool) where {T}
     return m == n ? S : S / _factorial_in(T, n - m)
 end
 
+# --------------------------------------------- multiset series on an accelerator
+#
+# The Ryser form of the multiset series is division-free, so it runs in the residue
+# lanes of `modular.jl` exactly like the dense series. `_mod_multiset_setup` reduces
+# the column classes, binomial weights and Ryser weights into Montgomery residues; the
+# KernelAbstractions extension sums the series (`_mod_multiset_sum_backend`), and
+# `_mod_finish` recombines the lanes (no normalisation: the weights carry the signs).
+
+"""
+    ModMultiset
+
+Montgomery residues of the multiset-Ryser series for `NL` lanes: class columns
+`C[k, i, d]`, binomials `binom[k, boff[d] + s + 1]` = binomial(μ_d, s), weights
+`w[k, t + 1]` (with `skip[t + 1] = 0x01` where the integer weight is zero), the
+multiplicities `μ` (increasing) and the lanes.
+"""
+struct ModMultiset
+    C::Array{UInt32, 3}
+    v0::Matrix{UInt32}
+    binom::Matrix{UInt32}
+    boff::Vector{Int32}
+    w::Matrix{UInt32}
+    skip::Vector{UInt8}
+    μ::Vector{Int32}
+    L::ModLanes
+end
+
+function _mod_multiset_setup(A::Matrix{T}, K::Int) where {T}
+    gaussian = T <: Complex
+    Ab = gaussian ? Matrix{Complex{BigInt}}(A) : Matrix{BigInt}(A)
+    B = _multiset_transpose(Ab) ? permutedims(Ab) : Ab
+    P = _multiset_ryser_parts(B)
+    _check_multiset_terms(P.μ)
+    L = _mod_lanes(K, gaussian)
+    NL = length(L)
+    m, nd = size(P.C)
+    boff = Int32[0; cumsum(P.μ .+ 1)[1:(end - 1)]]
+    nbin = sum(P.μ .+ 1)
+    Cm = Array{UInt32, 3}(undef, NL, m, nd)
+    binm = Matrix{UInt32}(undef, NL, nbin)
+    wm = Matrix{UInt32}(undef, NL, length(P.w))
+    for k in 1:NL
+        p = L.p[k]
+        for d in 1:nd, i in 1:m
+            Cm[k, i, d] = _to_mont(_residue(P.C[i, d], L, k), p)
+        end
+        for d in 1:nd, sd in 0:P.μ[d]
+            binm[k, boff[d] + sd + 1] = _to_mont(_residue(P.binom[d][sd + 1], L, k), p)
+        end
+        for t in eachindex(P.w)
+            wm[k, t] = _to_mont(_residue(P.w[t], L, k), p)
+        end
+    end
+    return ModMultiset(Cm, zeros(UInt32, NL, m), binm, boff, wm, UInt8.(iszero.(P.w)),
+                       Int32.(P.μ), L)
+end
+
+"""
+    _mod_multiset_sum_backend(backend, S::ModMultiset) -> Vector{UInt32}
+
+Lane sums of the multiset series on `backend`. Implemented by the KernelAbstractions
+extension; this fallback explains how to load it.
+"""
+function _mod_multiset_sum_backend(backend, S)
+    return _mod_sum_backend(backend, nothing, nothing, nothing, nothing, 0)   # same error
+end
+
+function _run_backend_multiset(backend, A::Matrix{T}, lB::Float64) where {T}
+    K = _mod_prime_count(lB, 1)
+    K === nothing && throw(ArgumentError("the permanent bound 2^$(round(Int, lB)) exceeds the " *
+                                         "prime table of the accelerator kernel; use the CPU"))
+    S = _mod_multiset_setup(A, K)
+    return _mod_finish(_mod_multiset_sum_backend(backend, S), :multiset, size(A)..., S.L, T)
+end
+
 # Cost in Gray-loop units (see `_base_cost`), for the better orientation.
 function _multiset_cost(A::Matrix, glynn::Bool)
     B = _multiset_transpose(A) ? permutedims(A) : A

@@ -285,6 +285,17 @@ modulo ``p``. Normalisation and the Chinese remainder theorem run on the CPU,
 unchanged. The number of primes is the minimum the bound requires. It is not padded
 to a multiple of 4, since that padding only helps the CPU's SIMD loops.
 
+The structure-aware methods carry over where the GPU helps. Under `:auto` the matrix
+is first split into connected components, and components with at most 16 columns are
+computed on the CPU, since one device launch would cost more. The `:multiset` series
+runs in the same lanes in its Ryser form, which is division-free. A work-item decodes
+the counts of the largest column classes from its block number and walks the
+remaining classes in the mixed-radix Gray code (Algorithm H, with its focus pointers
+in private memory). `:auto` picks dense Glynn or the multiset series per component by
+the cost model. The `:frontier` dynamic programme stays on the CPU. Its state sets are
+data-dependent and usually small, a poor match for a GPU (see
+`dev/notes/gpu-structured.md`).
+
 On the 8-core Apple M1 GPU the kernel is limited by integer-multiply throughput (a
 Montgomery product needs several 32-bit multiplies). It is about 1.9× faster than the
 8-core CPU on wide integers. For 0/1 matrices, whose permanents fit the CPU's
