@@ -1,14 +1,303 @@
 using MatrixPermanents
 using Test
+using Random
+using LinearAlgebra: I, transpose
 using Aqua
 using JET
 
+const MP = MatrixPermanents
+const METHODS = (:naive, :ryser, :glynn, :auto)
+
+# Independent reference: sum over injective maps by plain recursion, in BigInt/BigFloat.
+function ref_perm(A::AbstractMatrix)
+    m, n = size(A)
+    m > n && return ref_perm(permutedims(A))
+    m == 0 && return one(eltype(A))
+    rec(i, used) = i > m ? one(eltype(A)) :
+        sum((A[i, j] * rec(i + 1, used | (1 << j)) for j in 1:n if used & (1 << j) == 0); init = zero(eltype(A)))
+    return rec(1, 0)
+end
+
+fourier(n) = [cispi(2 * j * k / n) for j in 0:(n - 1), k in 0:(n - 1)]
+lucas(n) = n == 0 ? 2 : n == 1 ? 1 : (a = 2; b = 1; for _ in 2:n; a, b = b, a + b; end; b)
+derangements(n) = n == 0 ? 1 : n == 1 ? 0 : (a = 1; b = 0; for k in 2:n; a, b = b, (k - 1) * (a + b); end; b)
+
+# A commutative ring in which 2 is not invertible: ℤ/8ℤ.
+struct Z8 <: Number
+    x::UInt8
+    Z8(x::Integer) = new(UInt8(mod(x, 8)))
+end
+Base.:+(a::Z8, b::Z8) = Z8(Int(a.x) + Int(b.x))
+Base.:-(a::Z8, b::Z8) = Z8(Int(a.x) - Int(b.x))
+Base.:-(a::Z8) = Z8(-Int(a.x))
+Base.:*(a::Z8, b::Z8) = Z8(Int(a.x) * Int(b.x))
+Base.zero(::Type{Z8}) = Z8(0)
+Base.one(::Type{Z8}) = Z8(1)
+Base.iszero(a::Z8) = a.x == 0
+Base.convert(::Type{Z8}, x::Integer) = Z8(x)
+
 @testset "MatrixPermanents.jl" begin
-    @testset "Code quality (Aqua.jl)" begin
-        Aqua.test_all(MatrixPermanents)
+
+@testset "small cases and conventions" begin
+    @test permanent(zeros(Int, 0, 0)) === 1
+    @test permanent(zeros(0, 0)) === 1.0
+    @test permanent(zeros(Int, 0, 3)) === 1
+    @test permanent(zeros(Int, 3, 0)) === 1
+    @test permanent(fill(7, 1, 1)) === 7
+    @test permanent(fill(2.5, 1, 1)) === 2.5
+    @test permanent([1 2; 3 4]) === 10
+    @test permanent([1 2 3; 4 5 6]) === 58                 # 1·5+1·6+2·4+2·6+3·4+3·5
+    @test permanent([1 2 3; 4 5 6]') === 58                # m > n: per(Aᵀ)
+    @test permanent(reshape(1:6, 1, 6)) === 21             # 1×n: sum of entries
+    @test permanent(zeros(Int, 5, 5)) === 0
+    for meth in (:naive, :ryser, :glynn)
+        @test permanent(fill(7, 1, 1); method = meth) === 7
+        @test permanent([1 2 3; 4 5 6]; method = meth) === 58
+        @test permanent([3 1; 1 3]; method = meth) === 10
     end
-    @testset "Code linting (JET.jl)" begin
-        JET.test_package(MatrixPermanents; target_defined_modules = true)
+end
+
+@testset "result types" begin
+    @test permanent(rand(Bool, 4, 4)) isa Int
+    @test permanent(rand(Int8.(-3:3), 4, 4)) isa Int
+    @test permanent(rand(UInt8.(0:3), 4, 4)) isa Int
+    @test permanent(rand(UInt64.(0:3), 4, 4)) isa UInt64
+    @test permanent(rand(Int128.(-3:3), 4, 4)) isa Int128
+    @test permanent(rand(big.(-3:3), 4, 4)) isa BigInt
+    @test permanent(rand(-3:3, 4, 4) .// 2) isa Rational{Int}
+    @test permanent(big.(rand(-3:3, 4, 4)) .// 2) isa Rational{BigInt}
+    @test permanent(Complex.(rand(-3:3, 4, 4), rand(-3:3, 4, 4))) isa Complex{Int}
+    @test permanent(randn(Float32, 4, 4)) isa Float32
+    @test permanent(randn(Float16, 4, 4)) isa Float16
+    @test permanent(randn(ComplexF32, 4, 4)) isa ComplexF32
+    @test permanent(big.(randn(4, 4))) isa BigFloat
+    @test permanent(Any[1 2; 3 4]) === 10
+    @test permanent(Real[1 2.0; 3 4]) === 10.0
+    @test permanent(fill(π, 2, 2)) ≈ 2π^2
+    @test permanent(BigInt, [1 2; 3 4]) isa BigInt
+    @test permanent(Float64, [1 2; 3 4]) === 10.0
+end
+
+@testset "agreement with brute force, n ≤ 8 ($T)" for T in (Int, BigInt, Rational{Int}, Float64, ComplexF64)
+    rng = MersenneTwister(20261129)
+    gen(m, n) = T <: Integer ? T.(rand(rng, -4:4, m, n)) :
+                T <: Rational ? rand(rng, -4:4, m, n) .// rand(rng, 1:5, m, n) :
+                randn(rng, T, m, n)
+    for n in 1:8, m in 1:n, rep in 1:2
+        A = gen(m, n)
+        exact = ref_perm(T <: AbstractFloat || T <: Complex ? big.(A) : (T <: Integer ? big.(A) : Rational{BigInt}.(A)))
+        for meth in METHODS, B in (A, permutedims(A))
+            p = permanent(B; method = meth)
+            if T <: Union{Integer, Rational}
+                @test p == exact
+                @test typeof(p) == MP._result_type(T)
+            else
+                @test isapprox(p, exact; rtol = 1e-10, atol = 1e-12 * max(1, Float64(abs(exact))))
+            end
+        end
     end
-    # Write your tests here.
+end
+
+@testset "exact integer accumulator tiers" begin
+    rng = MersenneTwister(7)
+    cases = (
+        rand(rng, 0:1, 12, 12),                     # Int64 tier
+        rand(rng, 0:1, 22, 22),                     # Int128 split-word (lanes) tier
+        rand(rng, -2^40:2^40, 6, 6),                # Int128 plain tier (lanes infeasible)
+        rand(rng, big(2)^70:big(2)^71, 5, 5),       # BigInt (in-place GMP) tier
+        rand(rng, -9:9, 5, 9),                      # rectangular
+        Complex.(rand(rng, -5:5, 6, 6), rand(rng, -5:5, 6, 6)),   # Gaussian integers
+    )
+    for A in cases
+        exact = size(A, 2) <= 9 ? ref_perm(big.(A)) : permanent(big.(A); method = :ryser)
+        for meth in METHODS
+            (meth === :naive && size(A, 2) > 9) && continue
+            @test permanent(big.(A); method = meth) == exact
+        end
+    end
+    # Unsigned entries ≥ 2^63 reduce correctly modulo 2^64.
+    U = rand(rng, UInt64(2)^63:UInt64(2)^63 + 100, 3, 3)
+    @test permanent(BigInt, U) == ref_perm(big.(U))
+end
+
+@testset "identities" begin
+    @testset "per(J_n) = n!" begin
+        for n in 1:20
+            @test permanent(ones(Int, n, n)) == factorial(n)
+        end
+        for n in (21, 22, 25)
+            @test permanent(BigInt, ones(Int, n, n)) == factorial(big(n))
+            @test permanent(ones(BigInt, n, n)) == factorial(big(n))
+            @test permanent(Int128, ones(Int, n, n)) == factorial(big(n))
+        end
+        @test permanent(BigInt, ones(Int, 25, 25); method = :ryser) == factorial(big(25))
+        @test permanent(ones(25, 25)) ≈ Float64(factorial(big(25))) rtol = 1e-9   # J_n is ill-conditioned for Glynn/Ryser
+    end
+    @testset "per(J_n - I) = derangements" begin
+        for n in 1:16
+            @test permanent(ones(Int, n, n) - I) == derangements(n)
+        end
+    end
+    @testset "Fourier matrices" begin
+        for (n, val) in ((13, 175747), (17, 25219857), (21, 4548104883))
+            p = permanent(fourier(n))
+            @test abs(p - val) / val < 1e-12
+            @test abs(imag(p)) / val < 1e-12
+        end
+    end
+    @testset "circulant with three consecutive ones = Lucas(n) + 2" begin
+        for n in 3:24
+            C = [mod(j - i, n) <= 2 ? 1 : 0 for i in 1:n, j in 1:n]
+            @test permanent(C) == lucas(n) + 2
+        end
+    end
+    @testset "rectangular all-ones: per(J_{m×n}) = n!/(n-m)!" begin
+        for n in 1:14, m in 1:n
+            @test permanent(ones(Int, m, n)) == factorial(big(n)) ÷ factorial(big(n - m))
+        end
+    end
+end
+
+@testset "invariances" begin
+    rng = MersenneTwister(11)
+    for (m, n) in ((7, 7), (5, 9), (12, 12))
+        A = rand(rng, -5:5, m, n)
+        p = permanent(BigInt, A)
+        @test permanent(BigInt, A[randperm(rng, m), :]) == p
+        @test permanent(BigInt, A[:, randperm(rng, n)]) == p
+        @test permanent(BigInt, permutedims(A)) == p
+        @test permanent(BigInt, transpose(A)) == p
+        @test permanent(BigInt, view(A, :, :)) == p
+        # multilinearity in row 1
+        B = copy(A); B[1, :] .*= 3
+        @test permanent(BigInt, B) == 3p
+        x = rand(rng, -5:5, n); y = rand(rng, -5:5, n)
+        X = copy(A); X[1, :] = x
+        Y = copy(A); Y[1, :] = y
+        S = copy(A); S[1, :] = x + y
+        @test permanent(BigInt, S) == permanent(BigInt, X) + permanent(BigInt, Y)
+    end
+    F = randn(rng, ComplexF64, 10, 10)
+    @test permanent(F) ≈ permanent(transpose(F)) rtol = 1e-12
+end
+
+@testset "rationals, generic rings, floats" begin
+    @test permanent([1//2 1//3; 1//5 1//7]) == 29//210
+    @test permanent(Rational{BigInt}[1//3 1//7 1//11; 1//13 1//17 1//19; 1//23 1//29 1//31]) ==
+          ref_perm(Rational{BigInt}[1//3 1//7 1//11; 1//13 1//17 1//19; 1//23 1//29 1//31])
+    rng = MersenneTwister(5)
+    Q = rand(rng, -3:3, 13, 13) .// rand(rng, 1:4, 13, 13)
+    QB = Rational{BigInt}.(Q)
+    @test permanent(QB) == permanent(QB; method = :ryser) == permanent(QB; method = :glynn)
+    @test permanent(QB) == permanent(numerator.(QB .* lcm(denominator.(QB)))) // lcm(denominator.(QB))^13
+    # ℤ/8ℤ: 2 is not invertible; Ryser and naive remain exact, Glynn is refused.
+    A = rand(rng, 0:7, 6, 6)
+    Z = Z8.(A)
+    expected = Z8(mod(permanent(BigInt, A), 8))
+    @test permanent(Z; method = :ryser) == expected
+    @test permanent(Z; method = :naive) == expected
+    @test permanent(Z) == expected
+    @test_throws ArgumentError permanent(Z; method = :glynn)
+    # Complex rationals take the generic exact path.
+    CQ = Complex.(rand(rng, -3:3, 5, 5) .// 2, rand(rng, -3:3, 5, 5) .// 3)
+    @test permanent(CQ) == ref_perm(Complex{Rational{BigInt}}.(CQ))
+    # BigFloat
+    Bf = big.(randn(rng, 7, 7))
+    @test permanent(Bf; method = :glynn) ≈ ref_perm(Bf) rtol = 1e-60
+    # Float32 accumulates in Float64.
+    F32 = randn(rng, Float32, 12, 12)
+    @test permanent(F32) == Float32(permanent(Float64.(F32)))
+    # Rectangular floating point, all methods.
+    R = randn(rng, 6, 14)
+    r = ref_perm(big.(R))
+    for meth in METHODS
+        @test permanent(R; method = meth) ≈ r rtol = 1e-9
+    end
+end
+
+@testset "overflow behaviour" begin
+    @test_throws OverflowError permanent(ones(Int, 21, 21))       # 21! > typemax(Int)
+    @test_throws OverflowError permanent(fill(typemax(Int) ÷ 4, 2, 2))          # 2a² wraps
+    @test permanent(BigInt, fill(typemax(Int) ÷ 4, 2, 2)) == 2 * big(typemax(Int) ÷ 4)^2
+    @test permanent(Int128, ones(Int, 21, 21)) == factorial(big(21))
+    @test_throws OverflowError permanent(fill(1 // 2^40, 2, 2))                 # 2/2^80
+    @test permanent(fill(big(1) // 2^40, 2, 2)) == big(2) // big(2)^80
+end
+
+@testset "thread-count invariance" begin
+    rng = MersenneTwister(3)
+    for A in (rand(rng, 0:1, 20, 20), randn(rng, 20, 20), randn(rng, ComplexF64, 19, 19),
+              rand(rng, -3:3, 12, 18), big.(rand(rng, -9:9, 15, 15)))
+        @test permanent(A; threads = true) == permanent(A; threads = false)
+        if eltype(A) <: AbstractFloat
+            @test permanent(A; threads = true) === permanent(A; threads = false)   # bitwise
+        end
+    end
+    # Bitwise identity across separately started processes with 1 and 3 threads.
+    script = """
+        using MatrixPermanents, Random
+        A = randn(MersenneTwister(1), ComplexF64, 18, 18)
+        print(repr(reinterpret(UInt64, [permanent(A)])))
+    """
+    project = dirname(Base.active_project())
+    out(t) = read(`$(Base.julia_cmd()) --startup-file=no -t $t --project=$project -e $script`, String)
+    @test out(1) == out(3)
+end
+
+@testset "magnitude bound" begin
+    rng = MersenneTwister(2)
+    for _ in 1:200
+        n = rand(rng, 1:7); m = rand(rng, 1:n)
+        A = rand(rng, -6:6, m, n)
+        B = MP._magnitude_bound(A)
+        @test abs(ref_perm(big.(A))) <= B
+        Ac = Complex.(A, rand(rng, -6:6, m, n))
+        @test abs(ref_perm(Complex{BigInt}.(Ac))) <= MP._magnitude_bound(Ac)
+    end
+    @test MP._magnitude_bound(ones(Int, 20, 20)) / factorial(20) < 1 + 1e-5   # CLL is tight on J
+end
+
+@testset "errors" begin
+    @test_throws ArgumentError permanent([1 2; 3 4]; method = :laplace)
+    @test_throws ArgumentError permanent(["a" "b"; "c" "d"])
+    @test_throws ArgumentError permanent(ones(2, 64); method = :ryser)
+    @test_throws ArgumentError permanent(ones(Int, 2, 64); method = :glynn)
+    @test permanent(ones(Int, 1, 80)) == 80                     # naive handles very wide m = 1
+end
+
+@testset "allocations in the hot loop" begin
+    for A in (randn(16, 16), randn(ComplexF64, 16, 16), Int64.(rand(0:1, 16, 16)), Int128.(rand(0:1, 16, 16)))
+        D, v0, w, nb = MP._glynn_parts(A)
+        MP._gray_block_sum(D, v0, w, 0, 1 << nb)
+        @test (@allocated MP._gray_block_sum(D, v0, w, 0, 1 << nb)) <= 512   # O(1): the row-sum copy only
+    end
+    A = rand(0:1, 20, 20)
+    D, v0, w, nb = MP._glynn_parts(Int128.(A))
+    Ds, v0s = MP._split_parts(D, v0, MP._lane_layout(A))
+    MP._gray_block_sum(Ds, v0s, w, 0, 1 << nb)
+    @test (@allocated MP._gray_block_sum(Ds, v0s, w, 0, 1 << nb)) <= 512
+    Bg = rand(big(2)^70:big(2)^71, 14, 14)
+    D, v0, w, nb = MP._glynn_parts(Bg)
+    MP._gray_block_sum(D, v0, w, 0, 1 << nb)
+    @test (@allocated MP._gray_block_sum(D, v0, w, 0, 1 << nb)) <= 16 * 1024   # fixed temporaries, not per step
+end
+
+@testset "type stability (JET)" begin
+    for A in (randn(6, 6), randn(ComplexF64, 6, 6), rand(0:1, 6, 6), rand(-3:3, 4, 7),
+              big.(rand(0:1, 5, 5)), rand(Int8, 3, 3), [1//2 1//3; 1//5 1//7], rand(Bool, 4, 4),
+              Complex.(rand(-2:2, 4, 4), 1), randn(Float32, 3, 5))
+        @test_opt target_modules = (MatrixPermanents,) permanent(A)
+        @test_call permanent(A)
+        @inferred permanent(A)
+    end
+end
+
+@testset "Code quality (Aqua.jl)" begin
+    Aqua.test_all(MatrixPermanents)
+end
+
+@testset "Code linting (JET.jl)" begin
+    JET.test_package(MatrixPermanents; target_modules = (MatrixPermanents,))
+end
+
 end

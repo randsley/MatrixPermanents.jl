@@ -1,0 +1,18 @@
+```@meta
+CurrentModule = MatrixPermanents
+```
+
+# Internals
+
+These functions are not part of the public API. They are documented here for
+contributors. See [Algorithms](@ref) for the mathematics they implement.
+
+```@docs
+MatrixPermanents
+AlternatingWeights
+TableWeights
+_gray_block_sum
+_gray_sum
+_magnitude_bound
+_lane_layout
+```

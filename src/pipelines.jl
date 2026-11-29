@@ -1,0 +1,283 @@
+# Element-type pipelines. Each takes a dense m×n matrix with 1 ≤ m ≤ n, picks a method,
+# runs it in a suitable computation type and converts the result to the result type R.
+
+const METHODS = (:auto, :naive, :ryser, :glynn)
+
+# ------------------------------------------------------------------ cost model
+
+# Bits of the Gray code used by a method. `halved` selects the Nijenhuis–Wilf form of
+# square Ryser.
+function _gray_bits(alg::Symbol, m::Int, n::Int, halved::Bool)
+    alg === :glynn && return n - 1
+    return (halved && m == n) ? n - 1 : n
+end
+
+# Estimated cost in units (one element update or multiply in the Gray loop). Gray methods
+# cost a fixed setup, plus per step a fixed overhead and m updates, plus m multiplies for
+# every step whose weight is nonzero. Naive costs one unit-scaled scan per column per
+# internal node of the expansion tree.
+function _base_cost(alg::Symbol, m::Int, n::Int, halved::Bool)
+    alg === :naive && return NAIVE_SCAN_COST * _naive_scans(m, n)
+    steps = exp2(_gray_bits(alg, m, n, halved))
+    products = steps
+    if alg === :ryser && m < n                 # only subsets with |S| ≤ m are multiplied
+        products = 0.0
+        for c in 0:m
+            products += _binomial_float(n, c)
+        end
+    end
+    return GRAY_SETUP_COST + steps * (GRAY_STEP_COST + m) + products * m
+end
+
+# binomial(n, k) in Float64 (cannot overflow; used only for cost estimates).
+function _binomial_float(n::Int, k::Int)
+    b = 1.0
+    for i in 1:k
+        b = b * (n - k + i) / i
+    end
+    return b
+end
+
+function _check_gray_size(alg::Symbol, m::Int, n::Int, halved::Bool)
+    if alg !== :naive && _gray_bits(alg, m, n, halved) > MAX_GRAY_BITS
+        throw(ArgumentError("method = :$alg is limited to matrices with at most " *
+                            "$(MAX_GRAY_BITS) columns (got $m×$n); its cost is " *
+                            "proportional to 2^n"))
+    end
+    return nothing
+end
+
+_feasible(alg::Symbol, m::Int, n::Int, halved::Bool) =
+    alg === :naive || _gray_bits(alg, m, n, halved) <= MAX_GRAY_BITS
+
+# --------------------------------------------------------- exact integer pipeline
+
+_with_word(::Type{<:Integer}, ::Type{W}) where {W} = W
+_with_word(::Type{<:Complex}, ::Type{W}) where {W} = Complex{W}
+
+_wrap(::Type{W}, x::Integer) where {W <: Base.BitInteger} = x % W
+_wrap(::Type{BigInt}, x::Integer) = BigInt(x)
+_wrap(::Type{Complex{W}}, z::Complex{<:Integer}) where {W} = Complex{W}(_wrap(W, real(z)), _wrap(W, imag(z)))
+
+# Required accumulator width for a final exact division by 2^k: 64, 128, or 0 (BigInt).
+# The wrapping series determines S = 2^k·o·P modulo 2^w, so P is recovered exactly
+# whenever |P| < 2^(w-k-1).
+function _required_width(B::Float64, k::Int)
+    B < exp2(63 - k) && return 64
+    B < exp2(127 - k) && return 128
+    return 0
+end
+
+_width_cost(bits::Int, split::Bool) =
+    bits == 64 ? 1.0 : bits == 128 ? (split ? INT128_SPLIT_COST : INT128_COST) : BIGINT_COST
+
+# Power of two k in the final division by 2^k·o (o odd; only rectangular Glynn has o > 1).
+_exact_shift(alg::Symbol, m::Int, n::Int) = alg === :glynn ? _glynn_shift(m, n) : 0
+
+# Choose method and accumulator width. `split` is whether the split-word Int128 kernel
+# applies. It is evaluated lazily, only when some candidate needs 128 bits.
+function _select_exact(method::Symbol, A::Matrix, B::Float64)
+    m, n = size(A)
+    if method !== :auto
+        _check_gray_size(method, m, n, false)
+        k = _exact_shift(method, m, n)
+        return method, k, _required_width(B, k)
+    end
+    split = 0                                  # 0: unknown, 1: no, 2: yes
+    best = :naive
+    k = 0
+    bits = _required_width(B, 0)
+    cost = _base_cost(:naive, m, n, false) * _width_cost(bits, false)
+    for alg in (:glynn, :ryser)
+        _feasible(alg, m, n, false) || continue
+        ka = _exact_shift(alg, m, n)
+        ba = _required_width(B, ka)
+        if ba == 128 && split == 0
+            split = _lane_layout(A) === nothing ? 1 : 2
+        end
+        ca = _base_cost(alg, m, n, false) * _width_cost(ba, split == 2)
+        if ca < cost
+            best, k, bits, cost = alg, ka, ba, ca
+        end
+    end
+    return best, k, bits
+end
+
+# Inverse of an odd integer modulo 2^w by Newton–Hensel iteration x ← x(2 - o x):
+# o·o ≡ 1 (mod 8), and each step doubles the number of correct bits (3 → 6 → … → 192).
+function _inv_odd(::Type{W}, o::BigInt) where {W <: Base.BitInteger}
+    a = o % W
+    x = a
+    for _ in 1:6
+        x *= 2 - a * x
+    end
+    return x
+end
+
+# Exact P from the wrapped S ≡ 2^k·o·P (mod 2^w), given |P| < 2^(w-k-1).
+function _exact_quotient(S::W, k::Int, o::Union{Nothing, BigInt}) where {W <: Union{Int64, Int128}}
+    x = S >> k                                  # ≡ o·P (mod 2^(w-k))
+    o === nothing || (x *= _inv_odd(W, o))      # ≡ P   (mod 2^(w-k))
+    return (x << k) >> k                        # sign-extend from w-k bits
+end
+_exact_quotient(S::BigInt, k::Int, o::Union{Nothing, BigInt}) = o === nothing ? S >> k : div(S >> k, o)
+_exact_quotient(S::Complex, k::Int, o::Union{Nothing, BigInt}) =
+    complex(_exact_quotient(real(S), k, o), _exact_quotient(imag(S), k, o))
+
+function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool) where {W}
+    Aw = Matrix{W}(undef, size(A))
+    @inbounds for idx in eachindex(A, Aw)
+        Aw[idx] = _wrap(W, A[idx])
+    end
+    m, n = size(Aw)
+    alg === :naive && return _naive(Aw)
+    if alg === :glynn
+        D, v0, w, nbits = _glynn_parts(Aw)
+        o = m == n ? nothing : _glynn_odd_factor(m, n)
+        return _exact_quotient(_exact_series(D, v0, w, nbits, A, threads), k,
+                               (o === nothing || isone(o)) ? nothing : o)
+    end
+    D, v0, w, nbits = _ryser_parts(Aw)
+    return _ryser_finish(_exact_series(D, v0, w, nbits, A, threads), m, n)
+end
+
+_exact_series(D, v0, w, nbits::Int, ::Matrix, threads::Bool) = _gray_sum(D, v0, w, nbits, threads)
+
+function _exact_series(D::Matrix{Int128}, v0::Vector{Int128}, w, nbits::Int,
+                       A::Matrix{<:Integer}, threads::Bool)
+    order = _lane_layout(A)
+    order === nothing && return _gray_sum(D, v0, w, nbits, threads)
+    Ds, v0s = _split_parts(D, v0, order)
+    return _gray_sum(Ds, v0s, w, nbits, threads)::Int128
+end
+
+_fits(::Type{R}, x::Integer) where {R <: Integer} = R === BigInt || typemin(R) <= x <= typemax(R)
+_fits(::Type{Complex{R}}, z::Complex) where {R <: Integer} = _fits(R, real(z)) && _fits(R, imag(z))
+
+function _checked_result(::Type{R}, P) where {R}
+    _fits(R, P) || throw(OverflowError(
+        "the permanent $P does not fit in $R; compute it in a wider type, e.g. " *
+        "permanent(BigInt, A) or permanent(Int128, A)"))
+    return convert(R, P)
+end
+
+function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol,
+                          threads::Bool) where {T <: Union{Integer, Complex{<:Integer}}, R}
+    m, n = size(A)
+    B = _magnitude_bound(A)
+    B == 0.0 && return zero(R)
+    alg, k, bits = _select_exact(method, A, B)
+    if bits == 64
+        return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads))
+    elseif bits == 128
+        return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads))
+    else
+        return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads))
+    end
+end
+
+# --------------------------------------------------------------- rationals
+#
+# Multilinearity in the rows: per(diag(d)·A) = (Π d_i)·per(A). Scaling row i by the lcm
+# d_i of its denominators gives an integer matrix, whose permanent is computed exactly by
+# the integer pipeline (machine words when the bound allows) and then divided by Π d_i.
+
+function _permanent_rational(A::Matrix{Rational{T}}, ::Type{Rational{U}}, method::Symbol,
+                             threads::Bool) where {T, U}
+    m, n = size(A)
+    Z = Matrix{BigInt}(undef, m, n)
+    dprod = big(1)
+    @inbounds for i in 1:m
+        d = big(1)
+        for j in 1:n
+            d = lcm(d, big(denominator(A[i, j])))
+        end
+        for j in 1:n
+            a = A[i, j]
+            Z[i, j] = big(numerator(a)) * div(d, big(denominator(a)))
+        end
+        dprod *= d
+    end
+    q = _permanent_exact(Z, BigInt, method, threads) // dprod
+    if !(_fits(U, numerator(q)) && _fits(U, denominator(q)))
+        throw(OverflowError("the permanent $q does not fit in Rational{$U}; compute it " *
+                            "in a wider type, e.g. permanent(Rational{BigInt}, A)"))
+    end
+    return Rational{U}(q)
+end
+
+# ------------------------------------------------------------ floating point
+
+"""
+    MatrixPermanents.exact_halving(T) -> Bool
+
+Whether `x / 2` is exact in `T` (up to underflow). This enables the Nijenhuis–Wilf form
+of Ryser and Glynn's formula, which both divide by powers of two. It is true for binary
+floating point, rationals and their complex versions. Other number types may opt in by
+adding a method.
+"""
+exact_halving(::Type) = false
+exact_halving(::Type{<:Union{Base.IEEEFloat, BigFloat, Rational}}) = true
+exact_halving(::Type{Complex{T}}) where {T <: Real} = exact_halving(T)
+
+# Reduced-precision floats are accumulated in Float64 and rounded once at the end.
+_compute_type(::Type{T}) where {T} = T
+_compute_type(::Type{<:Union{Float16, Float32}}) = Float64
+_compute_type(::Type{Complex{T}}) where {T <: Union{Float16, Float32}} = ComplexF64
+
+# (n-m)! in T: a float product (exact up to 22!, rounded once per factor beyond), or exact.
+_factorial_in(::Type{T}, k::Int) where {T <: Union{AbstractFloat, Complex{<:AbstractFloat}}} =
+    prod(T(i) for i in 1:k; init = one(T))
+_factorial_in(::Type{T}, k::Int) where {T} = convert(T, factorial(big(k)))
+
+_pow2_scale(x::AbstractFloat, k::Int) = ldexp(x, -k)
+_pow2_scale(z::Complex{<:AbstractFloat}, k::Int) = complex(ldexp(real(z), -k), ldexp(imag(z), -k))
+_pow2_scale(x, k::Int) = x / big(2)^k
+
+function _select_field(method::Symbol, m::Int, n::Int, halving::Bool, ::Type{T}) where {T}
+    if method !== :auto
+        if method === :glynn && !halving
+            throw(ArgumentError("method = :glynn divides by 2^(n-1), which is not exact " *
+                                "for element type $T; use method = :ryser, or define " *
+                                "MatrixPermanents.exact_halving(::Type{$T}) = true"))
+        end
+        _check_gray_size(method, m, n, halving)
+        return method
+    end
+    best = :naive
+    cost = _base_cost(:naive, m, n, halving)
+    candidates = halving ? (:glynn, :ryser) : (:ryser,)
+    for alg in candidates
+        _feasible(alg, m, n, halving) || continue
+        c = _base_cost(alg, m, n, halving)
+        if c < cost
+            best, cost = alg, c
+        end
+    end
+    return best
+end
+
+function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool) where {T}
+    m, n = size(A)
+    alg === :naive && return _naive(A)
+    if alg === :glynn
+        D, v0, w, nbits = _glynn_parts(A)
+        S = _pow2_scale(_gray_sum(D, v0, w, nbits, threads), n - 1)
+        return m == n ? S : S / _factorial_in(T, n - m)
+    end
+    if halving && m == n
+        D, v0, w, nbits = _nijenhuis_wilf_parts(A)
+        return _nijenhuis_wilf_finish(_gray_sum(D, v0, w, nbits, threads), n)
+    end
+    D, v0, w, nbits = _ryser_parts(A)
+    return _ryser_finish(_gray_sum(D, v0, w, nbits, threads), m, n)
+end
+
+function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool) where {T, R}
+    m, n = size(A)
+    C = _compute_type(T)
+    halving = exact_halving(C)
+    alg = _select_field(method, m, n, halving, T)
+    Ac = C === T ? A : convert(Matrix{C}, A)
+    return convert(R, _run_field(Ac, alg, halving, threads))
+end

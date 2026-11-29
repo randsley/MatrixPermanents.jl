@@ -1,7 +1,42 @@
-# MatrixPermanents
+# MatrixPermanents.jl
 
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://randsley.github.io/MatrixPermanents.jl/stable/)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://randsley.github.io/MatrixPermanents.jl/dev/)
 [![Build Status](https://github.com/randsley/MatrixPermanents.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/randsley/MatrixPermanents.jl/actions/workflows/CI.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/randsley/MatrixPermanents.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/randsley/MatrixPermanents.jl)
 [![Aqua](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
+
+Fast matrix permanents in Julia, exact when the inputs are exact.
+
+```julia
+julia> using MatrixPermanents
+
+julia> permanent([1 2; 3 4])
+10
+
+julia> permanent([1 2 3; 4 5 6])                  # rectangular (m ≤ n): injective maps
+58
+
+julia> permanent([1//2 1//3; 1//5 1//7])
+29//210
+
+julia> permanent(BigInt, ones(Int, 25, 25)) == factorial(big(25))
+true
+
+julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (Apple M1)
+```
+
+* `permanent(A; method = :auto | :naive | :ryser | :glynn, threads = true)` for square
+  and rectangular matrices of any `Number` type.
+* Gray-code Ryser, Nijenhuis–Wilf and Glynn kernels, including rectangular Ryser and a
+  rectangular Glynn variant with O(m) work per term. There is no allocation in the hot
+  loop, and BigInt uses in-place GMP operations.
+* Exact `Bool`/integer/`BigInt`/`Rational`/Gaussian-integer results, whose type follows
+  the input. An a priori bound selects wrapping `Int64`, `Int128` or `BigInt`
+  accumulation. Intermediate overflow is harmless, and an `OverflowError` is raised
+  rather than returning a wrong value.
+* Deterministic multithreading: bitwise identical results for any thread count.
+* No dependencies.
+
+See the [documentation](https://randsley.github.io/MatrixPermanents.jl/dev/) for the
+algorithms, the exactness and overflow policy, and how `:auto` is calibrated.

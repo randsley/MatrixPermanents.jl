@@ -2,13 +2,47 @@
 CurrentModule = MatrixPermanents
 ```
 
-# MatrixPermanents
+# MatrixPermanents.jl
 
-Documentation for [MatrixPermanents](https://github.com/randsley/MatrixPermanents.jl).
+Fast matrix permanents in Julia, exact when the inputs are exact:
 
-```@index
+```math
+\operatorname{per}(A) = \sum_{\sigma : [m] \hookrightarrow [n]} \prod_{i=1}^{m} a_{i,\sigma(i)} .
 ```
 
-```@autodocs
-Modules = [MatrixPermanents]
+* **One function**, [`permanent`](@ref), for square and rectangular matrices of any
+  `Number` type.
+* **Exact arithmetic** for `Bool`, machine integers, `BigInt`, `Rational` and Gaussian
+  integers. The result type follows the input. Intermediate overflow is impossible, and
+  an `OverflowError` is raised if the exact result does not fit the result type.
+* **Gray-code Ryser, Nijenhuis–Wilf and Glynn** kernels with O(m) work and no allocation
+  per term. BigInt uses in-place GMP operations.
+* **Deterministic multithreading.** The result is bitwise identical for any thread
+  count, including for floating point.
+* **No dependencies** beyond Julia's standard library.
+
+```jldoctest
+julia> using MatrixPermanents
+
+julia> permanent([1 2; 3 4])
+10
+
+julia> permanent([i == j ? 0 : 1 for i in 1:12, j in 1:12])   # derangements of 12 objects
+176214841
+
+julia> permanent([1 2 3; 4 5 6])            # rectangular: injective maps rows → columns
+58
+
+julia> permanent(big.(ones(Int, 25, 25))) == factorial(big(25))
+true
+```
+
+Start Julia with several threads (`julia -t auto`) to parallelise large permanents.
+`threads = false` disables threading for a single call.
+
+## Contents
+
+```@contents
+Pages = ["algorithms.md", "api.md"]
+Depth = 2
 ```
