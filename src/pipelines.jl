@@ -124,20 +124,21 @@ function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, 
         end
     end
     b0 = _required_width(B, 0)
-    s, _ = _consider_structured(A, best, cost, alg -> _structured_width_cost(alg, b0), false)
+    s, _ = _consider_structured(A, best, cost, alg -> _structured_width_cost(alg, b0, K), false)
     s === best || return s, 0, b0
     return best, k, bits
 end
 
-# The structured kernels run in plain wrapping Int64/Int128 or in BigInt (no split-word
-# or multi-modular variant). The frontier DP is dominated by hashing, so a wider word
-# costs it relatively little.
-function _structured_width_cost(alg::Symbol, bits::Int)
+# The structured kernels run in plain wrapping Int64/Int128 (no split-word variant).
+# Beyond 128 bits the multiset series runs in the multi-modular lanes (K primes; GMP
+# only beyond the prime table) and the frontier DP in BigInt. The frontier DP is
+# dominated by hashing, so a wider word costs it relatively little.
+function _structured_width_cost(alg::Symbol, bits::Int, K::Union{Nothing, Int})
     bits == 64 && return 1.0
     if alg === :frontier
         return bits == 128 ? FRONTIER_INT128_COST : FRONTIER_BIGINT_COST
     end
-    return bits == 128 ? INT128_COST : BIGINT_COST
+    return bits == 128 ? INT128_COST : _width_cost(0, false, K)
 end
 
 # Method for an accelerator under `:auto`: dense Glynn or the multiset series,
@@ -229,6 +230,8 @@ function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
         return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads))
     elseif (alg === :ryser || alg === :glynn) && K !== nothing
         return _checked_result(R, _run_modular(A, alg, K, threads))
+    elseif alg === :multiset && K !== nothing
+        return _checked_result(R, _run_modular_multiset(A, K, threads))
     else
         return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads))
     end

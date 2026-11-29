@@ -373,6 +373,157 @@ function _mod_multiset_setup(A::Matrix{T}, K::Int) where {T}
                        Int32.(P.μ), L)
 end
 
+# ------------------------------------------------- multiset series, CPU lanes
+#
+# The CPU counterpart of the extension's `_multiset_mod_kernel!`, organised like
+# `_mod_block_sum`: the Algorithm H control (digits, directions, focus pointers) is
+# scalar and shared by all lanes, and every arithmetic loop runs over the lanes, which
+# are contiguous in memory and vectorise.
+
+# coef[k] ← coef[k]·X[k, j] lane-wise.
+@inline function _mod_scale!(coef::Vector{UInt32}, X::Matrix{UInt32}, j::Int, L::ModLanes)
+    P = L.p; Q = L.q
+    @inbounds @simd for k in eachindex(coef)
+        coef[k] = _mulm(coef[k], X[k, j], P[k], Q[k])
+    end
+    return coef
+end
+
+# Binomial ratios in Montgomery form, laid out like `S.binom`: column boff[d] + s + 1
+# of `up` holds binomial(μ_d, s+1)/binomial(μ_d, s) = (μ_d - s)/(s + 1) and of `down`
+# binomial(μ_d, s-1)/binomial(μ_d, s) = s/(μ_d - s + 1), both modulo p (s + 1 ≤ μ_d < p,
+# so the inverses exist). A step of digit d then updates the running binomial product
+# with one multiplication, instead of re-multiplying every inner binomial per term.
+function _mod_binomial_ratios(S::ModMultiset)
+    NL, nbin = size(S.binom)
+    up = ones(UInt32, NL, nbin)
+    down = ones(UInt32, NL, nbin)
+    for k in 1:NL
+        p = S.L.p[k]
+        pi = Int64(p)
+        for d in eachindex(S.μ)
+            μd = Int64(S.μ[d])
+            for sd in 0:μd
+                col = Int(S.boff[d]) + sd + 1
+                sd < μd && (up[k, col] = _to_mont(_mulmod64(μd - sd, invmod(sd + 1, pi), pi), p))
+                sd > 0 && (down[k, col] = _to_mont(_mulmod64(sd, invmod(μd - sd + 1, pi), pi), p))
+            end
+        end
+    end
+    return up, down
+end
+
+"""
+    _mod_multiset_block_sum(S::ModMultiset, up, down, b, LD) -> Vector{UInt32}
+
+Lane-wise residues (Montgomery form) of one block of the multiset-Ryser series: the
+outer digits `LD+1:end` take the values encoded by the block number `b` (mixed radix),
+and the inner digits `1:LD` run through the reflected mixed-radix Gray code (Knuth,
+Algorithm H). The binomial product is carried along and updated by the ratio tables
+`up`/`down` (see `_mod_binomial_ratios`), so a term costs three multiplications per
+lane besides the row product.
+"""
+function _mod_multiset_block_sum(S::ModMultiset, up::Matrix{UInt32}, down::Matrix{UInt32},
+                                 b::Int, LD::Int)
+    NL = size(S.v0, 1)
+    L = S.L; P = L.p; Q = L.q
+    C, BN, W, skip, boff = S.C, S.binom, S.w, S.skip, S.boff
+    μ = S.μ
+    v = copy(S.v0)
+    coef = UInt32[_to_mont(1, P[k]) for k in 1:NL]
+    t = 0
+    r = b
+    @inbounds for d in (LD + 1):length(μ)
+        base = Int(μ[d]) + 1
+        sd = r % base
+        r ÷= base
+        for _ in 1:sd
+            _mod_update!(_addm, v, C, d, L)
+        end
+        _mod_scale!(coef, BN, Int(boff[d]) + sd + 1, L)
+        t += sd
+    end
+    pa = Vector{UInt32}(undef, NL)
+    pb = Vector{UInt32}(undef, NL)
+    acc = zeros(UInt32, NL)
+    s = zeros(Int, LD)
+    o = ones(Int, LD)
+    f = collect(0:LD)                          # focus pointers f_0 … f_LD (Algorithm H)
+    @inbounds begin
+        if skip[t + 1] == 0x00                 # first term: all inner binomials are 1
+            _mod_product!(v, pa, L)
+            @simd for k in 1:NL
+                acc[k] = _addm(acc[k], _mulm(_mulm(W[k, t + 1], coef[k], P[k], Q[k]), pa[k],
+                                             P[k], Q[k]), P[k])
+            end
+        end
+        while true
+            j = f[1]
+            f[1] = 0
+            j == LD && break
+            d = j + 1
+            isup = o[d] > 0
+            μ[d] > 1 && _mod_scale!(coef, isup ? up : down, Int(boff[d]) + s[d] + 1, L)
+            s[d] += o[d]
+            t += isup ? 1 : -1
+            if skip[t + 1] != 0x00
+                isup ? _mod_update!(_addm, v, C, d, L) : _mod_update!(_subm, v, C, d, L)
+            else
+                isup ? _mod_update_product!(_addm, v, C, d, pa, pb, L) :
+                       _mod_update_product!(_subm, v, C, d, pa, pb, L)
+                @simd for k in 1:NL
+                    acc[k] = _addm(acc[k], _mulm(_mulm(W[k, t + 1], coef[k], P[k], Q[k]), pa[k],
+                                                 P[k], Q[k]), P[k])
+                end
+            end
+            if s[d] == 0 || s[d] == μ[d]
+                o[d] = -o[d]
+                f[d] = f[d + 1]
+                f[d + 1] = d
+            end
+        end
+    end
+    return acc
+end
+
+"""
+    _mod_multiset_sum(S::ModMultiset, threads) -> Vector{UInt32}
+
+Lane sums of the multiset-Ryser series on the CPU: the block layout of
+[`_multiset_sum`](@ref) (it depends only on the multiplicities), blocks distributed over
+the threads, and a lane-wise reduction in block order.
+"""
+function _mod_multiset_sum(S::ModMultiset, threads::Bool)
+    LD, nb = _multiset_layout(Int.(S.μ))
+    up, down = _mod_binomial_ratios(S)
+    partial = Vector{Vector{UInt32}}(undef, nb)
+    ntasks = threads ? min(Threads.nthreads(), nb) : 1
+    if ntasks == 1
+        for b in 1:nb
+            partial[b] = _mod_multiset_block_sum(S, up, down, b - 1, LD)
+        end
+    else
+        tasks = Vector{Task}(undef, ntasks)
+        for t in 1:ntasks
+            tasks[t] = Threads.@spawn for b in t:ntasks:nb
+                partial[b] = _mod_multiset_block_sum(S, up, down, b - 1, LD)
+            end
+        end
+        foreach(wait, tasks)
+    end
+    acc = partial[1]
+    for b in 2:nb, k in eachindex(acc)
+        acc[k] = _addm(acc[k], partial[b][k], S.L.p[k])
+    end
+    return acc
+end
+
+# Exact permanent by the multiset series modulo the first K primes, then CRT.
+function _run_modular_multiset(A::Matrix{T}, K::Int, threads::Bool) where {T}
+    S = _mod_multiset_setup(A, K)
+    return _mod_finish(_mod_multiset_sum(S, threads), :multiset, size(A)..., S.L, T)
+end
+
 """
     _mod_multiset_sum_backend(backend, S::ModMultiset) -> Vector{UInt32}
 

@@ -8,8 +8,8 @@ whose GPU does have it. The likely target is an NVIDIA GPU under Windows with CU
 
 ## Before starting
 
-* **Getting the code there.** The repository exists only on the Mac so far (it has not
-  been pushed). Push it to GitHub first, or copy the folder, then `] dev` it on Windows.
+* **Getting the code there.** The repository is on GitHub (private):
+  `gh repo clone randsley/MatrixPermanents.jl`, then `] dev` it on Windows.
 * **Which GPU.** CUDA.jl supports Windows. AMDGPU.jl (ROCm) does not support Windows,
   so an AMD card would need Linux/WSL, and is untested.
 * **Check FP64 throughput first.** This decides whether the work is worth doing.

@@ -224,6 +224,26 @@ end
         @test permanent(G; method = :multiset) == permanent(G; method = :glynn)
         W = rand(rng, -3:3, 7, 4)[:, rand(rng, 1:4, 15)]                  # 7×15, m < n
         @test permanent(W; method = :multiset) == permanent(W; method = :ryser)
+        # Beyond 128 bits: the multi-modular series (several blocks, any thread count),
+        # chosen by :auto, against the dense multi-modular Glynn series.
+        Cw = big.(rand(rng, -2^60:2^60, 20, 10))
+        Aw = Cw[:, repeat(1:10, inner = 2)]
+        lBw = MP._log2_magnitude_bound(Aw)
+        Kw = MP._mod_prime_count(lBw)
+        @test MP._select_exact(:auto, Aw, exp2(lBw), Kw) == (:multiset, 0, 0)
+        @test MP._multiset_layout(fill(2, 10))[2] > 1
+        refw = permanent(Aw; method = :glynn)
+        @test MP._run_modular_multiset(Aw, Kw, false) == refw
+        @test MP._run_modular_multiset(Aw, Kw, true) == refw
+        @test permanent(Aw) == refw
+        @test permanent(permutedims(Aw); method = :multiset) == refw
+        @test permanent(Aw .// 7; method = :multiset) == refw // big(7)^20
+        Gw = Complex.(Aw, Cw[:, repeat(1:10, outer = 2)])
+        @test permanent(Gw; method = :multiset) == permanent(Gw; method = :glynn)
+        Rw = big.(rand(rng, -2^50:2^50, 6, 3))[:, rand(rng, 1:3, 11)]    # 6×11, zero-weight tail
+        @test permanent(Rw; method = :multiset) == permanent(Rw; method = :ryser)
+        Uw = big.(rand(rng, -2^40:2^40, 9, 9))[:, [1, 1, 1, 1, 2, 2, 3, 4, 5]]   # μ = 1,1,1,2,4
+        @test permanent(Uw; method = :multiset) == permanent(Uw; method = :ryser)
         # Float: accuracy and thread-count invariance (enough terms for several blocks).
         F = randn(rng, 24, 12)[:, repeat(1:12, inner = 2)]
         @test permanent(F; method = :multiset) ≈ permanent(F; method = :glynn) rtol = 1e-10
@@ -344,6 +364,7 @@ end
     Am = Cm[:, [d for d in 1:7 for _ in 1:(d < 7 ? 3 : 2)]]
     Km = MP._mod_prime_count(MP._log2_magnitude_bound(Am), 1)
     Sm = MP._mod_multiset_setup(Am, Km)
+    @test MP._mod_multiset_sum(Sm, false) == MP._mod_multiset_sum_backend(be, Sm)   # residue level
     for (wi, ml) in ((1, 0), (8, 2), (64, 5), (1 << 16, 12))
         r = MP._mod_multiset_sum_backend(be, Sm; wave_items = wi, max_len_bits = ml)
         @test MP._mod_finish(r, :multiset, 20, 20, Sm.L, Int) == permanent(BigInt, Am)
@@ -548,6 +569,10 @@ end
     D, v0, w, nb = MP._glynn_parts(Bg)
     MP._gray_block_sum(D, v0, w, 0, 1 << nb)
     @test (@allocated MP._gray_block_sum(D, v0, w, 0, 1 << nb)) <= 16 * 1024   # fixed temporaries, not per step
+    Sm = MP._mod_multiset_setup(big.(rand(-2^60:2^60, 16, 8))[:, repeat(1:8, inner = 2)], 16)
+    up, down = MP._mod_binomial_ratios(Sm)
+    MP._mod_multiset_block_sum(Sm, up, down, 0, 8)                      # 3^8 terms
+    @test (@allocated MP._mod_multiset_block_sum(Sm, up, down, 0, 8)) <= 16 * 1024
 end
 
 @testset "type stability (JET)" begin
@@ -555,7 +580,8 @@ end
               big.(rand(0:1, 5, 5)), rand(Int8, 3, 3), [1//2 1//3; 1//5 1//7], rand(Bool, 4, 4),
               Complex.(rand(-2:2, 4, 4), 1), randn(Float32, 3, 5), rand(-big(2)^300:big(2)^300, 5, 5),
               [abs(i - j) <= 1 ? 1.0 : 0.0 for i in 1:30, j in 1:30], ones(Int, 18, 18),
-              [i == j || (i <= 3 && j <= 3) ? 1 : 0 for i in 1:8, j in 1:8])
+              [i == j || (i <= 3 && j <= 3) ? 1 : 0 for i in 1:8, j in 1:8],
+              big.(rand(Xoshiro(1), -2^40:2^40, 20, 10))[:, repeat(1:10, inner = 2)])
         @test_opt target_modules = (MatrixPermanents,) permanent(A)
         @test_call permanent(A)
         @inferred permanent(A)

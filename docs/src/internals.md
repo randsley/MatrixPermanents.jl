@@ -29,6 +29,8 @@ _components
 _column_classes
 _multiset_sum
 ModMultiset
+_mod_multiset_block_sum
+_mod_multiset_sum
 _mod_multiset_sum_backend
 FrontierPlan
 _frontier_dp

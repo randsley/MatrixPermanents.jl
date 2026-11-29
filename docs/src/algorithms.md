@@ -221,6 +221,18 @@ over the classes with ``\mu_k > 1``. As in the dense engine, the highest-multipl
 digits are enumerated outside as independent blocks, giving deterministic
 multithreading.
 
+Exact results within 128 bits use wrapping `Int64`/`Int128`. Wider ones use the
+multi-modular lanes of the dense engine. The Ryser form is division-free, so the
+class columns, binomials and weights are reduced modulo each prime and the series is
+summed lane-wise, with the step control shared by all lanes. The binomial product is
+carried along the walk: a step ``s_k \to s_k \pm 1`` multiplies it by the ratio
+``\binom{\mu_k}{s_k\pm1}/\binom{\mu_k}{s_k}``. These ratios are precomputed modulo
+``p`` (they are invertible since ``\mu_k < p``). A term then costs three modular
+multiplications besides the row product, whatever the number of repeated classes, and
+a multiset step costs the same as a dense Gray step (2.3–2.7 ns against 2.7 ns with 24
+primes on the M1). Compared with the earlier GMP fallback this is 27–44× faster: 15
+classes ×2 at ``n = 30`` with 40-bit entries takes 1.5 s on 8 threads instead of 61 s.
+
 In floating point the Ryser form cancels catastrophically when classes are large: for
 ``J_{25}`` its terms reach ``10^{37}`` against ``\operatorname{per}(J_{25}) \approx
 1.6\cdot 10^{25}``. Floating point therefore uses the Glynn form. With ``p_k`` sign
@@ -328,8 +340,10 @@ case.
   ``s`` steps (``2^{n-1}`` for Glynn and Nijenhuis–Wilf, ``2^n`` for Ryser) and ``p``
   multiplied steps (``p = s``, except rectangular Ryser, where ``p = \sum_{c≤m}\binom{n}{c}``).
 
-For exact integers, each cost is multiplied by `INT128_COST` or `BIGINT_COST` for the
-accumulator that the method needs. When the best of these exceeds `STRUCTURE_MIN_COST`,
+For exact integers, each cost is multiplied by the relative cost of the accumulator
+that the method needs: `INT128_SPLIT_COST` or `INT128_COST` at 128 bits, then
+`MOD_BASE_COST + MOD_LANE_COST·K` for the multi-modular tier with ``K`` primes (dense
+series and `:multiset`), or `BIGINT_COST` beyond the prime table. When the best of these exceeds `STRUCTURE_MIN_COST`,
 `:multiset` (a Gray series of ``\prod_k(\mu_k+1)`` steps plus `MULTISET_DIGIT_COST` per
 repeated class in each multiplied term) and `:frontier` (`FRONTIER_SETUP_COST` per
 entry plus `FRONTIER_COST` per estimated state transition, scaled by

@@ -35,7 +35,9 @@ const MOD_LANE_COST = 0.68
 # the best dense method would cost more than STRUCTURE_MIN_COST units (≈ 75 µs on the
 # M1), so the O(mn) analysis (≈ 10 µs at 20 × 20) adds at most ≈ 10% to a dense call. The multiset series
 # costs like a Gray series plus MULTISET_DIGIT_COST per repeated column class in each
-# multiplied term (its binomial weight). The frontier DP costs FRONTIER_COST units per
+# multiplied term (its binomial weight); beyond 128 bits it runs in the multi-modular
+# tier (MOD_BASE_COST + MOD_LANE_COST·K), where a step measures the same as a dense
+# Gray step. The frontier DP costs FRONTIER_COST units per
 # state transition (a hash-table update) plus FRONTIER_SETUP_COST per matrix entry
 # (row orders, plans, tables); wider accumulators scale it by FRONTIER_INT128_COST /
 # FRONTIER_BIGINT_COST. Measured with banded 40…100 × 40…100 and repeated-column

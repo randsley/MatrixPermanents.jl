@@ -47,12 +47,12 @@ inputs would first need the float GPU kernel (see `gpu-floats.md`).
   * 15 classes ×2, n = 30, entries ±2^40: GPU 1.6 s, CPU 61 s.
   * 15 classes ×2, n = 30, 0/1 entries: GPU 0.15 s, CPU 0.11 s. The CPU is faster here
     because the result fits Int128.
-* **Caveat on those ratios.** The 38–90× ratios are mostly a CPU gap, not GPU speed. On
-  the CPU, wide-integer `:multiset` runs in BigInt (GMP), because there is no CPU
-  multi-modular multiset kernel. **Follow-up (CPU):** sum `ModMultiset` on the CPU with
-  the lanes vectorised, as `_mod_block_sum` does for the dense series. This would also
-  give the GPU tests a residue-level reference. Expect the GPU-to-CPU ratio to fall to
-  roughly the dense 2× after that.
+* **Caveat on those ratios.** The 38–90× ratios were a CPU gap, not GPU speed. On the
+  CPU, wide-integer `:multiset` then ran in BigInt (GMP). **Done since:** the CPU
+  multi-modular multiset (`cpu-modular-multiset.md`). On 8 CPU threads the first two
+  cases now take 0.071 s and 1.50 s, so the GPU is 1.0–1.3× faster. The CPU sum is also
+  the residue-level reference in the GPU tests. A remaining GPU-side improvement is to
+  carry the binomial product with ratio tables, as the CPU kernel now does.
 * **When it is worth it.** Only when Π(μ_k + 1) is large (about 10^6 terms or more).
   J_60 has 61 terms and takes microseconds on the CPU.
 

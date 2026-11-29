@@ -1,7 +1,27 @@
 # Plan: CPU multi-modular `:multiset`
 
-Status (2026-11-29): planned, not started. This is the follow-up flagged in
-`gpu-structured.md`.
+Status (2026-11-29): **done**. This was the follow-up flagged in `gpu-structured.md`.
+
+## Outcome
+
+* Implemented as planned (`_mod_multiset_block_sum`, `_mod_multiset_sum`,
+  `_run_modular_multiset` in src/structured.jl; pipeline branch and cost model in
+  src/pipelines.jl), with one addition: the binomial product is carried along the walk
+  and updated by precomputed modular ratios C(μ, s±1)/C(μ, s)
+  (`_mod_binomial_ratios`). Re-multiplying every inner binomial per term made a term
+  1.5× dearer than a dense step at K = 24, and far worse at K = 4. A term now costs
+  2.3–2.7 ns, against 2.7 ns for a dense Glynn step, so `MULTISET_DIGIT_COST` needed
+  no refit.
+* M1, BigInt results, 8 CPU threads (was → now), against the GPU:
+  * 15 classes ×2, n = 30, ±2^40: 61 s → 1.50 s (GPU 1.51 s);
+  * 10 classes ×3, n = 30, ±2^20: 4.9 s → 0.071 s (GPU 0.055 s);
+  * J_50: 0.9 ms (GPU 1.1 ms).
+* At 128 bits, wrapping Int128 stays 5–7× faster than 4–8 primes, and the cost model
+  already picks it (2.2 against 11.7–14.4), so no change was needed there.
+* Possible follow-up (GPU): the extension kernel still re-multiplies the inner binomials
+  per term. Passing the same ratio tables would cut its per-term work in the same way.
+
+## Original plan
 
 ## Problem
 
