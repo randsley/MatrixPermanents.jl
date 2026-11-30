@@ -8,8 +8,9 @@ abstract: >-
   Gaussian-integer inputs (wrapping 64/128-bit or multi-modular arithmetic; a wrong
   value is never returned silently), and fast for floating-point inputs. A calibrated
   cost model chooses among Ryser, Nijenhuis–Wilf and Glynn series, block
-  decomposition, a multiset series for repeated rows or columns, and a frontier
-  dynamic programme for sparse and banded matrices. Results are bitwise reproducible
+  decomposition, a multiset series for repeated rows or columns, a
+  cancellation-free dynamic programme for nonnegative floating-point matrices with
+  repeated columns, and a frontier dynamic programme for sparse and banded matrices. Results are bitwise reproducible
   across thread counts, and an optional KernelAbstractions extension runs the exact
   kernels on GPUs.
 authors:
@@ -20,6 +21,7 @@ authors:
 repository-code: "https://github.com/randsley/MatrixPermanents.jl"
 url: "https://randsley.github.io/MatrixPermanents.jl/stable/"
 license: MIT
+version: 0.1.0
 keywords:
   - permanent
   - Julia
