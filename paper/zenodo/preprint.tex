@@ -1,0 +1,437 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\PassOptionsToPackage{dvipsnames,svgnames,x11names}{xcolor}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+% definitions for citeproc citations
+\NewDocumentCommand\citeproctext{}{}
+\NewDocumentCommand\citeproc{mm}{%
+  \begingroup\def\citeproctext{#2}\cite{#1}\endgroup}
+\makeatletter
+ % allow citations to break across lines
+ \let\@cite@ofmt\@firstofone
+ % avoid brackets around text for \cite:
+ \def\@biblabel#1{}
+ \def\@cite#1#2{{#1\if@tempswa , #2\fi}}
+\makeatother
+\newlength{\cslhangindent}
+\setlength{\cslhangindent}{1.5em}
+\newlength{\csllabelwidth}
+\setlength{\csllabelwidth}{3em}
+\newenvironment{CSLReferences}[2] % #1 hanging-indent, #2 entry-spacing
+ {\begin{list}{}{%
+  \setlength{\itemindent}{0pt}
+  \setlength{\leftmargin}{0pt}
+  \setlength{\parsep}{0pt}
+  % turn on hanging indent if param 1 is 1
+  \ifodd #1
+   \setlength{\leftmargin}{\cslhangindent}
+   \setlength{\itemindent}{-1\cslhangindent}
+  \fi
+  % set entry spacing
+  \setlength{\itemsep}{#2\baselineskip}}}
+ {\end{list}}
+\usepackage{calc}
+\newcommand{\CSLBlock}[1]{\hfill\break\parbox[t]{\linewidth}{\strut\ignorespaces#1\strut}}
+\newcommand{\CSLLeftMargin}[1]{\parbox[t]{\csllabelwidth}{\strut#1\strut}}
+\newcommand{\CSLRightInline}[1]{\parbox[t]{\linewidth - \csllabelwidth}{\strut#1\strut}}
+\newcommand{\CSLIndent}[1]{\hspace{\cslhangindent}#1}
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+% fallback for those not using the hyperref driver hyperxmp:
+\makeatletter
+\@ifundefined{xmpquote}{\newcommand{\xmpquote}[1]{#1}}{}
+\makeatother
+\hypersetup{
+  pdftitle={MatrixPermanents.jl: fast{,} exact and structure-aware matrix permanents in Julia},
+  pdfauthor={Nigel Randsley},
+  pdfkeywords={\xmpquote{permanent}, \xmpquote{Julia}, \xmpquote{boson
+sampling}, \xmpquote{exact arithmetic}, \xmpquote{multi-modular
+arithmetic}, \xmpquote{GPU}},
+  colorlinks=true,
+  linkcolor={Maroon},
+  filecolor={Maroon},
+  citecolor={Blue},
+  urlcolor={Blue},
+  pdfcreator={LaTeX via pandoc}}
+
+\title{MatrixPermanents.jl: fast, exact and structure-aware matrix
+permanents in Julia}
+\author{Nigel Randsley\\[2pt]
+\small Independent Researcher\\
+\small ORCID: \href{https://orcid.org/0000-0001-5291-8938}{0000-0001-5291-8938}}
+\date{30 November 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+The permanent of a square matrix is \#P-hard to compute. It counts
+perfect matchings and gives the amplitudes of linear-optical networks,
+which makes it the core of boson-sampling simulations. We present
+MatrixPermanents.jl, a dependency-free Julia package that computes
+permanents of square and rectangular matrices of any numeric type.
+Results are exact for integer, rational and Gaussian-integer inputs,
+using wrapping 64/128-bit or multi-modular arithmetic. A wrong value is
+never returned silently. The package is competitive with the fastest
+dense codes for floating-point inputs. A calibrated cost model chooses
+among Ryser, Nijenhuis--Wilf and Glynn series, block decomposition, a
+multiset series for repeated rows or columns, and a frontier dynamic
+programme for sparse and banded matrices. Results are bitwise
+reproducible across thread counts, and an optional KernelAbstractions
+extension runs the exact kernels on GPUs. On an Apple M1, a 28 × 28
+Float64 permanent takes 0.18 s on 8 threads, 1.7× faster than the
+fastest other package measured, and exact 0/1 permanents are computed
+where all compared floating-point and fixed-width codes fail.
+\end{abstract}
+
+\section{Summary}\label{summary}
+
+The permanent of an \(n \times n\) matrix \(A\),
+\[\operatorname{per}(A) = \sum_{\sigma \in S_n} \prod_{i=1}^{n} a_{i\sigma(i)},\]
+looks like the determinant without the signs. Unlike the determinant, it
+is \#P-hard to compute (Valiant 1979). It counts perfect matchings and
+other combinatorial structures, and it gives the output amplitudes of
+linear-optical networks, which makes it the core computation of
+boson-sampling simulations (Aaronson and Arkhipov 2013).
+
+\texttt{MatrixPermanents.jl} is a dependency-free Julia (Bezanson et al.
+2017) package that computes permanents of square and rectangular
+matrices of any \texttt{Number} type through a single function,
+\texttt{permanent(A)}. It is fast for floating-point inputs and exact
+for exact inputs: integer, \texttt{BigInt}, rational and
+Gaussian-integer matrices give the exact result, in the input's type, or
+raise an \texttt{OverflowError}. They never silently return a wrong
+value. The default method, \texttt{:auto}, selects an algorithm with a
+calibrated cost model. That model also considers methods that exploit
+block structure, repeated rows or columns, and sparsity or bandedness.
+An optional KernelAbstractions extension runs the exact kernel on GPUs.
+
+\section{Statement of need}\label{statement-of-need}
+
+Most permanent code is written for one setting, typically
+double-precision matrices in photonics simulators (Gupt et al. 2019;
+Heurtel et al. 2023; Kolarovszki et al. 2025), or a GPU cluster (Elbek
+et al. 2026). Users with exact data, such as graph adjacency matrices,
+combinatorial designs or integer test cases for physics codes, have few
+options. Floating-point codes return approximations once the permanent
+exceeds \(2^{53}\), and fixed-width integer codes wrap around silently.
+In our benchmarks, every other package we measured, except SymPy,
+returns a wrong or inexact 0/1 permanent somewhere between \(n = 18\)
+and \(n = 26\). SymPy is also the only one that is exact for wide
+integers, at about four orders of magnitude lower speed. A second gap is
+structure. Physically relevant matrices often have repeated rows
+(several photons in one mode) or small bandwidth, for which far cheaper
+algorithms exist. Few packages offer such algorithms, and those that do
+require the user to select and prepare them.
+\texttt{MatrixPermanents.jl} aims to be a default choice: it is exact
+when the input is exact, competitive with the fastest dense codes, aware
+of structure without user effort, and reproducible across thread counts.
+
+\section{State of the field}\label{state-of-the-field}
+
+In Python, \texttt{thewalrus} (Gupt et al. 2019) provides Numba
+implementations of Ryser's formula and of the
+Balasubramanian--Bax--Franklin--Glynn formula. \texttt{exqalibur}, the
+C++ core of Perceval (Heurtel et al. 2023), provides multithreaded Glynn
+and Ryser in double precision and \texttt{int64}. Piquasso (Kolarovszki
+et al. 2025) implements Glynn's formula with row and column
+multiplicities (Morse et al. 2024). SymPy's \texttt{Matrix.per} is exact
+but written in pure Python. SUperman (Elbek et al. 2026) is a CUDA and
+OpenMP code in double precision. In Julia, \texttt{Permanents.jl}
+provides single-threaded Ryser and Glynn kernels. We found no CRAN
+package dedicated to the permanent. The closest, \texttt{expperm},
+computes it as a by-product of an expected-permutation-matrix
+calculation. The Fortran code of Lundow and Markström (2022) is not
+publicly available.
+
+\section{Software design}\label{software-design}
+
+All dense formulas (Ryser (Ryser 1963), Nijenhuis--Wilf (Nijenhuis and
+Wilf 1978), and Glynn (Balasubramanian 1980; Bax and Franklin 1996;
+Glynn 2010), square and rectangular) are instances of one weighted sum
+over the binary reflected Gray code (Knuth 2011). They share a single
+kernel that fuses the column update and the row product, with no
+allocation per term. For rectangular matrices the package uses a variant
+of the padded Glynn formula of Masschelein et al. (2025) in which the
+padding rows collapse into a popcount weight, so each term costs
+\(O(m)\) rather than \(O(n)\).
+
+For exact inputs, an a priori bound on \(|\operatorname{per}(A)|\)
+selects the accumulator. Results that fit in 64 or 128 bits use wrapping
+integer arithmetic. Intermediate overflow is harmless there, because the
+exact result is recovered modulo \(2^{64}\) or \(2^{128}\). Wider
+results use multi-modular arithmetic: the series is evaluated modulo
+many 31-bit primes in Montgomery form (Montgomery 1985), with the primes
+as contiguous SIMD lanes, and the result is reconstructed by the Chinese
+remainder theorem (Garner 1959). The discrete-Fourier formula of
+Fonollosa (2026) is available as \texttt{method\ =\ :dft}, an exact
+cross-check that shares no algebra with Ryser or Glynn.
+
+Structured inputs are handled by three methods that \texttt{:auto} costs
+alongside the dense ones:
+
+\begin{itemize}
+\tightlist
+\item
+  block decomposition into connected components;
+\item
+  \texttt{:multiset}, a mixed-radix Gray-code series over classes of
+  repeated rows or columns with \(\prod_k(\mu_k+1)\) terms instead of
+  \(2^{n-1}\);
+\item
+  \texttt{:frontier}, a dynamic programme over the open columns of
+  sparse and banded matrices, linear in \(n\) for fixed bandwidth.
+\end{itemize}
+
+Work is split into blocks whose number depends only on the problem size,
+and partial sums are reduced in a fixed order. Floating-point results
+are therefore bitwise identical for any thread count. The GPU extension
+runs the multi-modular dense and \texttt{:multiset} kernels through
+KernelAbstractions on Metal, CUDA or ROCm devices.
+
+The cost-model constants were fitted on the development machine with a
+calibration script that ships with the package. The test suite has over
+22,000 tests run on Julia 1.10 and 1.13. They check results against the
+definition, against independent formulas and against BigFloat
+references, and they include allocation tests for the hot loops and
+type-stability checks with JET.
+
+\section{Performance}\label{performance}
+
+All timings below were taken on an Apple M1 (8 CPU threads, 8-core GPU),
+with identical seeded inputs given to every package. They are reported
+in full, together with the scripts, on the documentation's Benchmarks
+page.
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Dense floating point, \(n = 28\).}
+  \texttt{MatrixPermanents.jl} takes 0.18 s for Float64 and 0.48 s for
+  ComplexF64 on 8 threads. The fastest other package, SUperman's OpenMP
+  mode, takes 0.32 s and 1.50 s. On one thread the times are 0.83 s and
+  2.31 s, against 1.25 s (\texttt{Permanents.jl}) and 4.71 s
+  (\texttt{exqalibur}).
+\item
+  \textbf{Exact results.} A random 0/1 matrix with \(n = 28\) takes 0.28
+  s, and the result is exact. A \(28 \times 28\) matrix with entries in
+  \([-2^{62}, 2^{62}]\) takes 15.9 s on 8 CPU threads and 8.5 s on the
+  M1 GPU. At \(n = 18\) the same kind of input takes 8.9 ms, against 40
+  s for SymPy, the only other package exact at that width.
+\item
+  \textbf{Repeated rows.} For complex matrices with 8 distinct rows,
+  \(n = 64\) takes 0.45 s. When every row appears twice, \(n = 32\)
+  takes 0.30 s, against 2.9 s for piquasso with multiplicities and 9.7 s
+  for dense Glynn. In the 8-distinct-row case, piquasso's results from
+  \(n = 48\) differ from a 256-bit reference by a relative error of
+  order \(10^2\), while \texttt{MatrixPermanents.jl} agrees with the
+  reference to \(10^{-11}\).
+\end{itemize}
+
+\section{Research impact statement}\label{research-impact-statement}
+
+The package targets three groups:
+
+\begin{itemize}
+\tightlist
+\item
+  researchers simulating linear optics and boson sampling, who need fast
+  complex permanents and benefit from the repeated-row method;
+\item
+  combinatorialists and graph theorists, who need exact counts;
+\item
+  developers of other permanent codes, who need exact, independently
+  checked reference values, including on GPUs.
+\end{itemize}
+
+The deterministic threading and the exactness policy make it suitable as
+a reference implementation for testing.
+
+\section{AI usage disclosure}\label{ai-usage-disclosure}
+
+The code, tests, documentation, benchmark scripts and a first draft of
+this paper were developed with the assistance of Claude Code
+(Anthropic), working under the author's direction. The author chose the
+scope, the algorithms and the design decisions, and is responsible for
+the content. All numerical claims were checked by the test suite or
+against independent reference computations, and all references were
+checked against their DOIs.
+
+\section{Acknowledgements}\label{acknowledgements}
+
+The author has no external funding to declare.
+
+\section{Software and data
+availability}\label{software-and-data-availability}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Source code:}
+  \url{https://github.com/randsley/MatrixPermanents.jl}, MIT license.
+\item
+  \textbf{Documentation:}
+  \url{https://randsley.github.io/MatrixPermanents.jl/dev/}, including
+  the algorithms, the exactness and overflow policy, and the full
+  benchmark tables.
+\item
+  \textbf{Benchmarks:} the scripts, raw timings (CSV) and machine
+  descriptions are in the repository under \texttt{benchmark/}.
+  \texttt{benchmark/run\_all.sh} reproduces them.
+\item
+  \textbf{Version described:} the development version (0.1.0-DEV) of 30
+  November 2026.
+\end{itemize}
+
+This preprint is distributed under the Creative Commons Attribution 4.0
+International license (CC BY 4.0).
+
+\section*{References}\label{references}
+\addcontentsline{toc}{section}{References}
+
+\protect\phantomsection\label{refs}
+\begin{CSLReferences}{1}{1}
+\bibitem[\citeproctext]{ref-AaronsonArkhipov2013}
+Aaronson, Scott, and Alex Arkhipov. 2013. {``The Computational
+Complexity of Linear Optics.''} \emph{Theory of Computing} 9 (4):
+143--252. \url{https://doi.org/10.4086/toc.2013.v009a004}.
+
+\bibitem[\citeproctext]{ref-Balasubramanian1980}
+Balasubramanian, K. 1980. {``Combinatorics and Diagonals of Matrices.''}
+PhD thesis, Indian Statistical Institute.
+
+\bibitem[\citeproctext]{ref-BaxFranklin1996}
+Bax, Eric T., and Joel Franklin. 1996. {``A Finite-Difference Sieve to
+Count Paths and Cycles by Length.''} \emph{Information Processing
+Letters} 60 (4): 171--76.
+\url{https://doi.org/10.1016/S0020-0190(96)00159-7}.
+
+\bibitem[\citeproctext]{ref-Bezanson2017}
+Bezanson, Jeff, Alan Edelman, Stefan Karpinski, and Viral B. Shah. 2017.
+{``Julia: A Fresh Approach to Numerical Computing.''} \emph{SIAM Review}
+59 (1): 65--98. \url{https://doi.org/10.1137/141000671}.
+
+\bibitem[\citeproctext]{ref-Elbek2026}
+Elbek, Deniz, Fatih Taşyaran, Bora Uçar, and Kamer Kaya. 2026.
+{``SUperman: Efficient Permanent Computation on GPUs.''} \emph{Computer
+Physics Communications} 321: 110027.
+\url{https://doi.org/10.1016/j.cpc.2026.110027}.
+
+\bibitem[\citeproctext]{ref-Fonollosa2026a}
+Fonollosa, José A. R. 2026. {``Ryser, Glynn, and the Discrete Fourier
+Transform: Orthogonal Schemes for the Permanent.''} \emph{arXiv
+Preprint}, ahead of print.
+\url{https://doi.org/10.48550/arXiv.2607.09949}.
+
+\bibitem[\citeproctext]{ref-Garner1959}
+Garner, Harvey L. 1959. {``The Residue Number System.''} \emph{IRE
+Transactions on Electronic Computers} EC-8 (2): 140--47.
+\url{https://doi.org/10.1109/TEC.1959.5219515}.
+
+\bibitem[\citeproctext]{ref-Glynn2010}
+Glynn, David G. 2010. {``The Permanent of a Square Matrix.''}
+\emph{European Journal of Combinatorics} 31 (7): 1887--91.
+\url{https://doi.org/10.1016/j.ejc.2010.01.010}.
+
+\bibitem[\citeproctext]{ref-Gupt2019}
+Gupt, Brajesh, Josh Izaac, and Nicolás Quesada. 2019. {``The Walrus: A
+Library for the Calculation of Hafnians, Hermite Polynomials and
+Gaussian Boson Sampling.''} \emph{Journal of Open Source Software} 4
+(44): 1705. \url{https://doi.org/10.21105/joss.01705}.
+
+\bibitem[\citeproctext]{ref-Heurtel2023}
+Heurtel, Nicolas, Andreas Fyrillas, Grégoire de Gliniasty, et al. 2023.
+{``Perceval: A Software Platform for Discrete Variable Photonic Quantum
+Computing.''} \emph{Quantum} 7: 931.
+\url{https://doi.org/10.22331/q-2023-02-21-931}.
+
+\bibitem[\citeproctext]{ref-Knuth2011}
+Knuth, Donald E. 2011. \emph{The Art of Computer Programming, Volume 4A:
+Combinatorial Algorithms, Part 1}. Addison-Wesley.
+
+\bibitem[\citeproctext]{ref-Kolarovszki2025}
+Kolarovszki, Zoltán, Tomasz Rybotycki, Péter Rakyta, et al. 2025.
+{``Piquasso: A Photonic Quantum Computer Simulation Software
+Platform.''} \emph{Quantum} 9: 1708.
+\url{https://doi.org/10.22331/q-2025-04-15-1708}.
+
+\bibitem[\citeproctext]{ref-LundowMarkstrom2022}
+Lundow, P. H., and Klas Markström. 2022. {``Efficient Computation of
+Permanents, with Applications to Boson Sampling and Random Matrices.''}
+\emph{Journal of Computational Physics} 455: 110990.
+\url{https://doi.org/10.1016/j.jcp.2022.110990}.
+
+\bibitem[\citeproctext]{ref-Masschelein2025}
+Masschelein, C. A., Michelle Richer, and Paul W. Ayers. 2025.
+{``Optimizing and Benchmarking the Computation of the Permanent of
+General Matrices.''} \emph{arXiv Preprint}, ahead of print.
+\url{https://doi.org/10.48550/arXiv.2510.03421}.
+
+\bibitem[\citeproctext]{ref-Montgomery1985}
+Montgomery, Peter L. 1985. {``Modular Multiplication without Trial
+Division.''} \emph{Mathematics of Computation} 44 (170): 519--21.
+\url{https://doi.org/10.1090/S0025-5718-1985-0777282-X}.
+
+\bibitem[\citeproctext]{ref-Morse2024}
+Morse, Gregory, Tomasz Rybotycki, Ágoston Kaposi, et al. 2024. {``High
+Performance Boson Sampling Simulation via Data-Flow Engines.''}
+\emph{New Journal of Physics} 26 (3): 033033.
+\url{https://doi.org/10.1088/1367-2630/ad313b}.
+
+\bibitem[\citeproctext]{ref-NijenhuisWilf1978}
+Nijenhuis, Albert, and Herbert S. Wilf. 1978. \emph{Combinatorial
+Algorithms}. 2nd ed. Academic Press.
+\url{https://doi.org/10.1016/C2013-0-11243-3}.
+
+\bibitem[\citeproctext]{ref-Ryser1963}
+Ryser, Herbert J. 1963. \emph{Combinatorial Mathematics}. Carus
+Mathematical Monographs 14. Mathematical Association of America.
+\url{https://doi.org/10.5948/UPO9781614440147}.
+
+\bibitem[\citeproctext]{ref-Valiant1979}
+Valiant, L. G. 1979. {``The Complexity of Computing the Permanent.''}
+\emph{Theoretical Computer Science} 8 (2): 189--201.
+\url{https://doi.org/10.1016/0304-3975(79)90044-6}.
+
+\end{CSLReferences}
+
+\end{document}
