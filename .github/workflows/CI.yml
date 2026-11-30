@@ -1,10 +1,27 @@
 name: CI
 on:
+  # Commits that only touch the paper, benchmarks, development notes, the README or the
+  # Dependabot settings don't run the tests or the docs build. (Path filters do not apply
+  # to tag pushes, so releases are always tested.)
   push:
     branches:
       - main
     tags: ['*']
+    paths-ignore:
+      - 'paper/**'
+      - 'benchmark/**'
+      - 'dev/**'
+      - 'README.md'
+      - '.github/dependabot.yml'
+      - '.github/workflows/draft-pdf.yml'
   pull_request:
+    paths-ignore:
+      - 'paper/**'
+      - 'benchmark/**'
+      - 'dev/**'
+      - 'README.md'
+      - '.github/dependabot.yml'
+      - '.github/workflows/draft-pdf.yml'
   workflow_dispatch:
 concurrency:
   # Skip intermediate builds: always.
