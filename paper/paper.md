@@ -99,7 +99,8 @@ ones:
 Work is split into blocks whose number depends only on the problem size, and partial sums
 are reduced in a fixed order. Floating-point results are therefore bitwise identical for
 any thread count. The GPU extension runs the multi-modular dense and `:multiset` kernels
-through KernelAbstractions on Metal, CUDA or ROCm devices.
+through KernelAbstractions, which targets Metal, CUDA and ROCm devices; it has been
+tested on Apple (Metal) and NVIDIA (CUDA) GPUs.
 
 The cost-model constants were fitted on the development machine with a calibration
 script that ships with the package. The test suite has over 22,000 tests run on Julia
@@ -109,8 +110,8 @@ type-stability checks with JET.
 
 # Performance
 
-All timings below were taken on an Apple M1 (8 CPU threads, 8-core GPU), with identical
-seeded inputs given to every package. They are reported in full, together with the
+Unless stated otherwise, all timings below were taken on an Apple M1 (8 CPU threads,
+8-core GPU), with identical seeded inputs given to every package. They are reported in full, together with the
 scripts, on the documentation's Benchmarks page.
 
 - **Dense floating point, $n = 28$.** `MatrixPermanents.jl` takes 0.18 s for Float64 and
@@ -119,7 +120,8 @@ scripts, on the documentation's Benchmarks page.
   (`Permanents.jl`) and 4.71 s (`exqalibur`).
 - **Exact results.** A random 0/1 matrix with $n = 28$ takes 0.28 s, and the result is
   exact. A $28 \times 28$ matrix with entries in $[-2^{62}, 2^{62}]$ takes 15.9 s on 8
-  CPU threads and 8.5 s on the M1 GPU. At $n = 18$ the same kind of input takes 8.9 ms,
+  CPU threads, 8.5 s on the M1 GPU and 3.4 s on an NVIDIA RTX 3080 Laptop GPU (in a
+  different machine). At $n = 18$ the same kind of input takes 8.9 ms,
   against 40 s for SymPy, the only other package exact at that width.
 - **Repeated rows.** For complex matrices with 8 distinct rows, $n = 64$ takes 0.45 s.
   When every row appears twice, $n = 32$ takes 0.30 s, against 2.9 s for piquasso with

@@ -1,0 +1,7 @@
+cpu = "AMD Ryzen 9 5900HX with Radeon Graphics        "
+cuda_jl = "5.11.3"
+gpu = "NVIDIA GeForce RTX 3080 Laptop GPU"
+julia = "1.13.4"
+logical_cores = "16"
+memory_gb = "32"
+os = "NT x86_64-w64-mingw32"

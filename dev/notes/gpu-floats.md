@@ -47,7 +47,11 @@ whose GPU does have it. The likely target is an NVIDIA GPU under Windows with CU
 5. **Tests.** Add the float cases to the "accelerator backend
    (KernelAbstractions.CPU)" testset. The CPU backend supports `Float64`, so CI covers
    the kernel logic without a GPU. Real-GPU tests stay manual, as with Metal.
-0. **First run (2026-11-30: scripts ready, not yet run on CUDA).** On the Windows
+0. **First run — done (2026-11-30).** RTX 3080 Laptop GPU, CUDA.jl 5.11.3, Windows,
+   Julia 1.13.4: check_cuda.jl 14/14 agree with the CPU; run_cuda.jl BigInt n = 28 in
+   3.4 s (M1 GPU 8.5 s), 0/1 n = 28 in 0.10 s. CUDA.jl printed "CUDA 13.5.0, but
+   CUDA.jl was precompiled for CUDA 13.2.0" (driver updated after precompiling);
+   harmless, cleared by re-precompiling. Original instructions: On the Windows
    machine, before any float work, check the existing exact GPU path:
    `julia --project=benchmark/cuda -e 'using Pkg; Pkg.instantiate()'`, then
    `julia --project=benchmark/cuda benchmark/cuda/check_cuda.jl` (14 cases against the

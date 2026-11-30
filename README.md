@@ -43,10 +43,12 @@ julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (A
   `:frontier` for sparse and banded matrices (cost exponential in the frontier width,
   linear in n for fixed bandwidth).
 * GPU support through a KernelAbstractions package extension:
-  `permanent(A; backend = MetalBackend())` (or CUDA, ROCm, …) runs the exact
+  `permanent(A; backend = MetalBackend())` (or `CUDABackend()`, …) runs the exact
   multi-modular kernel on the device, for integer, Gaussian-integer and rational
   matrices, including block decomposition and the `:multiset` series. On an M1 it is
-  about 1.9× faster than 8 CPU threads for wide integers.
+  about 1.9× faster than 8 CPU threads for wide integers; an RTX 3080 Laptop GPU
+  (CUDA) is about 2.5× faster again. Tested on Metal and CUDA; other
+  KernelAbstractions backends (ROCm, oneAPI) should work but are untested.
 * Deterministic multithreading: bitwise identical results for any thread count.
 * No dependencies (KernelAbstractions is an optional weak dependency).
 

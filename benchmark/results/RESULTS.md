@@ -41,6 +41,7 @@ an `Int` and raise `OverflowError` once the exact permanent exceeds `typemax(Int
 | R | 4.5.2 (2025-10-31) |
 | expperm (CRAN) | 1.6 |
 | GPU (Metal) | Apple M1, Metal.jl 1.12.1 |
+| GPU (CUDA) | NVIDIA GeForce RTX 3080 Laptop GPU, CUDA.jl 5.11.3 (different machine: AMD Ryzen 9 5900HX with Radeon Graphics, Windows, Julia 1.13.4) |
 | SUperman | commit `27dfe62`, built with g++-16 (Homebrew GCC 16.2.0) 16.2.0 |
 
 ## Summary
@@ -64,66 +65,76 @@ Only correct results are plotted. Each other library is shown by its fastest cor
 
 ## Float64, randn/√n
 
-| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | exqalibur (8 threads) | exqalibur (1 thread) | piquasso | SUperman cpu (8 threads) | SUperman cpu (1 thread) | SymPy Matrix.per | R expperm ryser † |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 16 | 52 µs | 142 µs | 166 µs | 824 µs | 477 µs | 962 µs | 281 µs | 284 µs | 492 µs | 341 µs | 322 µs | 2.0 ms | 167 µs | 212 µs | n/a | 1.31 s |
-| 18 | 245 µs | 629 µs | 785 µs | 3.5 ms | 2.1 ms | 4.1 ms | 1.3 ms | 1.3 ms | 2.1 ms | 1.3 ms | 1.3 ms | 9.1 ms | 325 µs | 875 µs | n/a | 5.18 s |
-| 20 | 764 µs | 2.9 ms | 3.6 ms | 17.4 ms | 9.7 ms | 19.4 ms | 5.9 ms | 5.9 ms | 9.7 ms | 5.2 ms | 6.0 ms | 44.0 ms | 990 µs | 3.8 ms | n/a | 20.97 s |
-| 22 | 3.1 ms | 13.2 ms | 18.4 ms | 81.0 ms | 41.8 ms | 83.3 ms | 28.3 ms | 28.4 ms | 42.6 ms | 20.2 ms | 24.5 ms | 183.5 ms | 4.1 ms | 17.0 ms | n/a | 89.19 s |
-| 24 | 9.7 ms | 43.1 ms | 54.8 ms | 334.2 ms | 157.2 ms | 311.1 ms | 113.8 ms | 113.8 ms | 184.9 ms | 85.9 ms | 116.9 ms | 790.7 ms | 17.6 ms | 76.2 ms | n/a | — |
-| 26 | 40.1 ms | 187.7 ms | 251.2 ms | 1.32 s | 668.2 ms | 1.32 s | 517.6 ms | 514.4 ms | 831.1 ms | 432.2 ms | 483.9 ms | 3.43 s | 72.7 ms | 338.9 ms | n/a | — |
-| 28 | 182.8 ms | 826.3 ms | 1.25 s | 5.58 s | 3.07 s | 6.06 s | 2.20 s | 2.21 s | 3.63 s | 2.01 s | 2.11 s | 14.67 s | 319.6 ms | 1.53 s | n/a | — |
+| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | MatrixPermanents (CUDA GPU) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | exqalibur (8 threads) | exqalibur (1 thread) | piquasso | SUperman cpu (8 threads) | SUperman cpu (1 thread) | SymPy Matrix.per | R expperm ryser † |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 52 µs | 142 µs | n/a | 166 µs | 824 µs | 477 µs | 962 µs | 281 µs | 284 µs | 492 µs | 341 µs | 322 µs | 2.0 ms | 167 µs | 212 µs | n/a | 1.31 s |
+| 18 | 245 µs | 629 µs | n/a | 785 µs | 3.5 ms | 2.1 ms | 4.1 ms | 1.3 ms | 1.3 ms | 2.1 ms | 1.3 ms | 1.3 ms | 9.1 ms | 325 µs | 875 µs | n/a | 5.18 s |
+| 20 | 764 µs | 2.9 ms | n/a | 3.6 ms | 17.4 ms | 9.7 ms | 19.4 ms | 5.9 ms | 5.9 ms | 9.7 ms | 5.2 ms | 6.0 ms | 44.0 ms | 990 µs | 3.8 ms | n/a | 20.97 s |
+| 22 | 3.1 ms | 13.2 ms | n/a | 18.4 ms | 81.0 ms | 41.8 ms | 83.3 ms | 28.3 ms | 28.4 ms | 42.6 ms | 20.2 ms | 24.5 ms | 183.5 ms | 4.1 ms | 17.0 ms | n/a | 89.19 s |
+| 24 | 9.7 ms | 43.1 ms | n/a | 54.8 ms | 334.2 ms | 157.2 ms | 311.1 ms | 113.8 ms | 113.8 ms | 184.9 ms | 85.9 ms | 116.9 ms | 790.7 ms | 17.6 ms | 76.2 ms | n/a | — |
+| 26 | 40.1 ms | 187.7 ms | n/a | 251.2 ms | 1.32 s | 668.2 ms | 1.32 s | 517.6 ms | 514.4 ms | 831.1 ms | 432.2 ms | 483.9 ms | 3.43 s | 72.7 ms | 338.9 ms | n/a | — |
+| 28 | 182.8 ms | 826.3 ms | n/a | 1.25 s | 5.58 s | 3.07 s | 6.06 s | 2.20 s | 2.21 s | 3.63 s | 2.01 s | 2.11 s | 14.67 s | 319.6 ms | 1.53 s | n/a | — |
 
 ## ComplexF64, randn/√n
 
-| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | exqalibur (8 threads) | exqalibur (1 thread) | piquasso | SUperman cpu (8 threads) | SUperman cpu (1 thread) | SymPy Matrix.per | R expperm ryser † |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 16 | 100 µs | 326 µs | 736 µs | 1.6 ms | 941 µs | 1.9 ms | 1.2 ms | 1.2 ms | 1.6 ms | 880 µs | 513 µs | 2.2 ms | 301 µs | 897 µs | n/a | 1.54 s |
-| 18 | 474 µs | 1.6 ms | 3.3 ms | 9.6 ms | 4.2 ms | 8.3 ms | 4.6 ms | 4.6 ms | 7.6 ms | 3.8 ms | 2.4 ms | 8.8 ms | 999 µs | 4.1 ms | n/a | 6.67 s |
-| 20 | 1.6 ms | 6.4 ms | 14.9 ms | 44.0 ms | 19.3 ms | 38.6 ms | 24.1 ms | 24.1 ms | 34.3 ms | 16.6 ms | 11.1 ms | 41.4 ms | 4.2 ms | 18.5 ms | n/a | 28.23 s |
-| 22 | 7.2 ms | 30.8 ms | 66.9 ms | 191.5 ms | 89.7 ms | 180.2 ms | 113.6 ms | 113.4 ms | 154.9 ms | 66.7 ms | 49.9 ms | 181.8 ms | 18.2 ms | 87.4 ms | n/a | — |
-| 24 | 26.0 ms | 123.9 ms | 308.9 ms | 838.1 ms | 403.9 ms | 805.0 ms | 503.6 ms | 503.4 ms | 695.4 ms | 295.5 ms | 223.0 ms | 782.6 ms | 78.4 ms | 397.7 ms | n/a | — |
-| 26 | 123.4 ms | 587.5 ms | 1.45 s | 3.64 s | 1.75 s | 3.60 s | 1.87 s | 1.87 s | 3.11 s | 1.45 s | 1.08 s | 3.43 s | 340.7 ms | 1.78 s | n/a | — |
-| 28 | 483.0 ms | 2.31 s | 6.35 s | 15.78 s | 7.73 s | 15.38 s | 9.40 s | 9.40 s | 13.68 s | 6.44 s | 4.71 s | 14.70 s | 1.50 s | 7.71 s | n/a | — |
+| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | MatrixPermanents (CUDA GPU) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | exqalibur (8 threads) | exqalibur (1 thread) | piquasso | SUperman cpu (8 threads) | SUperman cpu (1 thread) | SymPy Matrix.per | R expperm ryser † |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 100 µs | 326 µs | n/a | 736 µs | 1.6 ms | 941 µs | 1.9 ms | 1.2 ms | 1.2 ms | 1.6 ms | 880 µs | 513 µs | 2.2 ms | 301 µs | 897 µs | n/a | 1.54 s |
+| 18 | 474 µs | 1.6 ms | n/a | 3.3 ms | 9.6 ms | 4.2 ms | 8.3 ms | 4.6 ms | 4.6 ms | 7.6 ms | 3.8 ms | 2.4 ms | 8.8 ms | 999 µs | 4.1 ms | n/a | 6.67 s |
+| 20 | 1.6 ms | 6.4 ms | n/a | 14.9 ms | 44.0 ms | 19.3 ms | 38.6 ms | 24.1 ms | 24.1 ms | 34.3 ms | 16.6 ms | 11.1 ms | 41.4 ms | 4.2 ms | 18.5 ms | n/a | 28.23 s |
+| 22 | 7.2 ms | 30.8 ms | n/a | 66.9 ms | 191.5 ms | 89.7 ms | 180.2 ms | 113.6 ms | 113.4 ms | 154.9 ms | 66.7 ms | 49.9 ms | 181.8 ms | 18.2 ms | 87.4 ms | n/a | — |
+| 24 | 26.0 ms | 123.9 ms | n/a | 308.9 ms | 838.1 ms | 403.9 ms | 805.0 ms | 503.6 ms | 503.4 ms | 695.4 ms | 295.5 ms | 223.0 ms | 782.6 ms | 78.4 ms | 397.7 ms | n/a | — |
+| 26 | 123.4 ms | 587.5 ms | n/a | 1.45 s | 3.64 s | 1.75 s | 3.60 s | 1.87 s | 1.87 s | 3.11 s | 1.45 s | 1.08 s | 3.43 s | 340.7 ms | 1.78 s | n/a | — |
+| 28 | 483.0 ms | 2.31 s | n/a | 6.35 s | 15.78 s | 7.73 s | 15.38 s | 9.40 s | 9.40 s | 13.68 s | 6.44 s | 4.71 s | 14.70 s | 1.50 s | 7.71 s | n/a | — |
 
 ## 0/1 integers, exact result required
 
-| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | MatrixPermanents (Metal GPU) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | exqalibur (8 threads) | exqalibur (1 thread) | piquasso | SUperman cpu (8 threads) | SUperman cpu (1 thread) | SymPy Matrix.per | R expperm ryser † |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 16 | 82 µs | 226 µs | 987 µs | error | 916 µs | 424 µs | 845 µs | 393 µs | 400 µs | 377 µs | 308 µs | 1.1 ms | 2.1 ms | 164 µs | 216 µs | 7.85 s | 1.25 s |
-| 18 | 343 µs | 1.0 ms | 1.3 ms | error | 4.1 ms | 1.7 ms | 3.3 ms | 1.7 ms | 1.7 ms | 1.6 ms | 1.1 ms | 4.7 ms | 8.8 ms | 312 µs | 887 µs | 40.99 s | 4.80 s ✗ |
-| 20 | 1.1 ms | 4.1 ms | 2.5 ms | error | 19.8 ms | 7.0 ms | 13.9 ms | 7.5 ms | 7.6 ms | 7.0 ms | 4.4 ms | 20.2 ms | 41.1 ms | 992 µs | 3.8 ms | — | 18.46 s ✗ |
-| 22 | 4.3 ms | 18.0 ms | 4.5 ms | error | 89.6 ms ✗ | 31.5 ms ✗ | 62.6 ms | 29.0 ms ✗ | 28.9 ms ✗ | 30.6 ms | 18.1 ms | 86.9 ms | 181.2 ms ≈ | 4.0 ms ≈ | 17.3 ms ≈ | — | 88.93 s ✗ |
-| 24 | 16.9 ms | 73.3 ms | 23.6 ms | error | 366.9 ms ✗ | 123.7 ms ✗ | 248.7 ms | 142.0 ms ✗ | 142.1 ms ✗ | 140.0 ms | 74.1 ms | 369.9 ms | 783.4 ms ≈ | 17.8 ms ≈ | 77.5 ms ≈ | — | — |
-| 26 | 68.6 ms | 325.7 ms | 98.4 ms | error | 1.50 s ✗ | 546.6 ms ✗ | 1.09 s ✗ | 636.2 ms ✗ | 635.1 ms ✗ | 600.7 ms ✗ | 320.3 ms ✗ | 1.59 s ✗ | 3.40 s ≈ | 72.2 ms ≈ | 344.9 ms ≈ | — | — |
-| 28 | 279.3 ms | 1.30 s | 420.0 ms | error | 6.04 s ✗ | 2.31 s ✗ | 4.55 s ✗ | 2.26 s ✗ | 2.26 s ✗ | 2.56 s ✗ | 1.41 s ✗ | 6.67 s ✗ | 14.58 s ≈ | 313.6 ms ≈ | 1.53 s ≈ | — | — |
+| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | MatrixPermanents (Metal GPU) | MatrixPermanents (CUDA GPU) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | exqalibur (8 threads) | exqalibur (1 thread) | piquasso | SUperman cpu (8 threads) | SUperman cpu (1 thread) | SymPy Matrix.per | R expperm ryser † |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 82 µs | 226 µs | 987 µs | 1.6 ms | error | 916 µs | 424 µs | 845 µs | 393 µs | 400 µs | 377 µs | 308 µs | 1.1 ms | 2.1 ms | 164 µs | 216 µs | 7.85 s | 1.25 s |
+| 18 | 343 µs | 1.0 ms | 1.3 ms | 1.4 ms | error | 4.1 ms | 1.7 ms | 3.3 ms | 1.7 ms | 1.7 ms | 1.6 ms | 1.1 ms | 4.7 ms | 8.8 ms | 312 µs | 887 µs | 40.99 s | 4.80 s ✗ |
+| 20 | 1.1 ms | 4.1 ms | 2.5 ms | 2.6 ms | error | 19.8 ms | 7.0 ms | 13.9 ms | 7.5 ms | 7.6 ms | 7.0 ms | 4.4 ms | 20.2 ms | 41.1 ms | 992 µs | 3.8 ms | — | 18.46 s ✗ |
+| 22 | 4.3 ms | 18.0 ms | 4.5 ms | 1.8 ms | error | 89.6 ms ✗ | 31.5 ms ✗ | 62.6 ms | 29.0 ms ✗ | 28.9 ms ✗ | 30.6 ms | 18.1 ms | 86.9 ms | 181.2 ms ≈ | 4.0 ms ≈ | 17.3 ms ≈ | — | 88.93 s ✗ |
+| 24 | 16.9 ms | 73.3 ms | 23.6 ms | 4.9 ms | error | 366.9 ms ✗ | 123.7 ms ✗ | 248.7 ms | 142.0 ms ✗ | 142.1 ms ✗ | 140.0 ms | 74.1 ms | 369.9 ms | 783.4 ms ≈ | 17.8 ms ≈ | 77.5 ms ≈ | — | — |
+| 26 | 68.6 ms | 325.7 ms | 98.4 ms | 17.2 ms | error | 1.50 s ✗ | 546.6 ms ✗ | 1.09 s ✗ | 636.2 ms ✗ | 635.1 ms ✗ | 600.7 ms ✗ | 320.3 ms ✗ | 1.59 s ✗ | 3.40 s ≈ | 72.2 ms ≈ | 344.9 ms ≈ | — | — |
+| 28 | 279.3 ms | 1.30 s | 420.0 ms | 97.0 ms | error | 6.04 s ✗ | 2.31 s ✗ | 4.55 s ✗ | 2.26 s ✗ | 2.26 s ✗ | 2.56 s ✗ | 1.41 s ✗ | 6.67 s ✗ | 14.58 s ≈ | 313.6 ms ≈ | 1.53 s ≈ | — | — |
 
 ## BigInt, entries in [−2⁶², 2⁶²], exact result required
 
-| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | MatrixPermanents (Metal GPU) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | exqalibur (8 threads) | exqalibur (1 thread) | piquasso | SUperman cpu (8 threads) | SUperman cpu (1 thread) | SymPy Matrix.per | R expperm ryser † |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 16 | 2.8 ms | 7.7 ms | 2.6 ms | error | 89.7 ms ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 8.04 s | n/a |
-| 18 | 8.9 ms | 33.7 ms | 5.7 ms | error | 407.8 ms ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 39.90 s | n/a |
-| 20 | 36.9 ms | 160.9 ms | 18.9 ms | error | 2.84 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
-| 22 | 159.9 ms | 747.1 ms | 82.4 ms | error | 13.93 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
-| 24 | 744.2 ms | 3.51 s | 381.1 ms | error | 62.38 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
-| 26 | 3.35 s | 15.88 s | 1.84 s | error | — | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
-| 28 | 15.88 s | 72.72 s | 8.47 s | error | — | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
+| n | MatrixPermanents (8 threads) | MatrixPermanents (1 thread) | MatrixPermanents (Metal GPU) | MatrixPermanents (CUDA GPU) | Permanents.jl ryser | Permanents.jl fast_glynn_perm | thewalrus perm (bbfg) | thewalrus perm (ryser) | qc-permanent opt | qc-permanent glynn | qc-permanent ryser | exqalibur (8 threads) | exqalibur (1 thread) | piquasso | SUperman cpu (8 threads) | SUperman cpu (1 thread) | SymPy Matrix.per | R expperm ryser † |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 2.8 ms | 7.7 ms | 2.6 ms | 1.6 ms | error | 89.7 ms ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 8.04 s | n/a |
+| 18 | 8.9 ms | 33.7 ms | 5.7 ms | 2.6 ms | error | 407.8 ms ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 39.90 s | n/a |
+| 20 | 36.9 ms | 160.9 ms | 18.9 ms | 6.1 ms | error | 2.84 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
+| 22 | 159.9 ms | 747.1 ms | 82.4 ms | 17.4 ms | error | 13.93 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
+| 24 | 744.2 ms | 3.51 s | 381.1 ms | 98.5 ms | error | 62.38 s ≈ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
+| 26 | 3.35 s | 15.88 s | 1.84 s | 524.3 ms | error | — | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
+| 28 | 15.88 s | 72.72 s | 8.47 s | 3.41 s | error | — | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | — | n/a |
 
-## GPU (Metal)
+## GPUs
 
-`permanent(A; backend = MetalBackend())` runs the multi-modular Glynn series on the
+`permanent(A; backend = MetalBackend())` (or `CUDABackend()`, …) runs the multi-modular Glynn series on the
 GPU through the KernelAbstractions extension (32-bit Montgomery arithmetic, one
 work-item per prime and block of Gray-code indices). It is exact for integer,
-Gaussian-integer and rational matrices; floating point stays on the CPU because Metal
-has no `Float64`. The column "MatrixPermanents (Metal GPU)" above times it on the
+Gaussian-integer and rational matrices. Floating-point inputs stay on the CPU: Metal
+has no `Float64`, and a floating-point kernel for GPUs that have it (CUDA) is
+planned but not written yet. The column "MatrixPermanents (Metal GPU)" above times it on the
 same inputs; the kernel is compiled once per matrix size, in the untimed warm-up
 call. On the 8-core M1 GPU it is about 1.9× faster than all eight CPU cores for wide
 integers (`BigInt`, where the CPU also uses multi-modular arithmetic). For 0/1
 matrices it is about 1.5× slower: there the CPU's split-word `Int128` kernel needs
 no modular reduction at all, while the GPU kernel is bound by integer-multiply
 throughput. The work is spread evenly over the GPU, so larger GPUs (16–40 cores)
-should be correspondingly faster; that has not been measured here.
+should be correspondingly faster.
+
+The column "MatrixPermanents (CUDA GPU)" was measured on a different machine:
+NVIDIA GeForce RTX 3080 Laptop GPU (CUDA.jl 5.11.3, Windows), with the
+same seeded inputs and `benchmark/cuda/run_cuda.jl`. All results are exact, and
+`benchmark/cuda/check_cuda.jl` agrees with the CPU in all 14 of its cases (dense,
+rectangular, rational, Gaussian-integer, block-diagonal and `:multiset`). At
+n = 28 it takes 3.4 s for `BigInt` entries, against 8.5 s on the M1 GPU and 15.9 s
+on the M1's eight CPU cores, and 0.10 s for 0/1 matrices, against 0.42 s and 0.28 s.
+Since the CPUs differ, compare it with the other columns only as an indication.
 
 ## Python packages
 

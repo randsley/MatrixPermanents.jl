@@ -246,7 +246,9 @@ function write_report(io; docs::Bool)
         println(io, "| GPU (Metal) | ", ginfo["gpu"], ", Metal.jl ", get(ginfo, "metal_jl", "?"), " |")
     haskey(cinfo, "gpu") &&
         println(io, "| GPU (CUDA) | ", cinfo["gpu"], ", CUDA.jl ", get(cinfo, "cuda_jl", "?"),
-                " (different machine: ", get(cinfo, "cpu", "?"), ", ", get(cinfo, "os", "?"), ") |")
+                " (different machine: ", strip(get(cinfo, "cpu", "?")), ", ",
+                startswith(get(cinfo, "os", ""), "NT") ? "Windows" : get(cinfo, "os", "?"),
+                ", Julia ", get(cinfo, "julia", "?"), ") |")
     haskey(sinfo, "superman_commit") &&
         println(io, "| SUperman | commit `", sinfo["superman_commit"], "`, built with ", sinfo["superman_compiler"], " |")
     println(io)
@@ -278,21 +280,32 @@ function write_report(io; docs::Bool)
         println(io)
     end
     println(io, """
-        ## GPU (Metal)
+        ## GPUs
 
-        `permanent(A; backend = MetalBackend())` runs the multi-modular Glynn series on the
+        `permanent(A; backend = MetalBackend())` (or `CUDABackend()`, …) runs the multi-modular Glynn series on the
         GPU through the KernelAbstractions extension (32-bit Montgomery arithmetic, one
         work-item per prime and block of Gray-code indices). It is exact for integer,
-        Gaussian-integer and rational matrices; floating point stays on the CPU because Metal
-        has no `Float64`. The column "MatrixPermanents (Metal GPU)" above times it on the
+        Gaussian-integer and rational matrices. Floating-point inputs stay on the CPU: Metal
+        has no `Float64`, and a floating-point kernel for GPUs that have it (CUDA) is
+        planned but not written yet. The column "MatrixPermanents (Metal GPU)" above times it on the
         same inputs; the kernel is compiled once per matrix size, in the untimed warm-up
         call. On the 8-core M1 GPU it is about 1.9× faster than all eight CPU cores for wide
         integers (`BigInt`, where the CPU also uses multi-modular arithmetic). For 0/1
         matrices it is about 1.5× slower: there the CPU's split-word `Int128` kernel needs
         no modular reduction at all, while the GPU kernel is bound by integer-multiply
         throughput. The work is spread evenly over the GPU, so larger GPUs (16–40 cores)
-        should be correspondingly faster; that has not been measured here.
+        should be correspondingly faster.
+        $(isempty(cinfo) ? "" : """
 
+        The column "MatrixPermanents (CUDA GPU)" was measured on a different machine:
+        $(cinfo["gpu"]) (CUDA.jl $(get(cinfo, "cuda_jl", "?")), Windows), with the
+        same seeded inputs and `benchmark/cuda/run_cuda.jl`. All results are exact, and
+        `benchmark/cuda/check_cuda.jl` agrees with the CPU in all 14 of its cases (dense,
+        rectangular, rational, Gaussian-integer, block-diagonal and `:multiset`). At
+        n = 28 it takes 3.4 s for `BigInt` entries, against 8.5 s on the M1 GPU and 15.9 s
+        on the M1's eight CPU cores, and 0.10 s for 0/1 matrices, against 0.42 s and 0.28 s.
+        Since the CPUs differ, compare it with the other columns only as an indication.
+        """)
         ## Python packages
 
         * **thewalrus** `perm` (Numba), methods `"bbfg"` and `"ryser"`.
