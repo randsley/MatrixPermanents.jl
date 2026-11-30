@@ -1,6 +1,16 @@
 using MatrixPermanents
 using Documenter
 using DocumenterCitations
+using Literate
+
+# Worked examples: Literate scripts in examples/ become executed pages in src/examples/.
+include(joinpath(@__DIR__, "..", "examples", "examples.jl"))
+for (name, _) in EXAMPLES
+    Literate.markdown(joinpath(@__DIR__, "..", "examples", "$name.jl"),
+                      joinpath(@__DIR__, "src", "examples");
+                      preprocess = s -> add_notebook_link(s, name),
+                      documenter = true, credit = false)
+end
 
 bib = CitationBibliography(joinpath(@__DIR__, "src", "refs.bib"); style = :authoryear)
 
@@ -20,6 +30,7 @@ makedocs(;
         "Home" => "index.md",
         "Algorithms" => "algorithms.md",
         "Benchmarks" => "benchmarks.md",
+        "Examples" => ["examples/$name.md" for (name, _) in EXAMPLES],
         "API" => "api.md",
         "Internals" => "internals.md",
         "References" => "references.md",

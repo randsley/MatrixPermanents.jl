@@ -54,6 +54,21 @@ julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (A
 See the [documentation](https://randsley.github.io/MatrixPermanents.jl/dev/) for the
 algorithms, the exactness and overflow policy, and how `:auto` is calibrated.
 
+## Examples
+
+Worked research examples, each checked against published or closed-form results, are
+in the [documentation](https://randsley.github.io/MatrixPermanents.jl/dev/examples/boson_sampling/)
+and as Jupyter notebooks in [`examples/notebooks`](examples/notebooks):
+
+* **Boson sampling**: photon-counting probabilities, the Hong–Ou–Mandel dip, bosons
+  against distinguishable particles, and 24-photon probabilities in tens of milliseconds.
+* **Kekulé structures**: perfect matchings of benzenoid hydrocarbons, checked against
+  textbook counts and MacMahon's formula, up to 143×143 matrices.
+* **Dimer coverings**: domino tilings of grids, checked against Kasteleyn's formula, on
+  strips up to 6×200, and boards with holes.
+* **Order statistics**: the Bapat–Beg formula for non-identically distributed variables,
+  and why a cancellation-free method (`:multiset_dp`) is needed in floating point.
+
 ## Citing
 
 If you use MatrixPermanents.jl in your work, please cite it using the metadata in

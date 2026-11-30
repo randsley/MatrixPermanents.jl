@@ -47,6 +47,16 @@ true
 Start Julia with several threads (`julia -t auto`) to parallelise large permanents.
 `threads = false` disables threading for a single call.
 
+## Examples
+
+Four worked examples from research applications, each checked against published or
+closed-form results (also available as Jupyter notebooks in `examples/notebooks`):
+
+* [Boson sampling](@ref "Boson sampling: photon-counting probabilities"): photon-counting probabilities in linear optics.
+* [Kekulé structures](@ref "Chemistry: Kekulé structures of benzenoid hydrocarbons"): perfect matchings of benzenoid hydrocarbons.
+* [Dimer coverings](@ref "Statistical physics: dimer coverings and domino tilings"): domino tilings and Kasteleyn's formula.
+* [Order statistics](@ref "Statistics: order statistics of non-identical variables"): the Bapat–Beg formula, and floating-point accuracy.
+
 ## Contents
 
 ```@contents
