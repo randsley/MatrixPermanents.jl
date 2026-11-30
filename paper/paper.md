@@ -29,28 +29,29 @@ computation of boson-sampling simulations [@AaronsonArkhipov2013].
 
 `MatrixPermanents.jl` is a dependency-free Julia [@Bezanson2017] package that computes
 permanents of square and rectangular matrices of any `Number` type through a single
-function, `permanent(A)`. It is fast for floating-point inputs and exact for exact
-inputs: integer, `BigInt`, rational and Gaussian-integer matrices give the exact result,
-in the input's type, or raise an `OverflowError`. They never silently return a wrong
-value. The default method, `:auto`, selects an algorithm with a calibrated cost model.
+function, `permanent(A)`. It is fast for floating-point inputs, and integer, `BigInt`,
+rational and Gaussian-integer inputs give the exact result in the input's type or raise
+an `OverflowError`, never a silently wrong value. The default method, `:auto`, selects an algorithm with a calibrated cost model.
 That model also considers methods that exploit block structure, repeated rows or columns,
-and sparsity or bandedness. An optional KernelAbstractions extension runs the exact
-kernel on GPUs.
+and sparsity or bandedness, and it avoids cancellation-prone formulas where they would
+lose accuracy. An optional KernelAbstractions extension runs the exact kernel on GPUs.
 
 # Statement of need
 
 Most permanent code is written for one setting, typically double-precision matrices in
 photonics simulators [@Gupt2019; @Heurtel2023; @Kolarovszki2025], or a GPU cluster
-[@Elbek2026]. Users with exact data, such as graph adjacency matrices, combinatorial
-designs or integer test cases for physics codes, have few options. Floating-point codes
+[@Elbek2026]. Users with exact data, such as adjacency matrices or combinatorial designs,
+have few options. Floating-point codes
 return approximations once the permanent exceeds $2^{53}$, and fixed-width integer codes
 wrap around silently. In our benchmarks, every other package we measured, except SymPy,
-returns a wrong or inexact 0/1 permanent somewhere between $n = 18$ and $n = 26$. SymPy
-is also the only one that is exact for wide
-integers, at about four orders of magnitude lower speed. A second gap is structure.
-Physically relevant matrices often have repeated rows (several photons in one mode) or
-small bandwidth, for which far cheaper algorithms exist. Few packages offer such
-algorithms, and those that do require the user to select and prepare them.
+returns a wrong or inexact 0/1 permanent somewhere between $n = 18$ and $n = 26$. SymPy,
+the only one exact for wide integers, is about four orders of magnitude slower. A second
+gap is structure. Physically relevant matrices often have repeated rows (several photons
+in one mode) or small bandwidth, for which far cheaper algorithms exist, but few packages
+offer them without manual preparation. A third gap is floating-point accuracy. Ryser's
+and Glynn's formulas are alternating sums, and for large nonnegative matrices with
+repeated columns, such as those of the Bapat–Beg formula for order statistics
+[@BapatBeg1989], they can lose every significant digit without any warning.
 `MatrixPermanents.jl` aims to be a default choice: it is exact when the input is exact,
 competitive with the fastest dense codes, aware of structure without user effort, and
 reproducible across thread counts.
@@ -63,9 +64,8 @@ of the Balasubramanian–Bax–Franklin–Glynn formula. `exqalibur`, the C++ co
 Piquasso [@Kolarovszki2025] implements Glynn's formula with row and column multiplicities
 [@Morse2024]. SymPy's `Matrix.per` is exact but written in pure Python. SUperman
 [@Elbek2026] is a CUDA and OpenMP code in double precision. In Julia, `Permanents.jl`
-provides single-threaded Ryser and Glynn kernels. We found no CRAN package dedicated to
-the permanent. The closest, `expperm`, computes it as a by-product of an
-expected-permutation-matrix calculation. The Fortran code of @LundowMarkstrom2022 is not
+provides single-threaded Ryser and Glynn kernels. In R, `expperm` computes the permanent as a
+by-product of an expected-permutation-matrix calculation. The Fortran code of @LundowMarkstrom2022 is not
 publicly available.
 
 # Software design
@@ -79,20 +79,22 @@ Glynn formula of @Masschelein2025 in which the padding rows collapse into a popc
 weight, so each term costs $O(m)$ rather than $O(n)$.
 
 For exact inputs, an a priori bound on $|\operatorname{per}(A)|$ selects the accumulator.
-Results that fit in 64 or 128 bits use wrapping integer arithmetic. Intermediate
-overflow is harmless there, because the exact result is recovered modulo $2^{64}$ or
-$2^{128}$. Wider results use multi-modular arithmetic: the series is evaluated modulo
+Results that fit in 64 or 128 bits use wrapping integer arithmetic, where intermediate
+overflow is harmless. Wider results use multi-modular arithmetic: the series is evaluated modulo
 many 31-bit primes in Montgomery form [@Montgomery1985], with the primes as contiguous
 SIMD lanes, and the result is reconstructed by the Chinese remainder theorem
 [@Garner1959]. The discrete-Fourier formula of @Fonollosa2026a is available as
 `method = :dft`, an exact cross-check that shares no algebra with Ryser or Glynn.
 
-Structured inputs are handled by three methods that `:auto` costs alongside the dense
+Structured inputs are handled by four methods that `:auto` costs alongside the dense
 ones:
 
 - block decomposition into connected components;
 - `:multiset`, a mixed-radix Gray-code series over classes of repeated rows or columns
   with $\prod_k(\mu_k+1)$ terms instead of $2^{n-1}$;
+- `:multiset_dp`, a row-by-row expansion counting the used columns of each class
+  [cf. @Barvinok1996; @Glueck2008], which adds only nonnegative terms for a nonnegative
+  matrix and is chosen for nonnegative floating-point inputs with repeated columns;
 - `:frontier`, a dynamic programme over the open columns of sparse and banded matrices,
   linear in $n$ for fixed bandwidth.
 
@@ -103,44 +105,44 @@ through KernelAbstractions, which targets Metal, CUDA and ROCm devices; it has b
 tested on Apple (Metal) and NVIDIA (CUDA) GPUs.
 
 The cost-model constants were fitted on the development machine with a calibration
-script that ships with the package. The test suite has over 22,000 tests run on Julia
-1.10 and 1.13. They check results against the definition, against independent formulas
-and against BigFloat references, and they include allocation tests for the hot loops and
-type-stability checks with JET.
+script that ships with the package. The test suite has over 24,000 tests run on Julia
+1.10 and 1.13. They check results against the definition, independent formulas and
+BigFloat references, and include allocation and JET type-stability checks.
 
 # Performance
 
-Unless stated otherwise, all timings below were taken on an Apple M1 (8 CPU threads,
-8-core GPU), with identical seeded inputs given to every package. They are reported in full, together with the
-scripts, on the documentation's Benchmarks page.
+Unless stated otherwise, timings were taken on an Apple M1 (8 CPU threads, 8-core GPU)
+with identical seeded inputs for every package; full tables and scripts are on the
+documentation's Benchmarks page.
 
 - **Dense floating point, $n = 28$.** `MatrixPermanents.jl` takes 0.18 s for Float64 and
   0.48 s for ComplexF64 on 8 threads. The fastest other package, SUperman's OpenMP mode,
-  takes 0.32 s and 1.50 s. On one thread the times are 0.83 s and 2.31 s, against 1.25 s
-  (`Permanents.jl`) and 4.71 s (`exqalibur`).
+  takes 0.32 s and 1.50 s.
 - **Exact results.** A random 0/1 matrix with $n = 28$ takes 0.28 s, and the result is
   exact. A $28 \times 28$ matrix with entries in $[-2^{62}, 2^{62}]$ takes 15.9 s on 8
-  CPU threads, 8.5 s on the M1 GPU and 3.4 s on an NVIDIA RTX 3080 Laptop GPU (in a
-  different machine). At $n = 18$ the same kind of input takes 8.9 ms,
+  CPU threads, 8.5 s on the M1 GPU and 3.4 s on an NVIDIA RTX 3080 Laptop GPU. At $n = 18$ the same kind of input takes 8.9 ms,
   against 40 s for SymPy, the only other package exact at that width.
 - **Repeated rows.** For complex matrices with 8 distinct rows, $n = 64$ takes 0.45 s.
   When every row appears twice, $n = 32$ takes 0.30 s, against 2.9 s for piquasso with
-  multiplicities and 9.7 s for dense Glynn. In the 8-distinct-row case, piquasso's
-  results from $n = 48$ differ from a 256-bit reference by a relative error of order
-  $10^2$, while `MatrixPermanents.jl` agrees with the reference to $10^{-11}$.
+  multiplicities and 9.7 s for dense Glynn. With 8 distinct rows, piquasso's results
+  from $n = 48$ have relative errors of order $10^2$ against a 256-bit reference;
+  `MatrixPermanents.jl` agrees to $10^{-11}$.
+- **Floating-point accuracy.** For the order-statistics matrices with two classes of
+  $n/2$ repeated columns, the Glynn multiset series has relative errors of $10^{-10}$ at
+  $n = 40$ and $10^{20}$ at $n = 200$, against a 256-bit reference. `:multiset_dp`
+  stays below $2 \cdot 10^{-13}$ up to $n = 400$, in 5 ms.
 
 # Research impact statement
 
-The package targets three groups:
-
-- researchers simulating linear optics and boson sampling, who need fast complex
-  permanents and benefit from the repeated-row method;
-- combinatorialists and graph theorists, who need exact counts;
-- developers of other permanent codes, who need exact, independently checked reference
-  values, including on GPUs.
-
-The deterministic threading and the exactness policy make it suitable as a reference
-implementation for testing.
+The package targets researchers simulating linear optics, who need fast complex
+permanents with repeated rows; combinatorialists and statisticians, who need exact counts
+or accurate probabilities; and developers of other permanent codes, who need exact
+reference values. Its deterministic threading and exactness policy suit it to that last
+role. The documentation has four worked examples, also as Jupyter notebooks, each checked
+against published or closed-form results: photon-counting probabilities and the
+Hong–Ou–Mandel effect [@HongOuMandel1987], Kekulé structures of benzenoids
+[@CyvinGutman1988], domino tilings [@Kasteleyn1961; @TemperleyFisher1961], and order
+statistics of non-identically distributed variables [@BapatBeg1989].
 
 # AI usage disclosure
 

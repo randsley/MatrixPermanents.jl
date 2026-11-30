@@ -5,7 +5,7 @@
 #     paper/zenodo/build.sh
 #
 # The JOSS front matter is replaced by header.md (abstract, author block), the
-# availability section is inserted before the references, and citations are resolved
+# applications and availability sections are inserted before the references, and citations are resolved
 # with citeproc from ../paper.bib.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -14,6 +14,7 @@ body=$(awk 'BEGIN{n=0} /^---$/{n++; next} n>=2' ../paper.md)
     cat header.md
     printf '%s\n' "$body" | sed '/^# References/,$d'
     echo
+    cat applications.md
     cat availability.md
     echo '# References'
 } > preprint.md

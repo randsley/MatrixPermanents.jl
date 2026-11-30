@@ -38,6 +38,16 @@
 }{% if KOMA class
   \KOMAoptions{parskip=half}}
 \makeatother
+\usepackage{longtable,booktabs,array}
+\usepackage{caption}
+\captionsetup[table]{skip=6pt}
+\newcounter{none} % for unnumbered tables
+\usepackage{calc} % for calculating minipage widths
+% Correct order of tables after \paragraph or \subparagraph
+\usepackage{etoolbox}
+\makeatletter
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+\makeatother
 % definitions for citeproc citations
 \NewDocumentCommand\citeproctext{}{}
 \NewDocumentCommand\citeproc{mm}{%
@@ -115,12 +125,17 @@ never returned silently. The package is competitive with the fastest
 dense codes for floating-point inputs. A calibrated cost model chooses
 among Ryser, Nijenhuis--Wilf and Glynn series, block decomposition, a
 multiset series for repeated rows or columns, and a frontier dynamic
-programme for sparse and banded matrices. Results are bitwise
-reproducible across thread counts, and an optional KernelAbstractions
-extension runs the exact kernels on GPUs. On an Apple M1, a 28 × 28
-Float64 permanent takes 0.18 s on 8 threads, 1.7× faster than the
-fastest other package measured, and exact 0/1 permanents are computed
-where all compared floating-point and fixed-width codes fail.
+programme for sparse and banded matrices. For nonnegative floating-point
+matrices with repeated columns, where the alternating Ryser and Glynn
+sums can lose every digit, it uses a cancellation-free dynamic programme
+over class counts that keeps relative errors near 1e-13 up to n = 400.
+Results are bitwise reproducible across thread counts, and an optional
+KernelAbstractions extension runs the exact kernels on GPUs. On an Apple
+M1, a 28 × 28 Float64 permanent takes 0.18 s on 8 threads, 1.7× faster
+than the fastest other package measured, and exact 0/1 permanents are
+computed where all compared floating-point and fixed-width codes fail.
+Worked examples from boson sampling, chemistry, statistical physics and
+statistics are checked against published and closed-form results.
 \end{abstract}
 
 \section{Summary}\label{summary}
@@ -136,35 +151,39 @@ boson-sampling simulations (Aaronson and Arkhipov 2013).
 \texttt{MatrixPermanents.jl} is a dependency-free Julia (Bezanson et al.
 2017) package that computes permanents of square and rectangular
 matrices of any \texttt{Number} type through a single function,
-\texttt{permanent(A)}. It is fast for floating-point inputs and exact
-for exact inputs: integer, \texttt{BigInt}, rational and
-Gaussian-integer matrices give the exact result, in the input's type, or
-raise an \texttt{OverflowError}. They never silently return a wrong
-value. The default method, \texttt{:auto}, selects an algorithm with a
-calibrated cost model. That model also considers methods that exploit
-block structure, repeated rows or columns, and sparsity or bandedness.
-An optional KernelAbstractions extension runs the exact kernel on GPUs.
+\texttt{permanent(A)}. It is fast for floating-point inputs, and
+integer, \texttt{BigInt}, rational and Gaussian-integer inputs give the
+exact result in the input's type or raise an \texttt{OverflowError},
+never a silently wrong value. The default method, \texttt{:auto},
+selects an algorithm with a calibrated cost model. That model also
+considers methods that exploit block structure, repeated rows or
+columns, and sparsity or bandedness, and it avoids cancellation-prone
+formulas where they would lose accuracy. An optional KernelAbstractions
+extension runs the exact kernel on GPUs.
 
 \section{Statement of need}\label{statement-of-need}
 
 Most permanent code is written for one setting, typically
 double-precision matrices in photonics simulators (Gupt et al. 2019;
 Heurtel et al. 2023; Kolarovszki et al. 2025), or a GPU cluster (Elbek
-et al. 2026). Users with exact data, such as graph adjacency matrices,
-combinatorial designs or integer test cases for physics codes, have few
-options. Floating-point codes return approximations once the permanent
-exceeds \(2^{53}\), and fixed-width integer codes wrap around silently.
-In our benchmarks, every other package we measured, except SymPy,
-returns a wrong or inexact 0/1 permanent somewhere between \(n = 18\)
-and \(n = 26\). SymPy is also the only one that is exact for wide
-integers, at about four orders of magnitude lower speed. A second gap is
-structure. Physically relevant matrices often have repeated rows
-(several photons in one mode) or small bandwidth, for which far cheaper
-algorithms exist. Few packages offer such algorithms, and those that do
-require the user to select and prepare them.
-\texttt{MatrixPermanents.jl} aims to be a default choice: it is exact
-when the input is exact, competitive with the fastest dense codes, aware
-of structure without user effort, and reproducible across thread counts.
+et al. 2026). Users with exact data, such as adjacency matrices or
+combinatorial designs, have few options. Floating-point codes return
+approximations once the permanent exceeds \(2^{53}\), and fixed-width
+integer codes wrap around silently. In our benchmarks, every other
+package we measured, except SymPy, returns a wrong or inexact 0/1
+permanent somewhere between \(n = 18\) and \(n = 26\). SymPy, the only
+one exact for wide integers, is about four orders of magnitude slower. A
+second gap is structure. Physically relevant matrices often have
+repeated rows (several photons in one mode) or small bandwidth, for
+which far cheaper algorithms exist, but few packages offer them without
+manual preparation. A third gap is floating-point accuracy. Ryser's and
+Glynn's formulas are alternating sums, and for large nonnegative
+matrices with repeated columns, such as those of the Bapat--Beg formula
+for order statistics (Bapat and Beg 1989), they can lose every
+significant digit without any warning. \texttt{MatrixPermanents.jl} aims
+to be a default choice: it is exact when the input is exact, competitive
+with the fastest dense codes, aware of structure without user effort,
+and reproducible across thread counts.
 
 \section{State of the field}\label{state-of-the-field}
 
@@ -177,9 +196,8 @@ et al. 2025) implements Glynn's formula with row and column
 multiplicities (Morse et al. 2024). SymPy's \texttt{Matrix.per} is exact
 but written in pure Python. SUperman (Elbek et al. 2026) is a CUDA and
 OpenMP code in double precision. In Julia, \texttt{Permanents.jl}
-provides single-threaded Ryser and Glynn kernels. We found no CRAN
-package dedicated to the permanent. The closest, \texttt{expperm},
-computes it as a by-product of an expected-permutation-matrix
+provides single-threaded Ryser and Glynn kernels. In R, \texttt{expperm}
+computes the permanent as a by-product of an expected-permutation-matrix
 calculation. The Fortran code of Lundow and Markström (2022) is not
 publicly available.
 
@@ -197,8 +215,7 @@ padding rows collapse into a popcount weight, so each term costs
 
 For exact inputs, an a priori bound on \(|\operatorname{per}(A)|\)
 selects the accumulator. Results that fit in 64 or 128 bits use wrapping
-integer arithmetic. Intermediate overflow is harmless there, because the
-exact result is recovered modulo \(2^{64}\) or \(2^{128}\). Wider
+integer arithmetic, where intermediate overflow is harmless. Wider
 results use multi-modular arithmetic: the series is evaluated modulo
 many 31-bit primes in Montgomery form (Montgomery 1985), with the primes
 as contiguous SIMD lanes, and the result is reconstructed by the Chinese
@@ -206,7 +223,7 @@ remainder theorem (Garner 1959). The discrete-Fourier formula of
 Fonollosa (2026) is available as \texttt{method\ =\ :dft}, an exact
 cross-check that shares no algebra with Ryser or Glynn.
 
-Structured inputs are handled by three methods that \texttt{:auto} costs
+Structured inputs are handled by four methods that \texttt{:auto} costs
 alongside the dense ones:
 
 \begin{itemize}
@@ -217,6 +234,11 @@ alongside the dense ones:
   \texttt{:multiset}, a mixed-radix Gray-code series over classes of
   repeated rows or columns with \(\prod_k(\mu_k+1)\) terms instead of
   \(2^{n-1}\);
+\item
+  \texttt{:multiset\_dp}, a row-by-row expansion counting the used
+  columns of each class (cf. Barvinok 1996; Glueck et al. 2008), which
+  adds only nonnegative terms for a nonnegative matrix and is chosen for
+  nonnegative floating-point inputs with repeated columns;
 \item
   \texttt{:frontier}, a dynamic programme over the open columns of
   sparse and banded matrices, linear in \(n\) for fixed bandwidth.
@@ -231,17 +253,15 @@ been tested on Apple (Metal) and NVIDIA (CUDA) GPUs.
 
 The cost-model constants were fitted on the development machine with a
 calibration script that ships with the package. The test suite has over
-22,000 tests run on Julia 1.10 and 1.13. They check results against the
-definition, against independent formulas and against BigFloat
-references, and they include allocation tests for the hot loops and
-type-stability checks with JET.
+24,000 tests run on Julia 1.10 and 1.13. They check results against the
+definition, independent formulas and BigFloat references, and include
+allocation and JET type-stability checks.
 
 \section{Performance}\label{performance}
 
-Unless stated otherwise, all timings below were taken on an Apple M1 (8
-CPU threads, 8-core GPU), with identical seeded inputs given to every
-package. They are reported in full, together with the scripts, on the
-documentation's Benchmarks page.
+Unless stated otherwise, timings were taken on an Apple M1 (8 CPU
+threads, 8-core GPU) with identical seeded inputs for every package;
+full tables and scripts are on the documentation's Benchmarks page.
 
 \begin{itemize}
 \tightlist
@@ -249,44 +269,44 @@ documentation's Benchmarks page.
   \textbf{Dense floating point, \(n = 28\).}
   \texttt{MatrixPermanents.jl} takes 0.18 s for Float64 and 0.48 s for
   ComplexF64 on 8 threads. The fastest other package, SUperman's OpenMP
-  mode, takes 0.32 s and 1.50 s. On one thread the times are 0.83 s and
-  2.31 s, against 1.25 s (\texttt{Permanents.jl}) and 4.71 s
-  (\texttt{exqalibur}).
+  mode, takes 0.32 s and 1.50 s.
 \item
   \textbf{Exact results.} A random 0/1 matrix with \(n = 28\) takes 0.28
   s, and the result is exact. A \(28 \times 28\) matrix with entries in
   \([-2^{62}, 2^{62}]\) takes 15.9 s on 8 CPU threads, 8.5 s on the M1
-  GPU and 3.4 s on an NVIDIA RTX 3080 Laptop GPU (in a different
-  machine). At \(n = 18\) the same kind of input takes 8.9 ms, against
-  40 s for SymPy, the only other package exact at that width.
+  GPU and 3.4 s on an NVIDIA RTX 3080 Laptop GPU. At \(n = 18\) the same
+  kind of input takes 8.9 ms, against 40 s for SymPy, the only other
+  package exact at that width.
 \item
   \textbf{Repeated rows.} For complex matrices with 8 distinct rows,
   \(n = 64\) takes 0.45 s. When every row appears twice, \(n = 32\)
   takes 0.30 s, against 2.9 s for piquasso with multiplicities and 9.7 s
-  for dense Glynn. In the 8-distinct-row case, piquasso's results from
-  \(n = 48\) differ from a 256-bit reference by a relative error of
-  order \(10^2\), while \texttt{MatrixPermanents.jl} agrees with the
-  reference to \(10^{-11}\).
+  for dense Glynn. With 8 distinct rows, piquasso's results from
+  \(n = 48\) have relative errors of order \(10^2\) against a 256-bit
+  reference; \texttt{MatrixPermanents.jl} agrees to \(10^{-11}\).
+\item
+  \textbf{Floating-point accuracy.} For the order-statistics matrices
+  with two classes of \(n/2\) repeated columns, the Glynn multiset
+  series has relative errors of \(10^{-10}\) at \(n = 40\) and
+  \(10^{20}\) at \(n = 200\), against a 256-bit reference.
+  \texttt{:multiset\_dp} stays below \(2 \cdot 10^{-13}\) up to
+  \(n = 400\), in 5 ms.
 \end{itemize}
 
 \section{Research impact statement}\label{research-impact-statement}
 
-The package targets three groups:
-
-\begin{itemize}
-\tightlist
-\item
-  researchers simulating linear optics and boson sampling, who need fast
-  complex permanents and benefit from the repeated-row method;
-\item
-  combinatorialists and graph theorists, who need exact counts;
-\item
-  developers of other permanent codes, who need exact, independently
-  checked reference values, including on GPUs.
-\end{itemize}
-
-The deterministic threading and the exactness policy make it suitable as
-a reference implementation for testing.
+The package targets researchers simulating linear optics, who need fast
+complex permanents with repeated rows; combinatorialists and
+statisticians, who need exact counts or accurate probabilities; and
+developers of other permanent codes, who need exact reference values.
+Its deterministic threading and exactness policy suit it to that last
+role. The documentation has four worked examples, also as Jupyter
+notebooks, each checked against published or closed-form results:
+photon-counting probabilities and the Hong--Ou--Mandel effect (Hong et
+al. 1987), Kekulé structures of benzenoids (Cyvin and Gutman 1988),
+domino tilings (Kasteleyn 1961; Temperley and Fisher 1961), and order
+statistics of non-identically distributed variables (Bapat and Beg
+1989).
 
 \section{AI usage disclosure}\label{ai-usage-disclosure}
 
@@ -301,6 +321,102 @@ checked against their DOIs.
 \section{Acknowledgements}\label{acknowledgements}
 
 The author has no external funding to declare.
+
+\section{Applications}\label{applications}
+
+The documentation contains four worked examples, also distributed as
+executed Jupyter notebooks in \texttt{examples/notebooks}. Each one
+checks its results against an independent source.
+
+\textbf{Boson sampling.} For \(n\) photons entering an interferometer
+\(U\) in the occupation pattern \(s\) and detected in \(t\), the
+probability is
+\(|\operatorname{per}(U_{T,S})|^2 / (\prod_k s_k!\,\prod_k t_k!)\)
+(Aaronson and Arkhipov 2013), and for distinguishable particles
+\(\operatorname{per}(|U_{T,S}|^2)/\prod_k t_k!\). The example reproduces
+the Hong--Ou--Mandel dip (Hong et al. 1987). It checks that a complete
+three-photon output distribution sums to one for both models, and that
+bosons bunch more often (0.59 against 0.32). It then computes
+probabilities at experimental sizes: 24 photons in 576 modes take 86 ms,
+and 32 photons entering two per mode take 0.7 s through the
+\texttt{:multiset} series (2 threads, Apple M1).
+
+\textbf{Kekulé structures.} The number of Kekulé structures of a
+benzenoid hydrocarbon is the number of perfect matchings of its carbon
+skeleton, the permanent of a sparse 0/1 biadjacency matrix (Cyvin and
+Gutman 1988). The textbook values from benzene (2) to coronene (20) are
+reproduced. So are MacMahon's formula for hexagon-shaped benzenoids, up
+to \(H(5,7,9)\) with 123 rings and a \(143\times 143\) matrix (35 ms),
+and the binomial counts of parallelogram benzenoids. \texttt{:auto}
+chooses the \texttt{:frontier} method, whose cost depends on the width
+of the molecule rather than its size.
+
+\textbf{Dimer coverings.} Domino tilings of an \(m\times n\) grid are
+perfect matchings of the grid graph. The permanents agree with the
+product formula for these counts (Kasteleyn 1961; Temperley and Fisher
+1961) up to a \(6\times 200\) strip, a \(600\times 600\) matrix with a
+141-digit permanent, computed in 57 ms. The entropy per site approaches
+\(G/\pi\) as the strip widens. Grids with holes, for which no product
+formula exists, are handled the same way.
+
+\textbf{Order statistics.} For independent, non-identically distributed
+\(X_1,\dots,X_n\) with distribution functions \(F_k\), Bapat and Beg
+(1989) write
+\(P(X_{(r)} \le x) = \sum_{i \ge r} \operatorname{per}(M_i)/(i!\,(n-i)!)\).
+Here \(M_i\) repeats the column \((F_k(x))_k\) \(i\) times and
+\((1-F_k(x))_k\) \(n-i\) times, and joint densities of several order
+statistics have the same form with more column classes. The example
+checks the i.i.d. binomial case exactly in rational arithmetic, and
+checks heterogeneous exponential lifetimes and a joint density against
+Monte Carlo. It also shows why the cancellation-free method matters.
+Each term equals the Poisson-binomial probability of exactly \(i\)
+events, which gives an independent reference evaluated in 256-bit
+arithmetic. The relative errors of the middle term (\(i = n/2\), entries
+rescaled to stay within \texttt{Float64} range) are:
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+\(n\)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+20
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+40
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+60
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+80
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+100
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+200
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+400
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{:multiset} (Glynn) & 1e-13 & 1e-10 & 8e-6 & 2e-2 & 5e1 & 4e20 &
+1e61 \\
+\texttt{:multiset\_dp} & 7e-15 & 2e-15 & 1e-14 & 9e-15 & 1e-14 & 2e-13 &
+2e-13 \\
+\end{longtable}
+}
+
+The alternating series has lost all accuracy by \(n = 100\), while the
+dynamic programme stays within a few hundred units in the last place.
+\texttt{permanent(M)} selects it automatically for nonnegative
+floating-point matrices with repeated columns.
 
 \section{Software and data
 availability}\label{software-and-data-availability}
@@ -341,6 +457,17 @@ Complexity of Linear Optics.''} \emph{Theory of Computing} 9 (4):
 Balasubramanian, K. 1980. {``Combinatorics and Diagonals of Matrices.''}
 PhD thesis, Indian Statistical Institute.
 
+\bibitem[\citeproctext]{ref-BapatBeg1989}
+Bapat, R. B., and M. I. Beg. 1989. {``Order Statistics for
+Nonidentically Distributed Variables and Permanents.''} \emph{Sankhy{ā}:
+The Indian Journal of Statistics, Series A} 51 (1): 79--93.
+\url{https://www.jstor.org/stable/25050725}.
+
+\bibitem[\citeproctext]{ref-Barvinok1996}
+Barvinok, Alexander I. 1996. {``Two Algorithmic Results for the
+Traveling Salesman Problem.''} \emph{Mathematics of Operations Research}
+21 (1): 65--84. \url{https://doi.org/10.1287/moor.21.1.65}.
+
 \bibitem[\citeproctext]{ref-BaxFranklin1996}
 Bax, Eric T., and Joel Franklin. 1996. {``A Finite-Difference Sieve to
 Count Paths and Cycles by Length.''} \emph{Information Processing
@@ -351,6 +478,11 @@ Letters} 60 (4): 171--76.
 Bezanson, Jeff, Alan Edelman, Stefan Karpinski, and Viral B. Shah. 2017.
 {``Julia: A Fresh Approach to Numerical Computing.''} \emph{SIAM Review}
 59 (1): 65--98. \url{https://doi.org/10.1137/141000671}.
+
+\bibitem[\citeproctext]{ref-CyvinGutman1988}
+Cyvin, Sven J., and Ivan Gutman. 1988. \emph{Kekul{é} Structures in
+Benzenoid Hydrocarbons}. Vol. 46. Lecture Notes in Chemistry. Springer.
+\url{https://doi.org/10.1007/978-3-662-00892-8}.
 
 \bibitem[\citeproctext]{ref-Elbek2026}
 Elbek, Deniz, Fatih Taşyaran, Bora Uçar, and Kamer Kaya. 2026.
@@ -369,6 +501,14 @@ Garner, Harvey L. 1959. {``The Residue Number System.''} \emph{IRE
 Transactions on Electronic Computers} EC-8 (2): 140--47.
 \url{https://doi.org/10.1109/TEC.1959.5219515}.
 
+\bibitem[\citeproctext]{ref-Glueck2008}
+Glueck, Deborah H., Anis Karimpour-Fard, Jan Mandel, Lawrence Hunter,
+and Keith E. Muller. 2008. {``Fast Computation by Block Permanents of
+Cumulative Distribution Functions of Order Statistics from Several
+Populations.''} \emph{Communications in Statistics -- Theory and
+Methods} 37 (18): 2815--24.
+\url{https://doi.org/10.1080/03610920802001896}.
+
 \bibitem[\citeproctext]{ref-Glynn2010}
 Glynn, David G. 2010. {``The Permanent of a Square Matrix.''}
 \emph{European Journal of Combinatorics} 31 (7): 1887--91.
@@ -385,6 +525,17 @@ Heurtel, Nicolas, Andreas Fyrillas, Grégoire de Gliniasty, et al. 2023.
 {``Perceval: A Software Platform for Discrete Variable Photonic Quantum
 Computing.''} \emph{Quantum} 7: 931.
 \url{https://doi.org/10.22331/q-2023-02-21-931}.
+
+\bibitem[\citeproctext]{ref-HongOuMandel1987}
+Hong, C. K., Z. Y. Ou, and L. Mandel. 1987. {``Measurement of
+Subpicosecond Time Intervals between Two Photons by Interference.''}
+\emph{Physical Review Letters} 59 (18): 2044--46.
+\url{https://doi.org/10.1103/PhysRevLett.59.2044}.
+
+\bibitem[\citeproctext]{ref-Kasteleyn1961}
+Kasteleyn, P. W. 1961. {``The Statistics of Dimers on a Lattice.''}
+\emph{Physica} 27 (12): 1209--25.
+\url{https://doi.org/10.1016/0031-8914(61)90063-5}.
 
 \bibitem[\citeproctext]{ref-Knuth2011}
 Knuth, Donald E. 2011. \emph{The Art of Computer Programming, Volume 4A:
@@ -428,6 +579,12 @@ Algorithms}. 2nd ed. Academic Press.
 Ryser, Herbert J. 1963. \emph{Combinatorial Mathematics}. Carus
 Mathematical Monographs 14. Mathematical Association of America.
 \url{https://doi.org/10.5948/UPO9781614440147}.
+
+\bibitem[\citeproctext]{ref-TemperleyFisher1961}
+Temperley, H. N. V., and Michael E. Fisher. 1961. {``Dimer Problem in
+Statistical Mechanics -- an Exact Result.''} \emph{Philosophical
+Magazine} 6 (68): 1061--63.
+\url{https://doi.org/10.1080/14786436108243366}.
 
 \bibitem[\citeproctext]{ref-Valiant1979}
 Valiant, L. G. 1979. {``The Complexity of Computing the Permanent.''}

@@ -90,8 +90,8 @@ permanent(BigInt, A)
 
 # ## References
 #
-# * P. W. Kasteleyn, *The statistics of dimers on a lattice: I. The number of dimer
-#   arrangements on a quadratic lattice*, Physica 27 (1961) 1209–1225,
+# * P. W. Kasteleyn, *The statistics of dimers on a lattice*, Physica 27 (1961)
+#   1209–1225,
 #   [doi:10.1016/0031-8914(61)90063-5](https://doi.org/10.1016/0031-8914(61)90063-5).
 # * H. N. V. Temperley and M. E. Fisher, *Dimer problem in statistical mechanics — an
 #   exact result*, Phil. Mag. 6 (1961) 1061–1063,
