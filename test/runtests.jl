@@ -13,9 +13,11 @@ function ref_perm(A::AbstractMatrix)
     m, n = size(A)
     m > n && return ref_perm(permutedims(A))
     m == 0 && return one(eltype(A))
+    n <= 127 || throw(ArgumentError("ref_perm tracks used columns in a UInt128 mask"))
+    bit(j) = UInt128(1) << j
     rec(i, used) = i > m ? one(eltype(A)) :
-        sum((A[i, j] * rec(i + 1, used | (1 << j)) for j in 1:n if used & (1 << j) == 0); init = zero(eltype(A)))
-    return rec(1, 0)
+        sum((A[i, j] * rec(i + 1, used | bit(j)) for j in 1:n if used & bit(j) == 0); init = zero(eltype(A)))
+    return rec(1, UInt128(0))
 end
 
 fibonacci(n) = (a = big(0); b = big(1); for _ in 1:n; a, b = b, a + b; end; a)
@@ -561,6 +563,24 @@ end
         @test abs(ref_perm(Complex{BigInt}.(Ac))) <= MP._magnitude_bound(Ac)
     end
     @test MP._magnitude_bound(ones(Int, 20, 20)) / factorial(20) < 1 + 1e-5   # CLL is tight on J
+end
+
+@testset "rarely used paths" begin
+    rng = MersenneTwister(11)
+    # :naive on more than 64 columns tracks used columns in a BitVector.
+    for (m, n) in ((2, 70), (3, 80))
+        A = rand(rng, -5:5, m, n)
+        @test permanent(BigInt, A; method = :naive) == ref_perm(big.(A))
+    end
+    # A bound beyond the prime table (2^126900) falls back to in-place GMP arithmetic;
+    # n = 14 gives several Gray-code blocks, each initialised from its first code.
+    # per(c·A) = cⁿ·per(A) is an exact reference.
+    A = rand(rng, -9:9, 14, 14)
+    c = big(2)^10000 + 1
+    ref = c^14 * permanent(BigInt, A)
+    for meth in (:glynn, :ryser), th in (false, true)
+        @test permanent(c .* big.(A); method = meth, threads = th) == ref
+    end
 end
 
 @testset "errors" begin
