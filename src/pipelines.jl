@@ -1,8 +1,8 @@
 # Element-type pipelines. Each takes a dense m×n matrix with 1 ≤ m ≤ n, picks a method,
 # runs it in a suitable computation type and converts the result to the result type R.
 
-const METHODS = (:auto, :naive, :ryser, :glynn, :dft, :multiset, :frontier)
-const STRUCTURED = (:multiset, :frontier)
+const METHODS = (:auto, :naive, :ryser, :glynn, :dft, :multiset, :multiset_dp, :frontier)
+const STRUCTURED = (:multiset, :multiset_dp, :frontier)
 
 # ------------------------------------------------------------------ cost model
 
@@ -178,6 +178,7 @@ function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool) wh
     m, n = size(Aw)
     alg === :naive && return _naive(Aw)
     alg === :multiset && return _run_multiset(Aw, threads)
+    alg === :multiset_dp && return _run_multiset_dp(Aw)
     alg === :frontier && return _run_frontier(Aw, threads)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(Aw)
@@ -321,14 +322,27 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T}) wher
             best, cost = alg, c
         end
     end
-    best, _ = _consider_structured(A, best, cost, _ -> 1.0, halving)
+    dense = cost
+    best, cost = _consider_structured(A, best, cost, _ -> 1.0, halving)
+    # Nonnegative real floating point with repeated columns or rows: the alternating
+    # series (dense or multiset) can cancel catastrophically, so the cancellation-free
+    # `:multiset_dp` is used whenever its states fit, even where the multiset series
+    # would be cheaper (it runs on all threads, the DP on one).
+    if dense > STRUCTURE_MIN_COST && eltype(A) <: AbstractFloat && _nonnegative(A)
+        c = _multiset_dp_cost(A)
+        c < Inf && (best === :multiset || c < cost) && (best = :multiset_dp)
+    end
     return best
 end
+
+# All entries ≥ 0 (false for NaN).
+_nonnegative(A::Matrix{<:Real}) = all(x -> x >= 0, A)
 
 function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool) where {T}
     m, n = size(A)
     alg === :naive && return _naive(A)
     alg === :multiset && return halving ? _run_multiset_glynn(A, threads) : _run_multiset(A, threads)
+    alg === :multiset_dp && return _run_multiset_dp(A)
     alg === :frontier && return _run_frontier(A, threads)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(A)

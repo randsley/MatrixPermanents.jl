@@ -250,6 +250,45 @@ If some column is unrepeated, its sign is fixed instead (halving the sum, factor
 ``2^{-(n-1)}``), as in Glynn's formula. The rectangular weight and ``1/(n-m)!`` carry
 over from rectangular Glynn. The relative error for ``J_{25}`` is then 4e-13.
 
+### Repeated columns, cancellation-free: `:multiset_dp`
+
+The Glynn form is still an alternating sum. For nonnegative matrices whose permanent is
+much smaller than the products of their row sums, it loses about
+``\log_{10}(\sum|\text{terms}| / \operatorname{per}(A))`` digits. With many repeated columns this
+can exceed all sixteen (see [Floating point](@ref)). `:multiset_dp` avoids subtraction
+altogether. An injective map from rows to columns is fixed by the class ``\kappa(i)`` of
+each row's column, together with a choice of distinct columns within each class. If
+``t_k`` rows go to class ``k``, there are ``\mu_k!/(\mu_k-t_k)!`` such choices. Processing
+the rows in order and counting the used columns per class gives
+
+```math
+f_0(0) = 1, \qquad
+f_r(t) = \sum_{k:\,t_k\ge 1} (\mu_k - t_k + 1)\, c_{k,r}\, f_{r-1}(t - e_k),
+\qquad
+\operatorname{per}(A) = \sum_{\sum_k t_k = m} f_m(t),
+```
+
+over ``0 \le t_k \le \min(\mu_k, m)``. For a square matrix the only final state is
+``t = \mu``. The factor ``\mu_k - t_k + 1`` counts the columns of class ``k`` still free
+for row ``r``. For a nonnegative matrix every quantity is a sum of nonnegative products,
+so in floating point each ``f`` carries a relative error of order ``(m+K)\,\varepsilon``,
+however small the permanent is relative to the individual terms.
+
+The states are stored in one array, in mixed radix, and filled in a single pass in index
+order. ``t - e_k`` always precedes ``t``, and the layer ``\sum_k t_k`` selects the row.
+There are ``\prod_k(\min(\mu_k,m)+1)`` states, each costing about ``K`` multiply-adds:
+fewer operations than the multiset series, which multiplies ``m`` row sums per term.
+The memory, however, is one value per state, and the pass runs on one thread. Repeated rows of a
+square matrix again go through ``A^{\mathsf T}``.
+
+The method uses only ring operations, so it is exact for integer, rational and
+Gaussian-integer inputs too. `:auto` chooses it only where its accuracy matters: real
+floating-point matrices with nonnegative entries, repeated columns or rows, and at most
+`MULTISET_DP_AUTO_STATES` states. Counting assignments per class is the idea behind
+polynomial-time permanents of matrices with few distinct columns, and more generally of
+bounded rank [Barvinok1996](@cite). For order statistics from two or more populations,
+[Glueck2008](@citet) sum the same nonnegative terms explicitly.
+
 ### Sparse and banded matrices: `:frontier`
 
 Expand the permanent one row at a time, in some row order. After ``t`` rows the partial
@@ -338,6 +377,27 @@ accumulated in `Float64`. For real IEEE types, the fused update/product loop is
 vectorised with `@simd`. Complex and integer element types run four independent partial
 products, to keep the multiplier pipeline full.
 
+**Accuracy.** Ryser's and Glynn's formulas are alternating sums. Their rounding error is
+about ``\varepsilon`` times the sum of the absolute values of the terms, not ``\varepsilon``
+times the permanent. For random signed matrices the two are comparable and the
+results are accurate (Glynn within 5e-14 relative for random integer matrices up to
+``n = 26``, checked against the exact permanent). For nonnegative
+matrices whose permanent is far below the products of their row sums, the cancellation
+can be severe. For example, the matrices of the Bapat–Beg formula for order statistics
+[BapatBeg1989](@cite) have two classes of ``n/2`` repeated columns. The relative error of the
+Glynn multiset series against a 256-bit reference is:
+
+| ``n`` | 20 | 40 | 60 | 80 | 100 | 200 |
+|:--|:--|:--|:--|:--|:--|:--|
+| Glynn multiset series | 1e-13 | 1e-10 | 8e-6 | 2e-2 | 5e1 | 4e20 |
+| `:multiset_dp` | 7e-15 | 2e-15 | 1e-14 | 9e-15 | 1e-14 | 2e-13 |
+
+`:auto` therefore uses the cancellation-free `:multiset_dp` for nonnegative real
+floating-point matrices with repeated columns or rows (when its states fit). Nonnegative
+matrices without repetitions stay on dense Glynn. If they are large and very unevenly
+scaled, compare against `BigFloat` (e.g. `permanent(big.(A))` under a larger
+`setprecision`), or use exact rationals.
+
 ## Threads and determinism
 
 The ``2^b`` Gray-code indices are cut into ``2^{\min(9,\max(0,\,b-12))}`` contiguous
@@ -365,6 +425,9 @@ series and `:multiset`), or `BIGINT_COST` beyond the prime table. When the best 
 repeated class in each multiplied term) and `:frontier` (`FRONTIER_SETUP_COST` per
 entry plus `FRONTIER_COST` per estimated state transition, scaled by
 `FRONTIER_INT128_COST`/`FRONTIER_BIGINT_COST` for wide accumulators) are also costed.
+For nonnegative real floating point with repeated columns or rows, `:multiset_dp`
+(`MULTISET_DP_COST` per state and class) replaces `:multiset` for accuracy whenever
+it has at most `MULTISET_DP_AUTO_STATES` states.
 Before any of this, `:auto` splits the matrix into its connected components. The constants live in `src/thresholds.jl`. They were
 calibrated on an Apple M1 with `benchmark/calibrate.jl`, which times every method across
 sizes and element types and prints the fitted constants. To re-tune on another machine:

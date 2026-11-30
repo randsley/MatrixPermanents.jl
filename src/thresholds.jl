@@ -60,6 +60,15 @@ const FRONTIER_SETUP_COST = 250.0
 const FRONTIER_INT128_COST = 1.5
 const FRONTIER_BIGINT_COST = 10.0
 
+# `:multiset_dp` (cancellation-free DP over the used-column counts per class) costs
+# MULTISET_DP_COST units per state and class (measured 1.0–1.5 ns on the M1, against
+# about 0.09 ns per Gray unit, on 24…40-column matrices with 4–8 classes). It stores one value per state: `:auto`
+# considers it only up to MULTISET_DP_AUTO_STATES states (32 MiB of Float64), and an
+# explicit `method = :multiset_dp` is refused beyond MULTISET_DP_MAX_STATES.
+const MULTISET_DP_COST = 11.0
+const MULTISET_DP_AUTO_STATES = 1 << 22
+const MULTISET_DP_MAX_STATES = 1 << 28
+
 # With an accelerator backend, connected components with at most BACKEND_CPU_MAX_N
 # columns are computed on the CPU: their 2^(n-1) ≤ 2^15 terms take well under a
 # millisecond there, less than one device launch.

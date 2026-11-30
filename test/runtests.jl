@@ -6,7 +6,7 @@ using Aqua
 using JET
 
 const MP = MatrixPermanents
-const METHODS = (:naive, :ryser, :glynn, :multiset, :frontier, :auto)
+const METHODS = (:naive, :ryser, :glynn, :multiset, :multiset_dp, :frontier, :auto)
 
 # Independent reference: sum over injective maps by plain recursion, in BigInt/BigFloat.
 function ref_perm(A::AbstractMatrix)
@@ -202,7 +202,7 @@ end
             m == n && rand(rng, Bool) && (A = permutedims(A))   # or repeated rows
             rand(rng, Bool) && (A .*= rand(rng, 0:1, m, n))     # sparsity
             r = ref_perm(big.(A))
-            for meth in (:multiset, :frontier, :auto)
+            for meth in (:multiset, :multiset_dp, :frontier, :auto)
                 @test permanent(BigInt, A; method = meth) == r
                 @test permanent(Complex.(A, A); method = meth) == r * (1 + im)^m
                 @test permanent(A .// 3; method = meth) == r // 3^m
@@ -251,6 +251,55 @@ end
         @test permanent(F; method = :multiset) ≈ permanent(F; method = :glynn) rtol = 1e-10
         @test permanent(F; method = :multiset, threads = true) === permanent(F; method = :multiset, threads = false)
         @test MP._select_field(:auto, F, true, Float64) === :multiset
+    end
+    @testset "repeated columns without cancellation (:multiset_dp)" begin
+        rng = Xoshiro(41)
+        # Exact in every ring tier: wrapping Int64, BigInt beyond 128 bits, rationals,
+        # Gaussian integers; square, rectangular and repeated rows.
+        @test permanent(BigInt, ones(Int, 60, 60); method = :multiset_dp) == factorial(big(60))
+        A = rand(rng, -3:3, 8, 4)[:, [1, 1, 2, 3, 3, 3, 4, 4]]
+        @test permanent(A; method = :multiset_dp) == permanent(A; method = :naive)
+        @test permanent(permutedims(A); method = :multiset_dp) == permanent(A; method = :naive)
+        R = rand(rng, -3:3, 5, 3)[:, [1, 2, 2, 3, 3, 3, 1, 2, 3]]
+        @test permanent(R; method = :multiset_dp) == permanent(R; method = :naive)
+        @test permanent(permutedims(R); method = :multiset_dp) == permanent(R; method = :naive)
+        W = big(2)^70 .* rand(rng, 1:9, 12, 3)[:, repeat(1:3, inner = 4)]
+        @test permanent(W; method = :multiset_dp) == permanent(W; method = :ryser)
+        @test permanent(A .// 5; method = :multiset_dp) == permanent(A; method = :naive) // 5^8
+        G = complex.(A, rand(rng, -2:2, 8, 8)[:, [1, 1, 2, 3, 3, 3, 4, 4]])
+        @test permanent(G; method = :multiset_dp) == permanent(G; method = :naive)
+        @test permanent(zeros(Int, 3, 0); method = :multiset_dp) == 1
+        # Floating point: the Bapat–Beg matrices of order statistics (two classes of n/2
+        # columns F and 1 - F, entries scaled by c so that per = P(exactly n/2 of n
+        # events)). The alternating series lose every digit here; the DP keeps ~1e-14.
+        # Reference: the Poisson-binomial recursion in BigFloat.
+        for n in (40, 100, 200)
+            p = [1 - exp(-l * 0.6) for l in range(0.5, 3.0; length = n)]
+            i = n ÷ 2
+            q = zeros(BigFloat, n + 1); q[1] = 1
+            for pk in big.(p), j in n:-1:0
+                q[j + 1] = q[j + 1] * (1 - pk) + (j > 0 ? q[j] * pk : 0)
+            end
+            c = exp(-(sum(log, 1:i) + sum(log, 1:(n - i))) / n)
+            M = c .* hcat(repeat(p, 1, i), repeat(1 .- p, 1, n - i))
+            @test MP._select_field(:auto, M, true, Float64) === :multiset_dp
+            @test permanent(M) ≈ q[i + 1] rtol = 1e-12
+            @test permanent(M; method = :multiset_dp) === permanent(M)
+            @test permanent(Float32.(M)) ≈ Float32(q[i + 1]) rtol = 1e-5
+            if n == 40                         # BigFloat, unscaled: per = i!(n-i)!·P
+                Mb = hcat(repeat(big.(p), 1, i), repeat(1 .- big.(p), 1, n - i))
+                @test permanent(Mb; method = :multiset_dp) ≈
+                      q[i + 1] * factorial(big(i)) * factorial(big(n - i)) rtol = 1e-60
+            end
+        end
+        # :auto keeps the multiset series for signed matrices and dense Glynn without
+        # repeats, and declines the DP beyond MULTISET_DP_AUTO_STATES states.
+        @test MP._select_field(:auto, randn(rng, 30, 6)[:, repeat(1:6, inner = 5)], true, Float64) === :multiset
+        @test MP._select_field(:auto, rand(rng, 24, 24), true, Float64) === :glynn
+        @test MP._multiset_dp_cost(rand(rng, 44, 22)[:, repeat(1:22, inner = 2)]) == Inf
+        @test MP._select_field(:auto, fill(NaN, 24, 24), true, Float64) !== :multiset_dp
+        # Explicit limit (states counted before allocation).
+        @test_throws ArgumentError permanent(rand(rng, 60, 30)[:, repeat(1:30, inner = 2)]; method = :multiset_dp)
     end
     @testset "banded and sparse (:frontier)" begin
         # Tridiagonal all-ones: per = F_{n+1}.
@@ -348,6 +397,7 @@ end
     @testset "limits" begin
         @test_throws ArgumentError permanent(randn(70, 70); method = :frontier)
         @test_throws ArgumentError permanent(randn(70, 70); method = :multiset)
+        @test_throws ArgumentError permanent(randn(70, 70); method = :multiset_dp)
     end
 end
 

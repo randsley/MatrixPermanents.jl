@@ -24,6 +24,7 @@ entries of `A` to `T` first, e.g. `permanent(BigInt, A)`.
 | `:glynn` | Glynn (2010) / Balasubramanian–Bax–Franklin–Glynn, Gray-code order | ``2^{n-1}`` | exact ``x/2``, or integers |
 | `:dft`   | Fonollosa (2026) discrete-Fourier formula, modulo primes ``p \\equiv 1 \\pmod{2^n}`` | ``2^n`` | exact inputs (cross-check) |
 | `:multiset` | Ryser/Glynn over classes of repeated columns (or rows) | ``\\prod_k (\\mu_k+1)`` | ring operations only |
+| `:multiset_dp` | row expansion over used-column counts per class; no cancellation | ``K\\prod_k (\\min(\\mu_k,m)+1)`` | ring operations only |
 | `:frontier` | row expansion memoised on the used open columns (sparse, banded) | ``\\lesssim m\\,2^{f}`` | ring operations only |
 | `:auto`  | block decomposition, then the cheapest method by a calibrated cost model | | |
 
@@ -83,6 +84,14 @@ Ryser (they use only ring operations):
   changes per step, O(m) work). Floating point uses the analogous Glynn form, which is
   far more accurate. Repeated rows of a square matrix are handled through ``A^{\\mathsf T}``.
   For example `permanent(BigInt, ones(Int, 60, 60))` takes 61 terms.
+* **Repeated columns, no cancellation** (`:multiset_dp`). The rows are expanded one at a
+  time, keeping the number ``t_k`` of used columns of each class:
+  ``f_r(t) = \\sum_k (\\mu_k - t_k + 1)\\, c_{k,r}\\, f_{r-1}(t - e_k)``. For a nonnegative
+  matrix this adds only nonnegative terms, so the floating-point result has a relative
+  error of order ``(m + K)\\,\\varepsilon`` even where the alternating series above lose
+  every digit. It stores one value per state, ``\\prod_k(\\min(\\mu_k,m)+1)`` in all
+  (at most ``2^{28}``), and runs on one thread. `:auto` uses it for nonnegative real
+  floating-point matrices with repeated columns or rows (up to ``2^{22}`` states).
 * **Sparse and banded matrices** (`:frontier`). Rows are expanded one at a time, and the
   partial sums are indexed by the set of used columns that still occur in later rows
   (the *frontier*, at most 64 columns). For bandwidth ``w`` the frontier has at most
@@ -126,7 +135,11 @@ primes below ``2^{31}``).
   integer permanent is computed exactly, and the result is divided back. The result is a
   `Rational` of the input's integer type. An `OverflowError` is thrown if it does not fit.
 * **Floating point** (`Float16/32/64`, `BigFloat` and complex versions). The result type
-  is the input type. `Float16`/`Float32` are accumulated in `Float64`.
+  is the input type. `Float16`/`Float32` are accumulated in `Float64`. Ryser and Glynn
+  are alternating sums whose rounding error scales with the sum of the absolute values
+  of their terms. This is small for random signed matrices, but it can exceed the
+  permanent of a large nonnegative matrix with repeated columns, the case `:auto`
+  sends to `:multiset_dp`.
 * **Other `Number` types** use only `+`, `-`, `*`, `zero` and `one` (Ryser, naive), so
   any commutative ring works. Glynn is available when
   `MatrixPermanents.exact_halving(T)` is true.
@@ -199,6 +212,12 @@ true
   multiset-sum problem*, arXiv:2607.08366 (2026).
 * D. E. Knuth, *The Art of Computer Programming*, vol. 4A, Addison-Wesley (2011),
   §7.2.1.1, Algorithm H (loopless reflected mixed-radix Gray code).
+* A. I. Barvinok, *Two algorithmic results for the traveling salesman problem*, Math.
+  Oper. Res. 21 (1996) 65–84 (permanents of matrices with few distinct columns, or of
+  bounded rank).
+* D. H. Glueck, A. Karimpour-Fard, J. Mandel, L. Hunter and K. E. Muller, *Fast
+  computation by block permanents of cumulative distribution functions of order
+  statistics from several populations*, Commun. Stat. Theory Methods 37 (2008) 2815–2824.
 * P. H. Lundow and K. Markström, *Efficient computation of permanents, with
   applications to Boson sampling and random matrices*, arXiv:1904.06229 (banded and
   sparse matrices).

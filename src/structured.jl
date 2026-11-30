@@ -316,6 +316,115 @@ function _run_multiset_glynn(A::Matrix{T}, threads::Bool) where {T}
     return m == n ? S : S / _factorial_in(T, n - m)
 end
 
+# ------------------------------------------- repeated columns, dynamic programme
+#
+# A cancellation-free alternative to the multiset series. With the columns grouped into
+# K classes c_1, …, c_K of multiplicities μ_k, an injective map from rows to columns is
+# determined by the class κ(i) of each row's column and, given κ, by the choice of
+# distinct columns within each class: Π_k μ_k!/(μ_k - t_k)! choices when t_k rows go to
+# class k. Processing the rows in order and counting the used columns per class,
+#
+#     f_0(0) = 1,   f_r(t) = Σ_{k : t_k ≥ 1} (μ_k - t_k + 1) c_{k,r} f_{r-1}(t - e_k),
+#
+# for 0 ≤ t_k ≤ min(μ_k, m) with Σ t_k = r, and per(A) = Σ_{Σ t = m} f_m(t). (For m = n
+# the only final state is t = μ.) The factor μ_k - t_k + 1 counts the columns of class k
+# still free for row r. Every term is a product of entries and positive integers, so for
+# a nonnegative matrix the recursion adds only nonnegative numbers: there is no
+# cancellation, and in floating point each f is computed with a relative error of order
+# (m + K)·eps, whatever the size of the permanent relative to its terms. The alternating
+# Ryser and Glynn sums (dense or multiset) instead lose about log10(Σ|terms| / |per|)
+# digits, which for nonnegative matrices with many repeated columns can exceed all 16.
+#
+# The states are stored in one array, indexed in mixed radix with digit k in 0:min(μ_k, m).
+# Since t - e_k has a smaller index than t, a single pass in index order meets every
+# predecessor first, and the layer r = Σ t of each state selects the row it uses.
+# The cost is about K operations per state and the memory one value per state,
+# Π_k (min(μ_k, m) + 1) in all; it runs on one thread. Repeated rows of a square matrix
+# are handled through Aᵀ, as for `:multiset`.
+#
+# Counting by class is the classical observation that a matrix with a fixed number of
+# distinct columns has a permanent computable in polynomial time (Barvinok 1996); for
+# order statistics, Glueck et al. (2008) sum the same nonnegative terms explicitly.
+
+# Number of states, as a Float64 (only compared against limits).
+_multiset_dp_states(μ::Vector{Int}, m::Int) = prod(Float64(min(x, m) + 1) for x in μ; init = 1.0)
+
+# Orientation used by `:multiset_dp`: Aᵀ for a square matrix if it has fewer states.
+function _multiset_dp_orient(A::Matrix)
+    m, n = size(A)
+    _, μ = _column_classes(A)
+    m == n || return A, μ
+    At = permutedims(A)
+    _, μt = _column_classes(At)
+    return _multiset_dp_states(μt, m) < _multiset_dp_states(μ, m) ? (At, μt) : (A, μ)
+end
+
+function _check_multiset_dp_states(S::Float64)
+    if S > MULTISET_DP_MAX_STATES
+        throw(ArgumentError("method = :multiset_dp keeps one value per state, " *
+                            "Π_k (min(μ_k, m) + 1) = $(S) states for this matrix, more than " *
+                            "the limit of $(MULTISET_DP_MAX_STATES); use :multiset or :glynn"))
+    end
+    return nothing
+end
+
+# Cost for `:auto` (floating point): Inf without repeated columns or rows (dense
+# methods are used then) or beyond MULTISET_DP_AUTO_STATES states.
+function _multiset_dp_cost(A::Matrix)
+    B, μ = _multiset_dp_orient(A)
+    m = size(B, 1)
+    (isempty(μ) || maximum(μ) == 1) && return Inf
+    S = _multiset_dp_states(μ, m)
+    S > MULTISET_DP_AUTO_STATES && return Inf
+    return GRAY_SETUP_COST + S * (length(μ) + 1) * MULTISET_DP_COST
+end
+
+function _run_multiset_dp(A::Matrix{T}) where {T}
+    B, _ = _multiset_dp_orient(A)
+    return _multiset_dp(B)
+end
+
+function _multiset_dp(A::Matrix{T}) where {T}
+    m, n = size(A)
+    C, μ = _column_classes(A)
+    K = length(μ)
+    _check_multiset_dp_states(_multiset_dp_states(μ, m))
+    radix = [min(x, m) + 1 for x in μ]
+    stride = Vector{Int}(undef, K)
+    N = 1
+    for k in 1:K
+        stride[k] = N
+        N *= radix[k]
+    end
+    # free[k][t] = μ_k - t + 1: columns of class k still free when the t-th is taken.
+    free = [T[_ring_int(T, x - t + 1) for t in 1:(radix[k] - 1)] for (k, x) in enumerate(μ)]
+    f = Vector{T}(undef, N)
+    f[1] = one(T)
+    t = zeros(Int, K)
+    layer = 0
+    total = zero(T)
+    @inbounds for idx in 2:N
+        k = 1                                  # odometer step to the next mixed-radix index
+        while t[k] == radix[k] - 1
+            layer -= t[k]
+            t[k] = 0
+            k += 1
+        end
+        t[k] += 1
+        layer += 1
+        layer > m && continue                  # never read: its successors are deeper still
+        acc = zero(T)
+        for j in 1:K
+            tj = t[j]
+            tj == 0 && continue
+            acc += free[j][tj] * C[layer, j] * f[idx - stride[j]]
+        end
+        f[idx] = acc
+        layer == m && (total += acc)
+    end
+    return m == 0 ? one(T) : total
+end
+
 # --------------------------------------------- multiset series on an accelerator
 #
 # The Ryser form of the multiset series is division-free, so it runs in the residue
