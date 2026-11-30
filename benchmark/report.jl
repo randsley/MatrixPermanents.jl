@@ -49,13 +49,15 @@ end
 
 rows = vcat(load_rows(joinpath(RES, "julia.csv")), load_rows(joinpath(RES, "python.csv")),
             load_rows(joinpath(RES, "python_piquasso.csv")), load_rows(joinpath(RES, "r.csv")),
-            load_rows(joinpath(RES, "superman.csv")), load_rows(joinpath(RES, "gpu.csv")))
+            load_rows(joinpath(RES, "superman.csv")), load_rows(joinpath(RES, "gpu.csv")),
+            load_rows(joinpath(RES, "cuda.csv")))
 reprows = load_rows(joinpath(RES, "repeated.csv"))
 isempty(rows) && error("no results found in $RES; run benchmark/run_all.sh first")
 jinfo = load_info(joinpath(RES, "machine_julia.toml"))
 pinfo = load_info(joinpath(RES, "machine_python.toml"))
 sinfo = load_info(joinpath(RES, "machine_superman.toml"))
 ginfo = load_info(joinpath(RES, "machine_gpu.toml"))
+cinfo = load_info(joinpath(RES, "machine_cuda.toml"))
 qinfo = load_info(joinpath(RES, "machine_python_piquasso.toml"))
 rinfo = load_info(joinpath(RES, "machine_r.toml"))
 nthreads = maximum(r.threads for r in rows)
@@ -66,6 +68,7 @@ columns = [
     ("MatrixPermanents ($nthreads threads)", "MatrixPermanents", "permanent", nthreads),
     ("MatrixPermanents (1 thread)", "MatrixPermanents", "permanent", 1),
     ("MatrixPermanents (Metal GPU)", "MatrixPermanents", "metal", 0),
+    ("MatrixPermanents (CUDA GPU)", "MatrixPermanents", "cuda", 0),
     ("Permanents.jl ryser", "Permanents.jl", "ryser", 1),
     ("Permanents.jl fast_glynn_perm", "Permanents.jl", "fast_glynn_perm", 1),
     ("thewalrus perm (bbfg)", "thewalrus", "perm(bbfg)", 1),
@@ -241,6 +244,9 @@ function write_report(io; docs::Bool)
     haskey(rinfo, "expperm") && println(io, "| expperm (CRAN) | ", rinfo["expperm"], " |")
     haskey(ginfo, "gpu") &&
         println(io, "| GPU (Metal) | ", ginfo["gpu"], ", Metal.jl ", get(ginfo, "metal_jl", "?"), " |")
+    haskey(cinfo, "gpu") &&
+        println(io, "| GPU (CUDA) | ", cinfo["gpu"], ", CUDA.jl ", get(cinfo, "cuda_jl", "?"),
+                " (different machine: ", get(cinfo, "cpu", "?"), ", ", get(cinfo, "os", "?"), ") |")
     haskey(sinfo, "superman_commit") &&
         println(io, "| SUperman | commit `", sinfo["superman_commit"], "`, built with ", sinfo["superman_compiler"], " |")
     println(io)

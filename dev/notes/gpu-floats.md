@@ -47,7 +47,13 @@ whose GPU does have it. The likely target is an NVIDIA GPU under Windows with CU
 5. **Tests.** Add the float cases to the "accelerator backend
    (KernelAbstractions.CPU)" testset. The CPU backend supports `Float64`, so CI covers
    the kernel logic without a GPU. Real-GPU tests stay manual, as with Metal.
-6. **Benchmark.** Copy `benchmark/gpu/run_metal.jl` to `run_cuda.jl`: `using CUDA`,
+0. **First run (2026-11-30: scripts ready, not yet run on CUDA).** On the Windows
+   machine, before any float work, check the existing exact GPU path:
+   `julia --project=benchmark/cuda -e 'using Pkg; Pkg.instantiate()'`, then
+   `julia --project=benchmark/cuda benchmark/cuda/check_cuda.jl` (14 cases against the
+   CPU; prints PASS/FAIL) and `julia --project=benchmark/cuda benchmark/cuda/run_cuda.jl`
+   (writes results/cuda.csv; the report shows a "MatrixPermanents (CUDA GPU)" column).
+6. **Benchmark.** `benchmark/cuda/run_cuda.jl` exists (exact kinds): `using CUDA`,
    `backend = CUDABackend()`, and add `Float64`/`ComplexF64` to the kinds run. Add a
    "MatrixPermanents (CUDA GPU)" column in `benchmark/report.jl`. While on the Windows
    machine, also run the exact kinds there (the modular kernel should work on CUDA

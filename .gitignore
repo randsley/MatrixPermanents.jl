@@ -13,3 +13,4 @@
 /benchmark/external/
 .DS_Store
 /benchmark/gpu/Manifest*.toml
+/benchmark/cuda/Manifest*.toml
