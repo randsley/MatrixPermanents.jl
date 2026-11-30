@@ -1,4 +1,4 @@
-# Turn benchmark/results/{julia,python,superman,gpu}.csv into
+# Turn benchmark/results/{julia,python,python_piquasso,r,superman,gpu,repeated}.csv into
 #   benchmark/results/RESULTS.md                   (tables + machine specs)
 #   benchmark/results/benchmarks-{light,dark}.png  (plots)
 #   docs/src/benchmarks.md, docs/src/assets/benchmarks-{light,dark}.png
@@ -48,13 +48,18 @@ function load_info(path)
 end
 
 rows = vcat(load_rows(joinpath(RES, "julia.csv")), load_rows(joinpath(RES, "python.csv")),
+            load_rows(joinpath(RES, "python_piquasso.csv")), load_rows(joinpath(RES, "r.csv")),
             load_rows(joinpath(RES, "superman.csv")), load_rows(joinpath(RES, "gpu.csv")))
+reprows = load_rows(joinpath(RES, "repeated.csv"))
 isempty(rows) && error("no results found in $RES; run benchmark/run_all.sh first")
 jinfo = load_info(joinpath(RES, "machine_julia.toml"))
 pinfo = load_info(joinpath(RES, "machine_python.toml"))
 sinfo = load_info(joinpath(RES, "machine_superman.toml"))
 ginfo = load_info(joinpath(RES, "machine_gpu.toml"))
+qinfo = load_info(joinpath(RES, "machine_python_piquasso.toml"))
+rinfo = load_info(joinpath(RES, "machine_r.toml"))
 nthreads = maximum(r.threads for r in rows)
+xqthreads = maximum((r.threads for r in rows if r.impl == "exqalibur"); init = 1)
 
 # Columns: (label, impl, function, threads). The order is fixed and also fixes plot colours.
 columns = [
@@ -68,8 +73,13 @@ columns = [
     ("qc-permanent opt", "qc-permanent", "opt", 1),
     ("qc-permanent glynn", "qc-permanent", "glynn", 1),
     ("qc-permanent ryser", "qc-permanent", "ryser", 1),
+    ("exqalibur ($xqthreads threads)", "exqalibur", "permanent", xqthreads),
+    ("exqalibur (1 thread)", "exqalibur", "permanent", 1),
+    ("piquasso", "piquasso", "permanent", 1),
     ("SUperman cpu ($nthreads threads)", "SUperman", "cpu", nthreads),
     ("SUperman cpu (1 thread)", "SUperman", "cpu", 1),
+    ("SymPy Matrix.per", "sympy", "Matrix.per", 1),
+    ("R expperm ryser †", "expperm", "ryser", 1),
 ]
 filter!(c -> any(r -> (r.impl, r.fn, r.threads) == c[2:4], rows), columns)
 
@@ -143,6 +153,54 @@ end
 
 label(r::Row) = r.impl * " " * r.fn * (r.threads > 1 ? " ($(r.threads) threads)" : "")
 
+# ------------------------------------------------------------------ repeated rows
+
+const REP_TITLE = Dict("rows8" => "8 distinct rows, each repeated n/8 times",
+                       "mu2" => "every row repeated twice (n/2 distinct rows)")
+
+function repeated_section(cite)
+    isempty(reprows) && return ""
+    io = IOBuffer()
+    println(io, """
+        ## Repeated rows
+
+        Complex Gaussian matrices whose rows take only t distinct values, the shape of
+        boson-sampling amplitudes with several photons in one mode. MatrixPermanents'
+        `:multiset` series sums over the multiplicities, ∏(μₖ + 1) terms instead of
+        2ⁿ⁻¹ (see [Algorithms](algorithms.md)); `:auto` should choose it on its own.
+        piquasso implements the same idea in Glynn form
+        $(cite("Morse2024", "(Morse et al., 2024)")) and is given the t distinct rows and their
+        multiplicities directly, built outside the timing; MatrixPermanents is given the
+        full n×n matrix, and detecting the repetitions is part of its time. Dense Glynn
+        and piquasso with unit multiplicities show what the structure saves. The
+        reference is MatrixPermanents' `:multiset` result
+        (`benchmark/python/run_repeated.jl`). Where piquasso is marked `✗`, it was
+        checked separately against a 256-bit `BigFloat` evaluation: for 8 rows × 6 at
+        n = 48, piquasso's relative error is 2.8 × 10², and MatrixPermanents' `Float64`
+        result agrees with the reference to 1 × 10⁻¹¹. The cause inside piquasso was not
+        investigated.
+        """)
+    impls = unique((r.impl, r.fn, r.threads) for r in reprows)
+    lbl((i, f, t)) = (i == "piquasso" ? "piquasso " * replace(f, "permanent " => "") : "MatrixPermanents `$f`") *
+                     (t > 1 ? " ($t threads)" : " (1 thread)")
+    for name in ("rows8", "mu2")
+        sub = [r for r in reprows if r.eltype == name]
+        isempty(sub) && continue
+        println(io, "### ", REP_TITLE[name], "\n")
+        println(io, "| n | ", join(lbl.(impls), " | "), " |")
+        println(io, "|---:|", repeat("---:|", length(impls)))
+        for n in sort!(unique(r.n for r in sub))
+            cells = [let i = findfirst(r -> r.n == n && (r.impl, r.fn, r.threads) == c, sub)
+                         i === nothing ? "" : cell(sub[i])
+                     end for c in impls]
+            all(c -> c in ("", "—"), cells) && continue
+            println(io, "| ", n, " | ", join(cells, " | "), " |")
+        end
+        println(io)
+    end
+    return String(take!(io))
+end
+
 function write_report(io; docs::Bool)
     # Citations: DocumenterCitations links on the docs page, plain text in RESULTS.md.
     cite(key, plain) = docs ? "[$key](@cite)" : plain
@@ -158,8 +216,11 @@ function write_report(io; docs::Bool)
         approximation of an exact integer permanent; `error` = threw (for example
         `InexactError`); `n/a` = element type not supported; `—` = skipped because the
         predicted time exceeded the $(get(ENV, "BENCH_MAX_SECONDS", "120")) s budget.
-        Permanents.jl, thewalrus $(cite("Gupt2019", "(Gupt, Izaac & Quesada, *JOSS* 4, 1705, 2019)")) and qc-permanent are single-threaded; SUperman (OpenMP) and
-        MatrixPermanents are measured on 1 thread and on all threads. For integer inputs,
+        Permanents.jl, thewalrus $(cite("Gupt2019", "(Gupt, Izaac & Quesada, *JOSS* 4, 1705, 2019)")), qc-permanent,
+        piquasso $(cite("Kolarovszki2025", "(Kolarovszki et al., *Quantum* 9, 1708, 2025)")), SymPy and R's expperm
+        are single-threaded; exqalibur (the compiled core of Perceval $(cite("Heurtel2023", "(Heurtel et al., *Quantum* 7, 931, 2023)"))),
+        SUperman (OpenMP) and MatrixPermanents are measured on 1 thread and on all threads.
+        `†` marks expperm, which does extra work per term (see the R section). For integer inputs,
         MatrixPermanents is called as `permanent(BigInt, A)`. `permanent(A)` would return
         an `Int` and raise `OverflowError` once the exact permanent exceeds `typemax(Int)`.
         """)
@@ -171,9 +232,13 @@ function write_report(io; docs::Bool)
         haskey(jinfo, k) && println(io, "| ", lbl, " | ", jinfo[k], " |")
     end
     for (k, lbl) in (("python", "Python"), ("numpy", "NumPy"), ("numba", "Numba"),
-                     ("thewalrus", "thewalrus"), ("qc-permanent", "qc-permanent"))
+                     ("thewalrus", "thewalrus"), ("qc-permanent", "qc-permanent"),
+                     ("exqalibur", "exqalibur"), ("sympy", "SymPy"))
         haskey(pinfo, k) && println(io, "| ", lbl, " | ", first(split(pinfo[k], ' ')), " |")
     end
+    haskey(qinfo, "piquasso") && println(io, "| piquasso | ", qinfo["piquasso"], " |")
+    haskey(rinfo, "R") && println(io, "| R | ", replace(rinfo["R"], "R version " => ""), " |")
+    haskey(rinfo, "expperm") && println(io, "| expperm (CRAN) | ", rinfo["expperm"], " |")
     haskey(ginfo, "gpu") &&
         println(io, "| GPU (Metal) | ", ginfo["gpu"], ", Metal.jl ", get(ginfo, "metal_jl", "?"), " |")
     haskey(sinfo, "superman_commit") &&
@@ -200,7 +265,7 @@ function write_report(io; docs::Bool)
     else
         println(io, "![Benchmark times](benchmarks-light.png)\n")
     end
-    println(io, "Only correct results are plotted. Each other library is shown by its fastest correct function at each n. The tables below list every measurement.\n")
+    println(io, "Only correct results are plotted. Each other library is shown by its fastest correct function at each n; SymPy and R are in the tables only. The tables below list every measurement.\n")
     for kind in kinds
         println(io, "## ", KIND_TITLE[kind], "\n")
         kind_table(io, kind)
@@ -222,6 +287,47 @@ function write_report(io; docs::Bool)
         throughput. The work is spread evenly over the GPU, so larger GPUs (16–40 cores)
         should be correspondingly faster; that has not been measured here.
 
+        ## Python packages
+
+        * **thewalrus** `perm` (Numba), methods `"bbfg"` and `"ryser"`.
+        * **qc-permanent** (`permanent` on PyPI, C++): `opt`, `glynn` and `ryser`.
+        * **exqalibur** (Quandela; the C++ core of Perceval): `permanent_fl`,
+          `permanent_cx` and `permanent_in`, with its default algorithm choice (Glynn on
+          1–2 threads, Ryser otherwise), thread count set through
+          `exqalibur.Config.compute_max_thread_count`. `permanent_in` refuses Glynn, so
+          integers use `ptype = "ryser"`; it computes in `int64` and wraps silently on
+          overflow, which shows as `✗` once the permanent exceeds 2⁶³. On this machine,
+          8 threads (Ryser) are barely faster than 1 thread (Glynn) for real input and
+          slower for complex input; only the integer path scales with threads.
+        * **piquasso** (`piquasso._math.permanent.permanent`, C++): BB/FG (Glynn) with
+          row and column multiplicities over an n-ary Gray code
+          $(cite("Morse2024", "(Morse et al., *New J. Phys.* 26, 033033, 2024)")). It computes in `complex128`, so real and
+          0/1 inputs are passed as complex. It runs in a Python process of its own:
+          once it is imported, Numba can no longer compile functions in that interpreter,
+          which breaks thewalrus.
+        * **SymPy** `Matrix.per()`: exact, pure Python, integer inputs only.
+
+        Inputs are converted to NumPy arrays (or a SymPy `Matrix`) once, outside the timed
+        call. Two other Python packages were considered and left out: `permanent` 2.0.0
+        (PyPI) has no Apple-silicon wheel and its source build fails, and quandelibc has
+        been superseded by exqalibur.
+
+        ## R
+
+        No CRAN package provides a matrix permanent as such. The one function found that
+        returns one is `ryser(A, return.permanent = TRUE)` in **expperm**
+        (Powell, 2019), a pure-R Gray-code Ryser loop written to compute the *expected
+        permutation matrix*. At every term it copies and rescales A to accumulate that
+        n×n matrix, so it does O(n²) work per term against O(n) for a permanent-only Ryser.
+        Its times (`†`) therefore overstate what a dedicated R implementation would take;
+        they are included because they are what an R user gets today. (The package's
+        Rcpp `ryser_cpp` does not return the permanent.) `benchmark/r/run_r.jl` writes
+        each matrix to a text file (17 significant digits) and `benchmark/r/bench.R` times
+        the call inside R with the same repetition policy, excluding R start-up and file
+        reading. It computes in `double`, so 0/1 results are approximations; from
+        n = 18 their relative error (2 × 10⁻¹⁰ to 5 × 10⁻⁸) fails the exactness check
+        (`✗`). R has no exact big-integer matrices here, so `BigInt` is `n/a`.
+
         ## SUperman
 
         [SUperman](https://github.com/SU-HPC/superman) $(cite("Elbek2026", "(Elbek, Taşyaran, Uçar & Kaya, *Comput. Phys. Commun.* 321, 110027, 2026)")),
@@ -235,6 +341,8 @@ function write_report(io; docs::Bool)
         file and starting the process. It is built from a pinned commit by
         `benchmark/superman/build.sh` (CPU only, no CUDA or MPI). SUperman officially
         supports Linux; here it is built with Homebrew GCC on macOS.
+
+        $(repeated_section(cite))
 
         ## Not included
 
@@ -251,9 +359,11 @@ function write_report(io; docs::Bool)
 
         The script instantiates `benchmark/` (Julia: MatrixPermanents, Permanents.jl,
         BenchmarkTools, CairoMakie) and `benchmark/python/` (PythonCall + CondaPkg, with
-        thewalrus and qc-permanent from conda-forge/PyPI), and builds SUperman's CPU mode
-        (needs CMake and a GCC with OpenMP). It then runs the Julia, Python and SUperman
-        benchmarks one after the other and regenerates this page.
+        thewalrus, qc-permanent, exqalibur, piquasso and SymPy from conda-forge/PyPI),
+        installs expperm into a private R library (needs `Rscript`), and builds
+        SUperman's CPU mode (needs CMake and a GCC with OpenMP). It then runs the Julia,
+        Python, piquasso, repeated-rows, R and SUperman benchmarks one after the other
+        and regenerates this page.
         """)
     docs && println(io, """
 
@@ -279,13 +389,13 @@ const THEMES = Dict(
     :light => (surface = colorant"#ffffff", text = colorant"#191919", text2 = colorant"#666666",
                grid = colorant"#e6e6e6",
                series = [colorant"#257de0", colorant"#f47230", colorant"#00b894", colorant"#f2a600",
-                         colorant"#ee7fac", colorant"#008a17"]),
+                         colorant"#ee7fac", colorant"#008a17", colorant"#6a4ce2", colorant"#ec4647"]),
     :dark => (surface = colorant"#191919", text = colorant"#efefef", text2 = colorant"#9c9c9c",
               grid = colorant"#333333",
               series = [colorant"#338ced", colorant"#e76624", colorant"#00a888", colorant"#d28e05",
-                        colorant"#e24d8b", colorant"#0aac23"]),
+                        colorant"#e24d8b", colorant"#0aac23", colorant"#9887ef", colorant"#eb6263"]),
 )
-const MARKERS = [:circle, :rect, :diamond, :utriangle, :dtriangle, :pentagon]
+const MARKERS = [:circle, :rect, :diamond, :utriangle, :dtriangle, :pentagon, :star5, :hexagon]
 
 # Series: MatrixPermanents (all threads, 1 thread), then for each other library its
 # fastest *correct* function at each n, so no library is shown worse than it is.
@@ -295,6 +405,8 @@ const SERIES = [
     ("Permanents.jl (best of ryser, fast_glynn_perm)", [c for c in columns if c[2] == "Permanents.jl"]),
     ("thewalrus (best of bbfg, ryser)", [c for c in columns if c[2] == "thewalrus"]),
     ("qc-permanent (best of opt, glynn, ryser)", [c for c in columns if c[2] == "qc-permanent"]),
+    ("exqalibur (best of 1, $xqthreads threads)", [c for c in columns if c[2] == "exqalibur"]),
+    ("piquasso", [c for c in columns if c[2] == "piquasso"]),
     ("SUperman cpu ($nthreads threads)", [c for c in columns if c[2] == "SUperman" && c[4] == nthreads]),
 ]
 plotted = [s for s in SERIES if !isempty(s[2])]
@@ -334,7 +446,7 @@ function make_plot(mode)
     elems = [[LineElement(color = THEMES[mode].series[s], linewidth = 2),
               MarkerElement(color = THEMES[mode].series[s], marker = MARKERS[s], markersize = 10,
                             strokecolor = THEMES[mode].surface, strokewidth = 2)] for s in eachindex(plotted)]
-    Legend(fig[3, 1:2], elems, first.(plotted); orientation = :horizontal, nbanks = 2, tellheight = true)
+    Legend(fig[3, 1:2], elems, first.(plotted); orientation = :horizontal, nbanks = 3, tellheight = true)
     Label(fig[0, 1:2], "Matrix permanent: time vs n (log scale; only correct results shown)";
           fontsize = 18, halign = :left, color = th.text, tellwidth = false)
     return fig

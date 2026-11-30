@@ -1,0 +1,7 @@
+R = "R version 4.5.2 (2025-10-31)"
+cpu = "Apple M1 (4 performance + 4 efficiency cores)"
+expperm = "1.6"
+julia = "1.13.3"
+logical_cores = "8"
+memory_gb = "16"
+os = "macOS 27.2.1"

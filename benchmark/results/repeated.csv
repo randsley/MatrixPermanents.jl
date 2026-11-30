@@ -1,0 +1,91 @@
+impl,function,eltype,n,threads,time_s,allocs,bytes,status,relerr
+MatrixPermanents,:multiset,rows8,16,1,1.435000e-04,355,56592,ok,0.000e+00
+MatrixPermanents,:multiset,rows8,16,8,1.437910e-04,355,56592,ok,0.000e+00
+MatrixPermanents,:auto,rows8,16,8,1.505420e-04,541,96352,ok,0.000e+00
+MatrixPermanents,:glynn (dense),rows8,16,8,1.011250e-04,37,11600,ok,4.887e-14
+piquasso,permanent (multiplicities),rows8,16,1,2.123340e-04,17,448,ok,2.267e-15
+piquasso,permanent (unit multiplicities),rows8,16,1,2.077709e-03,17,448,ok,3.520e-15
+MatrixPermanents,:multiset,rows8,24,1,1.527125e-03,481,112608,ok,0.000e+00
+MatrixPermanents,:multiset,rows8,24,8,4.416250e-04,503,114368,ok,0.000e+00
+MatrixPermanents,:auto,rows8,24,8,4.551670e-04,737,194160,ok,0.000e+00
+MatrixPermanents,:glynn (dense),rows8,24,8,2.605717e-02,566,261968,ok,1.742e-12
+piquasso,permanent (multiplicities),rows8,24,1,3.357042e-03,17,448,ok,3.641e-13
+piquasso,permanent (unit multiplicities),rows8,24,1,7.991242e-01,17,448,ok,3.612e-12
+MatrixPermanents,:multiset,rows8,32,1,1.019138e-02,819,200128,ok,0.000e+00
+MatrixPermanents,:multiset,rows8,32,8,2.674792e-03,861,203584,ok,0.000e+00
+MatrixPermanents,:auto,rows8,32,8,2.595542e-03,1143,324880,ok,0.000e+00
+MatrixPermanents,:glynn (dense),rows8,32,8,9.305275e+00,-1,323504,ok,1.650e-09
+piquasso,permanent (multiplicities),rows8,32,1,2.886500e-02,17,448,ok,7.738e-12
+piquasso,permanent (unit multiplicities),rows8,32,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,rows8,40,1,5.481983e-02,1059,315776,ok,0.000e+00
+MatrixPermanents,:multiset,rows8,40,8,1.227954e-02,1101,319232,ok,0.000e+00
+MatrixPermanents,:auto,rows8,40,8,1.278213e-02,1435,513664,ok,0.000e+00
+MatrixPermanents,:glynn (dense),rows8,40,8,NaN,-1,-1,skipped,NaN
+piquasso,permanent (multiplicities),rows8,40,1,1.689441e-01,17,448,ok,9.890e-11
+piquasso,permanent (unit multiplicities),rows8,40,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,rows8,48,1,2.187348e-01,4271,1101440,ok,0.000e+00
+MatrixPermanents,:multiset,rows8,48,8,4.471142e-02,4313,1104896,ok,0.000e+00
+MatrixPermanents,:auto,rows8,48,8,4.498858e-02,4700,1405280,ok,0.000e+00
+MatrixPermanents,:glynn (dense),rows8,48,8,NaN,-1,-1,skipped,NaN
+piquasso,permanent (multiplicities),rows8,48,1,7.193454e-01,17,448,wrong,2.835e+02
+piquasso,permanent (unit multiplicities),rows8,48,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,rows8,56,1,7.273811e-01,6097,1778160,ok,0.000e+00
+MatrixPermanents,:multiset,rows8,56,8,1.505323e-01,6139,1781616,ok,0.000e+00
+MatrixPermanents,:auto,rows8,56,8,1.543945e-01,6574,2186144,ok,0.000e+00
+MatrixPermanents,:glynn (dense),rows8,56,8,NaN,-1,-1,skipped,NaN
+piquasso,permanent (multiplicities),rows8,56,1,2.514743e+00,-1,448,wrong,2.878e+03
+piquasso,permanent (unit multiplicities),rows8,56,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,rows8,64,1,2.106326e+00,-1,773296,ok,0.000e+00
+MatrixPermanents,:multiset,rows8,64,8,4.510976e-01,1956,776752,ok,0.000e+00
+MatrixPermanents,:auto,rows8,64,8,4.617903e-01,2439,1223872,ok,0.000e+00
+MatrixPermanents,:glynn (dense),rows8,64,8,NaN,-1,-1,skipped,NaN
+piquasso,permanent (multiplicities),rows8,64,1,7.507832e+00,-1,448,wrong,1.594e+03
+piquasso,permanent (unit multiplicities),rows8,64,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,mu2,16,1,1.434170e-04,355,56592,ok,0.000e+00
+MatrixPermanents,:multiset,mu2,16,8,1.437500e-04,355,56592,ok,0.000e+00
+MatrixPermanents,:auto,mu2,16,8,1.503340e-04,541,96352,ok,0.000e+00
+MatrixPermanents,:glynn (dense),mu2,16,8,1.009590e-04,37,11600,ok,4.640e-14
+piquasso,permanent (multiplicities),mu2,16,1,2.134590e-04,17,448,ok,3.105e-15
+piquasso,permanent (unit multiplicities),mu2,16,1,2.077625e-03,17,448,ok,9.478e-15
+MatrixPermanents,:multiset,mu2,20,1,1.444625e-03,439,92016,ok,0.000e+00
+MatrixPermanents,:multiset,mu2,20,8,5.287920e-04,456,93344,ok,0.000e+00
+MatrixPermanents,:auto,mu2,20,8,5.411250e-04,670,155520,ok,0.000e+00
+MatrixPermanents,:glynn (dense),mu2,20,8,1.557583e-03,117,41760,ok,1.289e-13
+piquasso,permanent (multiplicities),mu2,20,1,2.318125e-03,17,448,ok,6.738e-14
+piquasso,permanent (unit multiplicities),mu2,20,1,4.385463e-02,17,448,ok,7.532e-13
+MatrixPermanents,:multiset,mu2,24,1,1.385958e-02,745,163216,ok,0.000e+00
+MatrixPermanents,:multiset,mu2,24,8,3.296500e-03,787,166672,ok,0.000e+00
+MatrixPermanents,:auto,mu2,24,8,3.312375e-03,1031,254336,ok,0.000e+00
+MatrixPermanents,:glynn (dense),mu2,24,8,2.607488e-02,566,261968,ok,2.795e-13
+piquasso,permanent (multiplicities),mu2,24,1,2.578246e-02,17,448,ok,9.035e-14
+piquasso,permanent (unit multiplicities),mu2,24,1,7.914309e-01,17,448,ok,4.233e-12
+MatrixPermanents,:multiset,mu2,28,1,1.346414e-01,2966,540928,ok,0.000e+00
+MatrixPermanents,:multiset,mu2,28,8,2.877363e-02,3008,544384,ok,0.000e+00
+MatrixPermanents,:auto,mu2,28,8,2.899096e-02,3276,658464,ok,0.000e+00
+MatrixPermanents,:glynn (dense),mu2,28,8,5.209305e-01,566,292736,ok,2.014e-11
+piquasso,permanent (multiplicities),mu2,28,1,2.819095e-01,17,448,ok,2.578e-12
+piquasso,permanent (unit multiplicities),mu2,28,1,1.475721e+01,-1,448,ok,1.451e-10
+MatrixPermanents,:multiset,mu2,32,1,1.421880e+00,-1,676352,ok,0.000e+00
+MatrixPermanents,:multiset,mu2,32,8,2.958306e-01,3311,679808,ok,0.000e+00
+MatrixPermanents,:auto,mu2,32,8,3.112016e-01,3603,813264,ok,0.000e+00
+MatrixPermanents,:glynn (dense),mu2,32,8,9.658864e+00,-1,323504,ok,4.864e-10
+piquasso,permanent (multiplicities),mu2,32,1,2.879446e+00,-1,448,ok,7.777e-11
+piquasso,permanent (unit multiplicities),mu2,32,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,mu2,36,1,1.536606e+01,-1,803456,ok,0.000e+00
+MatrixPermanents,:multiset,mu2,36,8,3.623099e+00,-1,806912,ok,0.000e+00
+MatrixPermanents,:auto,mu2,36,8,3.584230e+00,-1,993680,ok,0.000e+00
+MatrixPermanents,:glynn (dense),mu2,36,8,NaN,-1,-1,skipped,NaN
+piquasso,permanent (multiplicities),mu2,36,1,3.100076e+01,-1,448,ok,2.572e-09
+piquasso,permanent (unit multiplicities),mu2,36,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,mu2,40,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,mu2,40,8,3.526177e+01,-1,885520,ok,0.000e+00
+MatrixPermanents,:auto,mu2,40,8,3.443358e+01,-1,1102544,ok,0.000e+00
+MatrixPermanents,:glynn (dense),mu2,40,8,NaN,-1,-1,skipped,NaN
+piquasso,permanent (multiplicities),mu2,40,1,NaN,-1,-1,skipped,NaN
+piquasso,permanent (unit multiplicities),mu2,40,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,mu2,44,1,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:multiset,mu2,44,8,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:auto,mu2,44,8,NaN,-1,-1,skipped,NaN
+MatrixPermanents,:glynn (dense),mu2,44,8,NaN,-1,-1,skipped,NaN
+piquasso,permanent (multiplicities),mu2,44,1,NaN,-1,-1,skipped,NaN
+piquasso,permanent (unit multiplicities),mu2,44,1,NaN,-1,-1,skipped,NaN

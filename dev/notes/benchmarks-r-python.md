@@ -1,7 +1,23 @@
 # Plan: benchmarks against more Python packages and R
 
-Status (2026-11-29): planned; the user chose R option 1 and approved installing the
-Python packages into the benchmark environment.
+Status (2026-11-30): **done**. Results are in benchmark/results/RESULTS.md and on the
+docs Benchmarks page.
+
+## Outcome
+
+* Python (`benchmark/python/run_python.jl`): exqalibur on 1 and 8 threads, SymPy, and
+  piquasso in a separate process (`PY_SUITE=piquasso`), because importing piquasso stops
+  Numba compiling new functions, which breaks thewalrus.
+* exqalibur: `permanent_in` refuses Glynn, so integers use `ptype = "ryser"`. Its
+  `int64` arithmetic wraps from n = 26. On the M1, 8 threads are no faster than 1 for
+  floating-point input.
+* R (`benchmark/r/`): expperm 1.6 runs in `double`. From n = 18 its 0/1 results fail the
+  exactness check.
+* Repeated rows (`benchmark/python/run_repeated.jl`): `:multiset` beats piquasso with
+  multiplicities by 6–10× on 1 thread. From n = 48, piquasso's results with 8 rows × μ
+  are wrong (relative error 2.8e2 against a 256-bit reference).
+* Measured at n = 28, MatrixPermanents is the fastest of all packages for every kind of
+  input.
 
 ## Candidates (surveyed 2026-11-29)
 
