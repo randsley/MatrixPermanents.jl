@@ -3,7 +3,6 @@
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://randsley.github.io/MatrixPermanents.jl/stable/)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://randsley.github.io/MatrixPermanents.jl/dev/)
 [![Build Status](https://github.com/randsley/MatrixPermanents.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/randsley/MatrixPermanents.jl/actions/workflows/CI.yml?query=branch%3Amain)
-[![Coverage](https://codecov.io/gh/randsley/MatrixPermanents.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/randsley/MatrixPermanents.jl)
 [![Aqua](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
 
 Fast matrix permanents in Julia, exact when the inputs are exact.
@@ -54,3 +53,9 @@ julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (A
 
 See the [documentation](https://randsley.github.io/MatrixPermanents.jl/dev/) for the
 algorithms, the exactness and overflow policy, and how `:auto` is calibrated.
+
+## Citing
+
+If you use MatrixPermanents.jl in your work, please cite it using the metadata in
+[`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button shows it as
+APA or BibTeX).
