@@ -9,9 +9,10 @@ tags:
   - GPU
 authors:
   - name: Nigel Randsley
+    orcid: 0000-0001-5291-8938
     affiliation: 1
 affiliations:
-  - name: Independent researcher
+  - name: Independent Researcher
     index: 1
 date: 30 November 2026
 bibliography: paper.bib
