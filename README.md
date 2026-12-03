@@ -25,7 +25,7 @@ true
 julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (Apple M1)
 ```
 
-* `permanent(A; method = :auto | :naive | :ryser | :glynn | :dft | :multiset | :frontier, threads = true)` for square
+* `permanent(A; method = :auto | :naive | :ryser | :glynn | :dft | :multiset | :multiset_dp | :frontier, threads = true)` for square
   and rectangular matrices of any `Number` type.
 * Gray-code Ryser, Nijenhuis–Wilf and Glynn kernels, including rectangular Ryser and a
   rectangular Glynn variant with O(m) work per term. There is no allocation in the hot
@@ -56,6 +56,28 @@ julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (A
 
 See the [documentation](https://randsley.github.io/MatrixPermanents.jl/dev/) for the
 algorithms, the exactness and overflow policy, and how `:auto` is calibrated.
+
+## Relation to Permanents.jl
+
+[Permanents.jl](https://github.com/benoitseron/Permanents.jl) is the earlier registered
+package for matrix permanents, and the permanent backend of
+[BosonSampling.jl](https://github.com/benoitseron/BosonSampling.jl). It provides
+Ryser's and Glynn's formulas (`ryser`, `fast_glynn_perm`) for square floating-point
+matrices, together with functions specific to boson sampling. MatrixPermanents.jl is a
+separate implementation that focuses on the computation of the permanent itself:
+
+* **Exact arithmetic.** Integer, rational and Gaussian-integer inputs give exact results
+  of the same type, and overflow raises an error. In Permanents.jl v0.2.0, the
+  registered version, `ryser` on integer matrices returns a `Float64` or throws an
+  `InexactError`, and both functions return wrong values without warning once an `Int`
+  accumulator overflows (on the all-ones matrix, `fast_glynn_perm` at n = 20 and
+  `ryser` at n = 22).
+* **Rectangular matrices, multithreading and GPUs**, none of which Permanents.jl supports.
+* **Structure-aware methods** (`:auto`): block decomposition, repeated rows or columns,
+  and sparse or banded matrices, which reach sizes far beyond the dense 2ⁿ methods.
+* **Speed.** For dense `Float64` matrices, MatrixPermanents.jl on one thread is 1.5×
+  faster than Permanents.jl's `ryser` at n = 28, and 7× faster on 8 threads; see the
+  [benchmarks](https://randsley.github.io/MatrixPermanents.jl/dev/benchmarks/).
 
 ## Examples
 
