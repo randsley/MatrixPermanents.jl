@@ -285,9 +285,8 @@ function write_report(io; docs::Bool)
         `permanent(A; backend = MetalBackend())` (or `CUDABackend()`, …) runs the multi-modular Glynn series on the
         GPU through the KernelAbstractions extension (32-bit Montgomery arithmetic, one
         work-item per prime and block of Gray-code indices). It is exact for integer,
-        Gaussian-integer and rational matrices. Floating-point inputs stay on the CPU: Metal
-        has no `Float64`, and a floating-point kernel for GPUs that have it (CUDA) is
-        planned but not written yet. The column "MatrixPermanents (Metal GPU)" above times it on the
+        Gaussian-integer and rational matrices. Floating-point inputs run on GPUs that have
+        `Float64` (CUDA, not Metal), with a `Float64` Glynn kernel. The column "MatrixPermanents (Metal GPU)" above times it on the
         same inputs; the kernel is compiled once per matrix size, in the untimed warm-up
         call. On the 8-core M1 GPU it is about 1.9× faster than all eight CPU cores for wide
         integers (`BigInt`, where the CPU also uses multi-modular arithmetic). For 0/1
@@ -299,12 +298,19 @@ function write_report(io; docs::Bool)
 
         The column "MatrixPermanents (CUDA GPU)" was measured on a different machine:
         $(cinfo["gpu"]) (CUDA.jl $(get(cinfo, "cuda_jl", "?")), Windows), with the
-        same seeded inputs and `benchmark/cuda/run_cuda.jl`. All results are exact, and
-        `benchmark/cuda/check_cuda.jl` agrees with the CPU in all 14 of its cases (dense,
-        rectangular, rational, Gaussian-integer, block-diagonal and `:multiset`). At
+        same seeded inputs and `benchmark/cuda/run_cuda.jl`. The integer results are exact,
+        and `benchmark/cuda/check_cuda.jl` agrees with the CPU in all 25 of its cases (dense,
+        rectangular, rational, Gaussian-integer, block-diagonal, `:multiset` and
+        floating point). At
         n = 28 it takes 3.4 s for `BigInt` entries, against 8.5 s on the M1 GPU and 15.9 s
         on the M1's eight CPU cores, and 0.10 s for 0/1 matrices, against 0.42 s and 0.28 s.
         Since the CPUs differ, compare it with the other columns only as an indication.
+
+        For `Float64` and `ComplexF64` the same card is no faster than the 16 threads of its
+        own CPU (an 8-core Ryzen 9 5900HX): at n = 26–30 the GPU runs at 0.6–1.2× the CPU's
+        speed, with a relative difference from the CPU result of at most 6e-10. GeForce cards
+        run `Float64` at 1/64 of their `Float32` rate; the float kernel pays on data-centre
+        GPUs, which run it at half rate.
         """)
         ## Python packages
 
