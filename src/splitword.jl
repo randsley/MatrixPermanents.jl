@@ -23,9 +23,11 @@ end
     _lane_layout(A) -> Union{Nothing, Vector{Int}}
 
 A row order (with `0` marking padding rows) of length divisible by `LANES`, in which
-rows `ℓ, ℓ+LANES, …` form lane `ℓ`. Each lane satisfies `Π r_i < 2^63`. Rows are
-assigned longest-processing-time first, each to the lane with the smallest log-bound.
-Returns `nothing` if no such assignment is found.
+rows `ℓ, ℓ+LANES, …` form lane `ℓ`. Each lane satisfies `Π r_i < 2^63`, and every row
+satisfies `2 r_i < 2^63`, so that the Glynn differences `D = ±2a_ij` and the initial row
+sums fit in `Int64` (see `_split_parts`). Rows are assigned longest-processing-time
+first, each to the lane with the smallest log-bound. Returns `nothing` if no such
+assignment is found.
 """
 function _lane_layout(A::Matrix)
     m, n = size(A)
@@ -36,6 +38,7 @@ function _lane_layout(A::Matrix)
             r += _absf(A[i, j])
         end
         logr[i] = log2(max(r, 1.0)) + 1e-9      # rounding margin, cf. `_magnitude_bound`
+        logr[i] < 61.99 || return nothing      # 2 r_i must stay below 2^63
     end
     lanes = [Int[] for _ in 1:LANES]
     load = zeros(LANES)

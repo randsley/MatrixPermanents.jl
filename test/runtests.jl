@@ -666,6 +666,33 @@ end
     end
 end
 
+@testset "split-word tier: rows with bounds near 2^62" begin
+    # The split-word kernel narrows the Glynn differences ±2a_ij to Int64, so it must
+    # refuse rows with 2 r_i ≥ 2^63 (regression: these threw InexactError).
+    a = 3 * big(2)^61                                  # r < 2^63, but 2a > 2^63
+    A = BigInt.(ones(Int, 12, 12)); A[1, 1] = a
+    ref = factorial(big(12)) + (a - 1) * factorial(big(11))
+    @test MP._lane_layout(A) === nothing
+    for meth in (:auto, :glynn, :ryser), th in (false, true)
+        @test permanent(A; method = meth, threads = th) == ref
+    end
+    @test permanent(Rational{BigInt}.(A)) == ref
+    @test permanent(-A) == ref                         # n even: per(-A) = per(A)
+    R = BigInt.(ones(Int, 8, 11)); R[1, :] .= big(2)^59  # row bound 11·2^59 > 2^62
+    @test MP._lane_layout(R) === nothing
+    @test permanent(R) == permanent(R; method = :naive)
+    B = BigInt.(ones(Int, 12, 12)); B[1, 1] = big(2)^61  # row bound just below 2^62
+    @test MP._lane_layout(B) !== nothing
+    @test permanent(B) == factorial(big(12)) + (big(2)^61 - 1) * factorial(big(11))
+    rng = Xoshiro(62)
+    for _ in 1:20
+        n = rand(rng, 6:8)
+        C = BigInt.(rand(rng, -1:1, n, n))
+        C[rand(rng, 1:n), :] .= rand(rng, -big(2)^62:big(2)^62, n) .÷ n
+        @test permanent(C) == permanent(C; method = :naive)
+    end
+end
+
 @testset "errors" begin
     @test_throws ArgumentError permanent([1 2; 3 4]; method = :laplace)
     @test_throws ArgumentError permanent(["a" "b"; "c" "d"])
