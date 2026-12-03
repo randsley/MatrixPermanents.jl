@@ -364,6 +364,18 @@ the cost model. The `:frontier` dynamic programme stays on the CPU. Its state se
 data-dependent and usually small, a poor match for a GPU (see
 `dev/notes/gpu-structured.md`).
 
+Floating-point matrices run on backends with `Float64` (CUDA, ROCm, the CPU backend;
+not Metal). The kernel is the same Gray-code walk in `Float64`/`ComplexF64`, with plain
+`+`, `-`, `*` in place of Montgomery operations: dense Glynn (or Ryser, Nijenhuis–Wilf
+when square), the same normalisation as on the CPU, and the rectangular popcount weight
+table. One work-item sums one block of ``2^\ell`` indices; the blocks number at most
+``2^{16}`` before ``\ell`` grows, up to ``\ell = 12``. The block sums are copied back
+and added on the CPU in block order. The layout depends only on ``n``, so the result is
+reproducible for a given size; it differs from the CPU result, whose blocks differ, by
+rounding only. On an RTX 3080 Laptop GPU, whose `Float64` rate is 1/64 of its `Float32`
+rate, it runs at about the speed of 16 CPU threads (0.6–1.2×, n = 26–30); data-centre
+GPUs run `Float64` at half rate.
+
 On the 8-core Apple M1 GPU the kernel is limited by integer-multiply throughput (a
 Montgomery product needs several 32-bit multiplies). It is about 1.9× faster than the
 8-core CPU on wide integers. For 0/1 matrices, whose permanents fit the CPU's

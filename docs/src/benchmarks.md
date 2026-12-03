@@ -119,9 +119,8 @@ Only correct results are plotted. Each other library is shown by its fastest cor
 `permanent(A; backend = MetalBackend())` (or `CUDABackend()`, …) runs the multi-modular Glynn series on the
 GPU through the KernelAbstractions extension (32-bit Montgomery arithmetic, one
 work-item per prime and block of Gray-code indices). It is exact for integer,
-Gaussian-integer and rational matrices. Floating-point inputs stay on the CPU: Metal
-has no `Float64`, and a floating-point kernel for GPUs that have it (CUDA) is
-planned but not written yet. The column "MatrixPermanents (Metal GPU)" above times it on the
+Gaussian-integer and rational matrices. Floating-point inputs run on GPUs that have
+`Float64` (CUDA, not Metal), with a `Float64` Glynn kernel. The column "MatrixPermanents (Metal GPU)" above times it on the
 same inputs; the kernel is compiled once per matrix size, in the untimed warm-up
 call. On the 8-core M1 GPU it is about 1.9× faster than all eight CPU cores for wide
 integers (`BigInt`, where the CPU also uses multi-modular arithmetic). For 0/1
@@ -138,6 +137,19 @@ rectangular, rational, Gaussian-integer, block-diagonal and `:multiset`). At
 n = 28 it takes 3.4 s for `BigInt` entries, against 8.5 s on the M1 GPU and 15.9 s
 on the M1's eight CPU cores, and 0.10 s for 0/1 matrices, against 0.42 s and 0.28 s.
 Since the CPUs differ, compare it with the other columns only as an indication.
+
+`Float64` and `ComplexF64` on the same RTX 3080 Laptop GPU, against the 16 threads of
+its own CPU (`check_cuda.jl` passes all 25 cases, floats included; relative difference
+from the CPU result at most 6e-10):
+
+| n | Float64 GPU | Float64 CPU | ComplexF64 GPU | ComplexF64 CPU |
+|:--|--:|--:|--:|--:|
+| 26 | 0.038 s | 0.031 s | 0.107 s | 0.076 s |
+| 28 | 0.171 s | 0.105 s | 0.432 s | 0.320 s |
+| 30 | 0.447 s | 0.537 s | 1.873 s | 1.408 s |
+
+GeForce cards run `Float64` at 1/64 of their `Float32` rate, so the GPU is no faster
+than the CPU here. The float path pays on data-centre GPUs (half-rate `Float64`).
 
 ## Python packages
 

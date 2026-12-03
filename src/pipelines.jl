@@ -344,18 +344,61 @@ function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool) whe
     alg === :multiset && return halving ? _run_multiset_glynn(A, threads) : _run_multiset(A, threads)
     alg === :multiset_dp && return _run_multiset_dp(A)
     alg === :frontier && return _run_frontier(A, threads)
+    return _dense_field(A, alg, halving) do D, v0, w, nbits
+        _gray_sum(D, v0, w, nbits, threads)
+    end
+end
+
+# Dense Glynn, Nijenhuis–Wilf or Ryser in a field type. `sumf(D, v0, w, nbits)` sums the
+# Gray-code series: on CPU threads (`_run_field`) or on an accelerator
+# (`_permanent_backend_float`), with the same formulas and normalisation.
+function _dense_field(sumf::F, A::Matrix{T}, alg::Symbol, halving::Bool) where {F, T}
+    m, n = size(A)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(A)
-        S = _pow2_scale(_gray_sum(D, v0, w, nbits, threads), n - 1)
+        S = _pow2_scale(sumf(D, v0, w, nbits), n - 1)
         return m == n ? S : S / _factorial_in(T, n - m)
     end
     if halving && m == n
         D, v0, w, nbits = _nijenhuis_wilf_parts(A)
-        return _nijenhuis_wilf_finish(_gray_sum(D, v0, w, nbits, threads), n)
+        return _nijenhuis_wilf_finish(sumf(D, v0, w, nbits), n)
     end
     D, v0, w, nbits = _ryser_parts(A)
-    return _ryser_finish(_gray_sum(D, v0, w, nbits, threads), m, n)
+    return _ryser_finish(sumf(D, v0, w, nbits), m, n)
 end
+
+# Floating point on an accelerator with Float64 support: computed in Float64 (or
+# ComplexF64), as on the CPU; `:auto` is dense Glynn (the structured float methods run on
+# the CPU only). Block sums come back to the CPU and are added in block order, so the
+# result is reproducible for a given matrix size, but not bitwise equal to the CPU path,
+# whose blocks differ.
+function _permanent_backend_float(A::Matrix{T}, ::Type{R}, method::Symbol, backend) where {T, R}
+    m, n = size(A)
+    C = _compute_type(T)
+    Ac = C === T ? A : convert(Matrix{C}, A)
+    alg = method === :auto ? :glynn : method
+    _check_gray_size(alg, m, n, true)
+    S = _dense_field(Ac, alg, true) do D, v0, w, nbits
+        _float_sum_backend(backend, D, v0, w, nbits)
+    end
+    return convert(R, S)
+end
+
+"""
+    _float_sum_backend(backend, D, v0, w, nbits) -> S
+
+The floating-point Gray-code series of `_gray_sum`, computed on `backend`. Implemented by
+the KernelAbstractions extension; this fallback explains how to load it.
+"""
+function _float_sum_backend(backend, D, v0, w, nbits)
+    throw(ArgumentError("backend = $(repr(backend)) needs the KernelAbstractions extension: " *
+                        "load KernelAbstractions.jl and a GPU package first (e.g. `using CUDA` " *
+                        "and pass `backend = CUDABackend()`)"))
+end
+
+# Whether `backend` computes in Float64. The extension asks KernelAbstractions
+# (`supports_float64`: false for Metal); without it, `_float_sum_backend` explains.
+_backend_float64(backend) = true
 
 function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool) where {T, R}
     m, n = size(A)

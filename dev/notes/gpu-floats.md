@@ -1,4 +1,30 @@
-# Floating-point permanents on the GPU (to do on the Windows machine)
+# Floating-point permanents on the GPU
+
+Status (2026-12-03): **Option A done.** Option B (double-single) is not started.
+
+## Outcome (Option A)
+
+* `permanent(A; backend)` accepts `Float16/32/64` and their complex types when
+  `KernelAbstractions.supports_float64(backend)` is true (hook `_backend_float64`,
+  fallback `true` in the core so a missing extension still gives the "load
+  KernelAbstractions" error). Metal is refused with an `ArgumentError`; so is
+  `method = :multiset` for floats, and `BigFloat`.
+* Core: `_dense_field(sumf, A, alg, halving)` (src/pipelines.jl) holds the dense Glynn /
+  Nijenhuis–Wilf / Ryser formulas and normalisation, shared by `_run_field` (CPU sum) and
+  `_permanent_backend_float` (device sum, `_float_sum_backend`). `:auto` with floats is
+  dense Glynn after the component split; inputs are computed in Float64/ComplexF64.
+* Kernel: `_gray_float_kernel!` (ext/), one work-item per block, block sums added on the
+  CPU in block order. Layout: at most 2^16 blocks, then the block length grows up to
+  2^12; it depends only on nbits.
+* Tests on `KernelAbstractions.CPU()` (real, complex, rectangular, Float32, 1×1, 1×4,
+  components, forced layouts, a fake backend without Float64). check_cuda.jl: 25/25 on
+  the RTX 3080 Laptop GPU, float cases within 6e-10 of the CPU.
+* Speed, RTX 3080 Laptop GPU against its 16 CPU threads (GPU / CPU):
+  Float64 n = 26, 28, 30: 0.038/0.031, 0.171/0.105, 0.447/0.537 s;
+  ComplexF64: 0.107/0.076, 0.432/0.320, 1.873/1.408 s. As expected for a 1/64-rate FP64
+  card: no gain. Option B is what would make GeForce (and Metal) worthwhile.
+
+## Original plan
 
 Status (2026-11-29): the GPU backend (`permanent(A; backend)`, package extension
 `ext/MatrixPermanentsKernelAbstractionsExt.jl`) handles exact inputs only, via the
@@ -8,7 +34,7 @@ whose GPU does have it. The likely target is an NVIDIA GPU under Windows with CU
 
 ## Before starting
 
-* **Getting the code there.** The repository is on GitHub (private):
+* **Getting the code there.** The repository is on GitHub (public):
   `gh repo clone randsley/MatrixPermanents.jl`, then `] dev` it on Windows.
 * **Which GPU.** CUDA.jl supports Windows. AMDGPU.jl (ROCm) does not support Windows,
   so an AMD card would need Linux/WSL, and is untested.

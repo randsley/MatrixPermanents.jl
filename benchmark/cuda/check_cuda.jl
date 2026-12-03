@@ -60,5 +60,35 @@ let R = big.(rand(rng, -(2^40):2^40, 30, 15))
 end
 check("J_50 = 50! (:multiset)", ones(Int, 50, 50); method = :multiset, T = BigInt)
 
+# Floating point (Float64 on the device): compared with the CPU's Float64 result, which
+# differs only by rounding (different block sums), and for n ≤ 12 with BigFloat.
+function checkf(label, A; method = :auto, rtol = 1e-10)
+    global fails, total
+    total += 1
+    cpu = permanent(A)
+    gpu = try
+        permanent(A; backend = BE, method)
+    catch e
+        fails += 1
+        println(rpad(label, 52), "ERROR  ", sprint(showerror, e)[1:min(end, 200)])
+        return
+    end
+    t = @elapsed permanent(A; backend = BE, method)
+    ref = size(A, 2) <= 12 ? permanent(big.(A)) : cpu
+    err = Float64(abs(gpu - ref) / abs(ref))
+    ok = err <= rtol && typeof(gpu) == typeof(cpu)
+    ok || (fails += 1)
+    println(rpad(label, 52), ok ? "ok    " : "FAIL  ", @sprintf("%9.4f s   rel %.1e", t, err))
+end
+checkf("Float64 12×12 vs BigFloat", randn(rng, 12, 12); rtol = 1e-12)
+checkf("ComplexF64 11×12 vs BigFloat", randn(rng, ComplexF64, 11, 12); rtol = 1e-12)
+for n in (20, 24, 26)
+    checkf("Float64, n = $n", randn(rng, n, n) ./ sqrt(n))
+    checkf("ComplexF64, n = $n", randn(rng, ComplexF64, n, n) ./ sqrt(n))
+end
+checkf("Float64 rectangular 18×24", randn(rng, 18, 24))
+checkf("Float64, n = 22 (:ryser)", randn(rng, 22, 22); method = :ryser)
+checkf("Float32 input, n = 20", randn(rng, Float32, 20, 20); rtol = 1e-5)
+
 println("\n", fails == 0 ? "PASS" : "FAIL", ": $(total - fails)/$total cases agree with the CPU")
 exit(fails == 0 ? 0 : 1)

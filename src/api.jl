@@ -166,8 +166,19 @@ matrices. With `method = :auto` the matrix is first split into connected compone
 (components with at most 16 columns are computed on the CPU, the others on the device),
 and each device component uses dense Glynn or the `:multiset` series, whichever the
 cost model prefers; `method = :multiset` can also be requested. `:frontier` and `:naive`
-run on the CPU only. Floating-point matrices are not accepted with a backend (Metal has no
-`Float64`). The first call for each matrix size compiles the kernel. The support is a
+run on the CPU only.
+
+Floating-point matrices (`Float16`/`32`/`64`, real or complex) run on backends that
+support `Float64` (CUDA, ROCm, `KernelAbstractions.CPU()`; not Metal, which refuses them
+with an `ArgumentError`). They are computed in `Float64`/`ComplexF64` with dense Glynn
+(`:auto`, `:glynn`) or `:ryser` (Nijenhuis–Wilf when square, as on the CPU); the
+structure-aware float methods stay on the CPU, apart from the split into components
+under `:auto`. Each work-item sums one block of the Gray code, and the block sums are
+added on the CPU in block order, so the result is reproducible for a given matrix size.
+It differs from the CPU result by rounding only (about 1e-10 relative at n = 28 for
+random matrices). On consumer GPUs, which run `Float64` at 1/32–1/64 of their `Float32`
+rate, this is not faster than a multi-core CPU; data-centre GPUs (A100, H100) run it at
+1/2 rate. The first call for each matrix size compiles the kernel. The support is a
 package extension that loads automatically when KernelAbstractions is loaded.
 
 ```julia
@@ -245,10 +256,19 @@ function _permanent_backend(A::Matrix{T}, method::Symbol, backend) where {T <: N
         throw(ArgumentError("with a backend, method must be :auto, :glynn, :ryser or :multiset (got :$method)"))
     R = _result_type(T)
     isempty(A) && return one(R)
-    T <: Union{Integer, Complex{<:Integer}, Rational} ||
-        throw(ArgumentError("backend computation is exact multi-modular arithmetic and supports " *
-                            "integer, Gaussian-integer and rational matrices; element type $T " *
-                            "is computed on the CPU (omit `backend`)"))
+    if T <: Union{Base.IEEEFloat, Complex{<:Base.IEEEFloat}}
+        method === :multiset &&
+            throw(ArgumentError("with a backend, floating-point matrices use dense :glynn or " *
+                                ":ryser; method = :multiset runs on the CPU for them (omit `backend`)"))
+        _backend_float64(backend) ||
+            throw(ArgumentError("backend $(repr(backend)) has no Float64, which floating-point " *
+                                "permanents need; compute on the CPU (omit `backend`), or pass " *
+                                "an exact matrix (integer, Gaussian-integer, rational)"))
+    elseif !(T <: Union{Integer, Complex{<:Integer}, Rational})
+        throw(ArgumentError("with a backend, the supported element types are integers, Gaussian " *
+                            "integers, rationals and Float16/32/64 (real or complex); element " *
+                            "type $T is computed on the CPU (omit `backend`)"))
+    end
     if method === :auto && size(A, 1) >= 4
         comps = _components(A)
         if length(comps) > 1
@@ -271,6 +291,9 @@ _backend_dispatch(A::Matrix{<:Union{Integer, Complex{<:Integer}}}, ::Type{R}, me
     _permanent_exact(A, R, method, false, backend)
 _backend_dispatch(A::Matrix{<:Rational}, ::Type{R}, method, backend) where {R} =
     _permanent_rational(A, R, method, false, backend)
+_backend_dispatch(A::Matrix{<:Union{Base.IEEEFloat, Complex{<:Base.IEEEFloat}}}, ::Type{R}, method,
+                  backend) where {R} =
+    _permanent_backend_float(A, R, method, backend)
 _backend_dispatch(A::Matrix, ::Type{R}, method, backend) where {R} =
     throw(ArgumentError("unsupported element type $(eltype(A)) for a backend"))
 

@@ -152,6 +152,118 @@ function MP._mod_sum_backend(backend::KA.Backend, D::Array{UInt32, 3}, v0::Matri
     return S
 end
 
+# ------------------------------------------------------------- floating point
+#
+# The same Gray-code walk in Float64/ComplexF64 (`_gray_block_sum` on the CPU): one
+# work-item per block, plain + - * instead of Montgomery operations. Each work-item's sum
+# is copied back and the sums are added on the CPU in block order. The block layout
+# depends only on nbits and the constants below, never on the device, so the result is
+# reproducible for a given matrix size.
+
+const FLOAT_ITEMS_LOG2 = 16
+
+MP._backend_float64(backend::KA.Backend) = KA.supports_float64(backend)
+
+# Product of the m row sums, as two independent chains.
+@inline function _float_product(v, ::Val{M}) where {M}
+    a = v[1]
+    M == 1 && return a
+    b = v[2]
+    i = 3
+    while i + 1 <= M
+        a *= v[i]
+        b *= v[i + 1]
+        i += 2
+    end
+    i == M && (a *= v[M])
+    return a * b
+end
+
+# acc + w(c)·prod. ALT: (-1)^c; otherwise the table W[c+1], whose zero entries are skipped.
+@inline function _float_accumulate(acc, v, c::Int, W, valM, ::Val{ALT}) where {ALT}
+    if ALT
+        prod = _float_product(v, valM)
+        return isodd(c) ? acc - prod : acc + prod
+    else
+        wc = @inbounds W[c + 1]
+        return iszero(wc) ? acc : muladd(wc, _float_product(v, valM), acc)
+    end
+end
+
+@kernel function _gray_float_kernel!(partial, @Const(D), @Const(v0), @Const(W), lenbits::Int,
+                                     b0::Int, nitems::Int, valM::Val{M}, valALT::Val{ALT}) where {M, ALT}
+    b = @index(Global, Linear)
+    if b <= nitems
+        v = @private eltype(partial) (M,)
+        @inbounds for i in 1:M
+            v[i] = v0[i]
+        end
+        lo = (b0 + b - 1) << lenbits
+        hi = lo + (1 << lenbits)
+        g = lo ⊻ (lo >> 1)
+        x = g
+        while x != 0
+            j = trailing_zeros(x) + 1
+            @inbounds for i in 1:M
+                v[i] += D[i, j]
+            end
+            x &= x - 1
+        end
+        c = count_ones(g)
+        acc = _float_accumulate(zero(eltype(partial)), v, c, W, valM, valALT)
+        t = lo + 1
+        while t < hi
+            bb = trailing_zeros(t)
+            g ⊻= 1 << bb
+            j = bb + 1
+            if (g >> bb) & 1 == 1
+                c += 1
+                @inbounds for i in 1:M
+                    v[i] += D[i, j]
+                end
+            else
+                c -= 1
+                @inbounds for i in 1:M
+                    v[i] -= D[i, j]
+                end
+            end
+            acc = _float_accumulate(acc, v, c, W, valM, valALT)
+            t += 1
+        end
+        @inbounds partial[b] = acc
+    end
+end
+
+# `wave_items` and `max_len_bits` are keywords only so that tests can force other layouts.
+function MP._float_sum_backend(backend::KA.Backend, D::Matrix{T}, v0::Vector{T}, w, nbits::Int;
+                               wave_items::Int = 1 << FLOAT_ITEMS_LOG2,
+                               max_len_bits::Int = MAX_LEN_BITS) where {T}
+    m = length(v0)
+    alt = w isa AlternatingWeights
+    Wh = alt ? zeros(T, 1) : w.table
+    lenbits = clamp(nbits - FLOAT_ITEMS_LOG2, 0, max_len_bits)
+    nblocks = 1 << (nbits - lenbits)
+    wave = min(nblocks, wave_items)
+    Dd = _device(backend, D)
+    v0d = _device(backend, v0)
+    Wd = _device(backend, Wh)
+    partial = KA.allocate(backend, T, wave)
+    host = Vector{T}(undef, wave)
+    kernel! = _gray_float_kernel!(backend, WORKGROUP)
+    S = zero(T)
+    b0 = 0
+    while b0 < nblocks
+        nw = min(wave, nblocks - b0)
+        kernel!(partial, Dd, v0d, Wd, lenbits, b0, nw, Val(m), Val(alt); ndrange = nw)
+        KA.synchronize(backend)
+        copyto!(host, partial)
+        for b in 1:nw
+            S += host[b]
+        end
+        b0 += nw
+    end
+    return S
+end
 
 # ------------------------------------------------------------- multiset series
 #

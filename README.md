@@ -46,8 +46,11 @@ julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (A
   multi-modular kernel on the device, for integer, Gaussian-integer and rational
   matrices, including block decomposition and the `:multiset` series. On an M1 it is
   about 1.9× faster than 8 CPU threads for wide integers; an RTX 3080 Laptop GPU
-  (CUDA) is about 2.5× faster again. Tested on Metal and CUDA; other
-  KernelAbstractions backends (ROCm, oneAPI) should work but are untested.
+  (CUDA) is about 2.5× faster again. On GPUs with `Float64` (CUDA, not Metal),
+  `Float64`/`ComplexF64` matrices run there too, with dense Glynn or Ryser; on
+  consumer cards, whose `Float64` rate is 1/64 of `Float32`, that is no faster than
+  the CPU. Tested on Metal and CUDA; other KernelAbstractions backends (ROCm, oneAPI)
+  should work but are untested.
 * Deterministic multithreading: bitwise identical results for any thread count.
 * No dependencies (KernelAbstractions is an optional weak dependency).
 

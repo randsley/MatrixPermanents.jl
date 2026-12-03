@@ -423,7 +423,40 @@ end
     @test permanent(zeros(Int, 0, 0); backend = be) === 1
     @test_throws OverflowError permanent(ones(Int, 21, 21); backend = be)
     @test permanent(BigInt, ones(Int, 21, 21); backend = be) == factorial(big(21))
-    @test_throws ArgumentError permanent(randn(4, 4); backend = be)
+    # Floating point on a backend with Float64: real, complex, rectangular, Float32 input,
+    # against BigFloat (small n) and the CPU path (larger n); every method allowed.
+    for A in (randn(rng, 10, 10), randn(rng, 6, 9), randn(rng, ComplexF64, 9, 9),
+              randn(rng, ComplexF64, 5, 8), rand(rng, Float32, 7, 7), [2.5;;], randn(rng, 1, 4))
+        ref = permanent(big.(A))
+        for meth in (:auto, :glynn, :ryser)
+            r = permanent(A; backend = be, method = meth)
+            @test typeof(r) == typeof(permanent(A))
+            @test isapprox(r, ref; rtol = real(eltype(A)) === Float32 ? 1e-6 : 1e-12)
+        end
+    end
+    Af = randn(rng, 18, 18)
+    @test isapprox(permanent(Af; backend = be), permanent(Af); rtol = 1e-10)
+    Af = randn(rng, ComplexF64, 14, 17)
+    @test isapprox(permanent(Af; backend = be), permanent(Af); rtol = 1e-10)
+    # The layout (waves, block length) changes only the rounding, not the series.
+    Df, v0f, wf, nbf = MP._glynn_parts(randn(rng, 12, 12))
+    for (wi, ml) in ((1, 0), (4, 2), (64, 5), (1 << 16, 12))
+        @test MP._float_sum_backend(be, Df, v0f, wf, nbf; wave_items = wi, max_len_bits = ml) ≈
+              MP._gray_sum(Df, v0f, wf, nbf, false)
+    end
+    # Same matrix, same result: the reduction order is fixed.
+    @test permanent(Af; backend = be) === permanent(Af; backend = be)
+    # Block decomposition with floats: small blocks on the CPU, the rest on the device.
+    Bf = zeros(40, 40)
+    Bf[1:18, 1:18] = randn(rng, 18, 18); Bf[19:22, 19:22] = randn(rng, 4, 4)
+    Bf[23:40, 23:40] = randn(rng, 18, 18)
+    @test isapprox(permanent(Bf; backend = be), permanent(Bf); rtol = 1e-10)
+    @test_throws ArgumentError permanent(randn(4, 4); backend = be, method = :multiset)
+    @test_throws ArgumentError permanent(big.(randn(4, 4)); backend = be)
+    # A backend without Float64 (as Metal) refuses floats but still takes exact input.
+    @eval struct _NoFloat64Backend <: KernelAbstractions.Backend end
+    @eval KernelAbstractions.supports_float64(::_NoFloat64Backend) = false
+    @test_throws ArgumentError permanent(randn(4, 4); backend = _NoFloat64Backend())
     @test_throws ArgumentError permanent(rand(0:1, 4, 4); backend = be, method = :naive)
     @test_throws ArgumentError permanent(rand(0:1, 4, 4); backend = be, method = :frontier)
     # Multiset series on the device: random repeat patterns (columns or rows), integer,
