@@ -241,6 +241,13 @@ function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = tr
     method in METHODS ||
         throw(ArgumentError("unknown method :$method; expected one of $(join(map(repr, METHODS), ", "))"))
     backend === nothing || return _permanent_backend(_dense_wide(A), method, backend)
+    # Small dense float matrices: `_glynn_small` reads A without modifying it, so the
+    # defensive copy (a large share of the time at these sizes) is skipped. The result
+    # is the same as through `_permanent`, which uses the same kernel.
+    if A isa Matrix{<:Union{Float64, ComplexF64}} && (method === :auto || method === :glynn) &&
+       size(A, 1) == size(A, 2) && SMALL_GLYNN_MIN_N <= size(A, 1) <= SMALL_GLYNN_MAX_N
+        return _glynn_small(A)
+    end
     return _permanent(_dense_wide(A), method, threads)
 end
 
@@ -269,7 +276,9 @@ function _permanent_backend(A::Matrix{T}, method::Symbol, backend) where {T <: N
                             "integers, rationals and Float16/32/64 (real or complex); element " *
                             "type $T is computed on the CPU (omit `backend`)"))
     end
-    if method === :auto && size(A, 1) >= 4
+    # Without a zero entry the bipartite graph of A is complete, hence connected, so
+    # the component search (which allocates) is skipped for dense matrices.
+    if method === :auto && size(A, 1) >= 4 && any(iszero, A)
         comps = _components(A)
         if length(comps) > 1
             any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
@@ -347,7 +356,9 @@ _result_type(::Type{T}) where {T <: Number} = T
 function _permanent(A::Matrix{T}, method::Symbol, threads::Bool) where {T <: Number}
     R = _result_type(T)
     isempty(A) && return one(R)
-    if method === :auto && size(A, 1) >= 4
+    # Without a zero entry the bipartite graph of A is complete, hence connected, so
+    # the component search (which allocates) is skipped for dense matrices.
+    if method === :auto && size(A, 1) >= 4 && any(iszero, A)
         comps = _components(A)
         length(comps) > 1 && return _permanent_blocks(A, comps, R, threads)
     end

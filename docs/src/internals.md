@@ -11,6 +11,7 @@ contributors. See [Algorithms](@ref) for the mathematics they implement.
 MatrixPermanents
 AlternatingWeights
 TableWeights
+_glynn_small
 _gray_block_sum
 _gray_sum
 _magnitude_bound

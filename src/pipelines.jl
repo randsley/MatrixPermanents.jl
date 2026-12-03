@@ -405,6 +405,60 @@ function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
     C = _compute_type(T)
     halving = exact_halving(C)
     Ac = C === T ? A : convert(Matrix{C}, A)
+    if (method === :auto || method === :glynn) && m == n &&
+       SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}
+        return convert(R, _glynn_small(Ac))
+    end
     alg = _select_field(method, Ac, halving, T)
     return convert(R, _run_field(Ac, alg, halving, threads))
+end
+
+"""
+    _glynn_small(A::Matrix) -> eltype(A)
+
+Glynn's formula for a small square floating-point matrix, in one pass over the Gray
+code with a single allocation (the row sums). For `n ≤ SMALL_GLYNN_MAX_N` the setup of
+the general kernel (`_glynn_parts`, block partition) costs more than the series itself,
+which matters to callers that compute many small permanents, such as boson-sampling
+codes. Same formula and the same `2^(n-1)` normalisation as the general kernel:
+
+```math
+\\operatorname{per} A = 2^{-(n-1)} \\sum_{δ ∈ \\{±1\\}^n,\\ δ_1 = 1}
+\\Bigl(\\prod_k δ_k\\Bigr) \\prod_{i=1}^n \\sum_{j=1}^n δ_j a_{ij}.
+```
+"""
+function _glynn_small(A::Matrix{T}) where {T}
+    n = size(A, 1)
+    v = Vector{T}(undef, n)                    # row sums for δ = (1, …, 1)
+    @inbounds for i in 1:n
+        s = zero(T)
+        for j in 1:n
+            s += A[i, j]
+        end
+        v[i] = s
+    end
+    p = prod(v)
+    g = 0                                      # Gray code of (δ_2, …, δ_n); bit set: δ = -1
+    positive = true
+    @inbounds for k in 1:((1 << (n - 1)) - 1)
+        b = trailing_zeros(k)
+        g ⊻= 1 << b
+        j = b + 2
+        if (g >> b) & 1 == 1
+            for i in 1:n
+                v[i] -= 2 * A[i, j]
+            end
+        else
+            for i in 1:n
+                v[i] += 2 * A[i, j]
+            end
+        end
+        positive = !positive                   # Π δ_k changes sign at every step
+        t = v[1]
+        for i in 2:n
+            t *= v[i]
+        end
+        p = positive ? p + t : p - t
+    end
+    return _pow2_scale(p, n - 1)
 end

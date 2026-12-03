@@ -666,6 +666,29 @@ end
     end
 end
 
+@testset "small dense float matrices (single-allocation Glynn)" begin
+    rng = Xoshiro(8)
+    for n in 1:(MP.SMALL_GLYNN_MAX_N + 1), T in (Float64, ComplexF64)
+        A = randn(rng, T, n, n)
+        ref = permanent(big.(A))
+        p = permanent(A)
+        @test p isa T
+        @test abs(p - ref) <= 1e-12 * max(1, abs(ref))
+        @test permanent(A; method = :glynn) ≈ permanent(A; method = :ryser) rtol = 1e-12
+        @test permanent(view(A, :, :)) === p                # copying path, same kernel
+        @test permanent(A; threads = false) === p
+    end
+    @test permanent([1.0 2; 3 4]) == 10.0
+    @test permanent(Float32[1 2; 3 4]) === 10.0f0
+    @test permanent(zeros(5, 5)) == 0.0
+    B = [1.0 2 0 0; 3 4 0 0; 0 0 5 6; 0 0 7 8]               # two blocks
+    @test permanent(B) == 10.0 * 82.0
+    A = randn(rng, ComplexF64, 6, 6)
+    f(A) = permanent(A)
+    f(A)
+    @test (@allocated f(A)) <= 256                      # the row-sum vector only
+end
+
 @testset "split-word tier: rows with bounds near 2^62" begin
     # The split-word kernel narrows the Glynn differences ±2a_ij to Int64, so it must
     # refuse rows with 2 r_i ≥ 2^63 (regression: these threw InexactError).

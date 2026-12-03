@@ -440,7 +440,13 @@ entry plus `FRONTIER_COST` per estimated state transition, scaled by
 For nonnegative real floating point with repeated columns or rows, `:multiset_dp`
 (`MULTISET_DP_COST` per state and class) replaces `:multiset` for accuracy whenever
 it has at most `MULTISET_DP_AUTO_STATES` states.
-Before any of this, `:auto` splits the matrix into its connected components. The constants live in `src/thresholds.jl`. They were
+Before any of this, `:auto` splits the matrix into its connected components, if it has
+a zero entry (without one, the bipartite graph is complete and connected). Square
+`Float64` and `ComplexF64` matrices with at most `SMALL_GLYNN_MAX_N` rows bypass the
+cost model: Glynn's formula is evaluated directly, with one allocation and without
+copying the input, because at these sizes the setup of the general kernel costs more
+than the series. This makes many small calls, as in boson-sampling simulations, cheap.
+The constants live in `src/thresholds.jl`. They were
 calibrated on an Apple M1 with `benchmark/calibrate.jl`, which times every method across
 sizes and element types and prints the fitted constants. To re-tune on another machine:
 

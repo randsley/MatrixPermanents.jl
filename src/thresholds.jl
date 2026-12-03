@@ -44,6 +44,14 @@ const MOD_LANE_COST = 0.68
 # 24 × 24 matrices.
 const STRUCTURE_MIN_COST = 1.0e6
 
+# Square Float64/ComplexF64 matrices with SMALL_GLYNN_MIN_N ≤ n ≤ SMALL_GLYNN_MAX_N
+# use the single-allocation Glynn kernel `_glynn_small` (with `:auto` or `:glynn`).
+# Measured on the M1, per call including setup: 16–60 ns at n = 1…4 and 0.6–1.0 µs at
+# n = 7…8, against 50–100 ns and 0.65–1.0 µs through the general path (naive expansion
+# at n ≤ 3, Gray-code kernel above). From n = 9 the general kernel is faster.
+const SMALL_GLYNN_MIN_N = 1
+const SMALL_GLYNN_MAX_N = 8
+
 # Frontier layers with at least FRONTIER_PARALLEL_STATES states are expanded in
 # parallel, with contributions grouped into 2^FRONTIER_BUCKETS_LOG2 hash groups. These
 # two are fixed (independent of the thread count), which keeps the result identical for
