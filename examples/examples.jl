@@ -9,6 +9,7 @@ const EXAMPLES = [
     "kekule_structures" => "Kekulé structures",
     "dimer_coverings" => "Dimer coverings",
     "order_statistics" => "Order statistics",
+    "victim_identification" => "Victim identification",
 ]
 
 const REPO = "https://github.com/randsley/MatrixPermanents.jl"

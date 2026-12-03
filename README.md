@@ -93,6 +93,9 @@ and as Jupyter notebooks in [`examples/notebooks`](examples/notebooks):
   strips up to 6×200, and boards with holes.
 * **Order statistics**: the Bapat–Beg formula for non-identically distributed variables,
   and why a cancellation-free method (`:multiset_dp`) is needed in floating point.
+* **Disaster victim identification**: exact posterior probabilities of DNA
+  identifications from rectangular permanents, with exclusions handled by block
+  decomposition, and where `Float64` fails.
 
 ## Citing
 
