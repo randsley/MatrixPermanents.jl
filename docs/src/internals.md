@@ -32,6 +32,7 @@ ModMultiset
 _mod_multiset_block_sum
 _mod_multiset_sum
 _mod_multiset_sum_backend
+_float_sum_backend
 FrontierPlan
 _frontier_dp
 _frontier_layer_parallel
