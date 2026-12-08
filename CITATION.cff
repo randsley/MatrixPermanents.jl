@@ -39,3 +39,20 @@ keywords:
   - exact arithmetic
   - multi-modular arithmetic
   - GPU
+preferred-citation:
+  type: article
+  status: preprint
+  title: "MatrixPermanents.jl: fast, exact and structure-aware matrix permanents in Julia"
+  authors:
+    - family-names: Randsley
+      given-names: Nigel
+      affiliation: Independent Researcher
+      orcid: "https://orcid.org/0000-0001-5291-8938"
+  year: 2026
+  month: 12
+  date-published: "2026-12-08"
+  publisher:
+    name: Zenodo
+  doi: 10.5281/zenodo.24973978
+  url: "https://doi.org/10.5281/zenodo.24973978"
+  license: CC-BY-4.0
