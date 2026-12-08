@@ -1,7 +1,7 @@
 ---
 title: 'MatrixPermanents.jl: fast, exact and structure-aware matrix permanents in Julia'
 author: 'Nigel Randsley'
-date: 30 November 2026
+date: 8 December 2026
 abstract: |
   The permanent of a square matrix is #P-hard to compute. It counts perfect matchings
   and gives the amplitudes of linear-optical networks, which makes it the core of
