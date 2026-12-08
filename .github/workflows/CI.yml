@@ -45,6 +45,10 @@ jobs:
         os:
           - ubuntu-latest
           - macOS-latest
+        # macOS runners are scarce: test macOS on the current Julia only.
+        exclude:
+          - version: 'lts'
+            os: macOS-latest
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
