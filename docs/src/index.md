@@ -58,6 +58,29 @@ closed-form results (also available as Jupyter notebooks in `examples/notebooks`
 * [Order statistics](@ref "Statistics: order statistics of non-identical variables"): the Bapat–Beg formula, and floating-point accuracy.
 * [Victim identification](@ref "Forensic genetics: disaster victim identification"): exact posterior probabilities of DNA identifications, from rectangular permanents.
 
+## Citing
+
+If you use MatrixPermanents.jl in your work, please cite the preprint:
+
+> N. Randsley, *MatrixPermanents.jl: fast, exact and structure-aware matrix permanents in
+> Julia*, Zenodo preprint (2026),
+> [doi:10.5281/zenodo.24973978](https://doi.org/10.5281/zenodo.24973978).
+
+```bibtex
+@misc{Randsley2026MatrixPermanents,
+  author    = {Randsley, Nigel},
+  title     = {{MatrixPermanents.jl}: fast, exact and structure-aware matrix permanents in {Julia}},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.24973978},
+  note      = {Preprint}
+}
+```
+
+To cite a specific release of the software, use its Zenodo record: the concept DOI
+[10.5281/zenodo.24972524](https://doi.org/10.5281/zenodo.24972524) always resolves to the
+latest version.
+
 ## Contents
 
 ```@contents
