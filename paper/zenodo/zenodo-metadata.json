@@ -25,6 +25,12 @@
     ],
     "related_identifiers": [
       {
+        "identifier": "10.5281/zenodo.24972525",
+        "relation": "isSupplementedBy",
+        "resource_type": "software",
+        "scheme": "doi"
+      },
+      {
         "identifier": "https://github.com/randsley/MatrixPermanents.jl",
         "relation": "isSupplementedBy",
         "resource_type": "software",

@@ -1,6 +1,7 @@
 # Software and data availability
 
 - **Source code:** <https://github.com/randsley/MatrixPermanents.jl>, MIT license.
+  Version 0.1.0 is archived on Zenodo, doi:[10.5281/zenodo.24972525](https://doi.org/10.5281/zenodo.24972525).
 - **Documentation:** <https://randsley.github.io/MatrixPermanents.jl/stable/>, including
   the algorithms, the exactness and overflow policy, and the full benchmark tables.
 - **Benchmarks:** the scripts, raw timings (CSV) and machine descriptions are in the
