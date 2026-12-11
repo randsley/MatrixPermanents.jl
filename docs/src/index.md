@@ -18,9 +18,10 @@ Fast matrix permanents in Julia, exact when the inputs are exact:
 * **Gray-code Ryser, Nijenhuis–Wilf and Glynn** kernels with O(m) work and no allocation
   per term. Results wider than 128 bits use multi-modular arithmetic: residues modulo
   many 31-bit primes, vectorised across primes, recombined by the Chinese remainder theorem.
-* **Structure-aware**: block-diagonal patterns, repeated rows or columns and sparse or
-  banded matrices are detected by `:auto` and computed far below ``2^n`` cost (e.g. a
-  200×200 band matrix of bandwidth 4 in about 2 ms).
+* **Structure-aware**: block-diagonal patterns, repeated rows or columns, sparse or
+  banded matrices (`:frontier`) and tree-like sparsity such as arrowheads (`:treewidth`,
+  a DP on a tree decomposition) are detected by `:auto` and computed far below ``2^n``
+  cost (e.g. a 200×200 band matrix of bandwidth 4 in about 2 ms).
 * **Deterministic multithreading.** The result is bitwise identical for any thread
   count, including for floating point.
 * **GPU support** (`backend = MetalBackend()`, CUDA, …) for exact integer

@@ -24,6 +24,11 @@ julia> permanent(BigInt, ones(Int, 25, 25)) == factorial(big(25))
 true
 
 julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (Apple M1)
+
+julia> A = [i == j ? 2 : (i == 1 || j == 1 ? 1 : 0) for i in 1:1000, j in 1:1000];  # arrowhead
+
+julia> permanent(BigInt, A) == big(2)^1000 + 999 * big(2)^998   # :auto picks :treewidth
+true
 ```
 
 * `permanent(A; method = :auto | :naive | :ryser | :glynn | :dft | :multiset | :multiset_dp | :frontier | :treewidth, threads = true)` for square
@@ -38,12 +43,21 @@ julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (A
   rather than returning a wrong value.
 * `method = :dft`: Fonollosa's discrete-Fourier formula in modular arithmetic, an
   exact cross-check that shares no algebra with Ryser or Glynn.
-* Structure-aware methods, chosen automatically by `:auto`: block decomposition into
-  connected components, `:multiset` for repeated columns or rows (Π(μ_k+1) terms), and
-  `:frontier` for sparse and banded matrices (cost exponential in the frontier width,
-  linear in n for fixed bandwidth), and `:treewidth` for tree-like sparsity (a DP on a
-  tree decomposition of the bipartite graph of nonzeros, after Cifuentes & Parrilo
-  2016; for example an arrowhead, a band with a dense first row and column).
+* Structure-aware methods, chosen automatically by `:auto` from a calibrated cost model:
+  * block decomposition into connected components;
+  * `:multiset` for repeated columns or rows (Π(μ_k+1) terms instead of 2ⁿ);
+  * `:frontier` for sparse and banded matrices: a row-by-row DP whose cost is
+    exponential in the frontier width and linear in n for fixed bandwidth, with row
+    orders (Cuthill–McKee) that recover bands hidden by row and column permutations;
+  * `:treewidth` for tree-like sparsity that has no good row order: a matching DP on a
+    tree decomposition of the bipartite graph of nonzeros (after Cifuentes & Parrilo,
+    2016), linear in n for fixed treewidth. Examples are arrowheads (a band with a dense
+    first row and column), chains of dense blocks, and random sparse matrices with a few
+    nonzeros per row. It adds only products of entries, so it is exact over any
+    commutative ring and free of cancellation in floating point.
+
+  Both DPs run large layers on all threads. Choosing a method is cheap: for a
+  1000 × 1000 sparse matrix `:auto` costs a few milliseconds beyond the method itself.
 * GPU support through a KernelAbstractions package extension:
   `permanent(A; backend = MetalBackend())` (or `CUDABackend()`, …) runs the exact
   multi-modular kernel on the device, for integer, Gaussian-integer and rational
@@ -77,7 +91,8 @@ separate implementation that focuses on the computation of the permanent itself:
   `ryser` at n = 22).
 * **Rectangular matrices, multithreading and GPUs**, none of which Permanents.jl supports.
 * **Structure-aware methods** (`:auto`): block decomposition, repeated rows or columns,
-  and sparse or banded matrices, which reach sizes far beyond the dense 2ⁿ methods.
+  and sparse, banded or tree-like sparse matrices, which reach sizes far beyond the
+  dense 2ⁿ methods.
 * **Speed.** For dense `Float64` matrices, MatrixPermanents.jl on one thread is 1.5×
   faster than Permanents.jl's `ryser` at n = 28, and 7× faster on 8 threads; see the
   [benchmarks](https://randsley.github.io/MatrixPermanents.jl/dev/benchmarks/).
