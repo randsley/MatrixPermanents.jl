@@ -23,8 +23,8 @@ authors:
 repository-code: "https://github.com/randsley/MatrixPermanents.jl"
 url: "https://randsley.github.io/MatrixPermanents.jl/stable/"
 license: MIT
-version: 0.1.0
-date-released: "2026-12-08"
+version: 0.2.0
+date-released: "2026-12-11"
 doi: 10.5281/zenodo.24972524
 identifiers:
   - type: doi
@@ -33,6 +33,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24972525
     description: "Version 0.1.0"
+  - type: doi
+    value: 10.5281/zenodo.25107338
+    description: "Version 0.2.0"
 keywords:
   - permanent
   - Julia

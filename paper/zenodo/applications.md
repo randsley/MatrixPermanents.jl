@@ -1,6 +1,6 @@
 # Applications
 
-The documentation contains four worked examples, also distributed as executed Jupyter
+The documentation contains five worked examples, also distributed as executed Jupyter
 notebooks in `examples/notebooks`. Each one checks its results against an independent
 source.
 
@@ -49,4 +49,17 @@ to stay within `Float64` range) are:
 The alternating series has lost all accuracy by $n = 100$, while the dynamic programme
 stays within a few hundred units in the last place. `permanent(M)` selects it
 automatically for nonnegative floating-point matrices with repeated columns.
+
+**Disaster victim identification.** After a mass-fatality incident, $m$ sets of remains
+are matched to $n \ge m$ missing persons from DNA likelihood ratios $L_{ij}$. Treating
+identification as an assignment problem [@Narahara2013], the posterior probability that
+remains $i$ belong to person $j$ is $L_{ij}\operatorname{per}L^{(i,j)}/\operatorname{per}L$,
+a ratio of rectangular permanents. The example checks the posteriors exactly against a
+sum over all injective maps. In a simulated incident with 45 remains and 60 missing
+persons, the exclusions split $L$ into independent blocks, the largest $13\times 15$,
+which `:auto` detects; exact rational posteriors identify 44 remains at probability
+0.999 or more, all correctly, against 42 when each remains are considered alone. In
+`Float64`, rectangular likelihood matrices whose ratios span twenty orders of magnitude
+can lose digits to cancellation (one of twelve test problems is wrong in the first
+decimal), which is why the example computes exactly.
 
