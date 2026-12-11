@@ -16,6 +16,7 @@ const EXAMPLES = [
 const TUTORIALS = [
     "getting_started" => "Getting started",
     "exact_arithmetic" => "Exact arithmetic",
+    "structure_and_auto" => "Structure and :auto",
 ]
 
 const REPO = "https://github.com/randsley/MatrixPermanents.jl"

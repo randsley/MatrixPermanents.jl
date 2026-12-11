@@ -1,7 +1,7 @@
 # Tutorials for MatrixPermanents.jl: coverage audit and plan
 
 Status: **plan agreed** (2026-12-11): the six tutorials of §2 and the usage examples of §3;
-decisions in §5. Usage examples done; T1 and T2 done.
+decisions in §5. Usage examples done; T1, T2 and T4 done.
 
 ## 1. What the worked examples cover
 
@@ -206,4 +206,5 @@ table, both doctested. T1 done (docs section "Tutorials", notebook). T2 done
 (`examples/exact_arithmetic.jl`); writing it found two bugs for types that opt in to
 exact halving, fixed with tests: rectangular Glynn divided by (n-m)!, which can be zero
 (e.g. GF(7)), and the Nijenhuis–Wilf finish multiplied by an `Int`. It also documents
-semirings (max-plus) with the subtraction-free methods. Next: T4, then T3.
+semirings (max-plus) with the subtraction-free methods. T4 done
+(`examples/structure_and_auto.jl`). Next: T3.
