@@ -139,7 +139,7 @@ inclusion–exclusion.
    (`_treewidth_cost`): a planning charge of `TREE_SETUP_COST`·mn +
    `TREE_FILL_COST`·nnz²/(m+n), checked against the best cost so far before any planning,
    plus `TREE_COST` per unit of the estimate; wide accumulators as for `:frontier`. The
-   winning plan is handed to the run (`TreePlanRef`), so it is not planned twice.
+   winning plan is handed to the run (now `_Decision.plan`), so it is not planned twice.
    Planning got a heap-ordered elimination and exact incremental fill updates (same
    orders as before: 610/610 on random patterns): 1000 × 1000 shuffled arrowhead, 80 →
    24 ms. Constants measured here (Windows x86-64) and scaled to the M1 units by the

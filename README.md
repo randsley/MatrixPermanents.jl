@@ -58,6 +58,8 @@ true
 
   Both DPs run large layers on all threads. Choosing a method is cheap: for a
   1000 × 1000 sparse matrix `:auto` costs a few milliseconds beyond the method itself.
+  `MatrixPermanents.plan(A)` shows the choice without computing the permanent: the
+  method, the arithmetic, a rough time, the candidates compared and the structure found.
 * GPU support through a KernelAbstractions package extension:
   `permanent(A; backend = MetalBackend())` (or `CUDABackend()`, …) runs the exact
   multi-modular kernel on the device, for integer, Gaussian-integer and rational

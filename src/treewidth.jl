@@ -234,8 +234,9 @@ set S of bag vertices already matched, and every forgotten row is matched. In th
 case every forgotten column is matched too, and each matching edge uses one row and one
 column, so |S ∩ rows| − |S ∩ cols| = δ := below_cols − below_rows and there are
 binomial(r + c, c + δ) such subsets for r rows and c columns in the bag (Vandermonde).
-For m < n a forgotten column may stay unmatched, so δ is only an upper bound and the
-slices up to δ are summed.
+For m < n a forgotten column may stay unmatched: d = |S ∩ rows| − |S ∩ cols| equals
+(forgotten columns matched) − below_rows, so −below_rows ≤ d ≤ δ, and also −c ≤ d ≤ r;
+the slices binomial(r + c, c + d) over that range are summed.
 """
 function _tree_states(bag::Vector{Int}, m::Int, square::Bool, below_rows::Int, below_cols::Int)
     r = count(<=(m), bag)
@@ -243,7 +244,7 @@ function _tree_states(bag::Vector{Int}, m::Int, square::Bool, below_rows::Int, b
     δ = below_cols - below_rows
     square && return _binom0(r + c, c + δ)
     s = 0.0
-    for d in -r:δ
+    for d in max(-c, -below_rows):min(r, δ)
         s += _binom0(r + c, c + d)
     end
     return s
@@ -352,7 +353,16 @@ end
 # A plan handed from `:auto`'s cost model to the run (`nothing`: none made): the tree
 # decomposition of `:treewidth` or the row order of `:frontier`.
 const StructuredPlan = Union{Nothing, TreeDecomposition, FrontierPlan}
-const PlanRef = Base.RefValue{StructuredPlan}
+
+# What the method selection decided, filled in by `_select_exact`/`_select_field` and
+# `_consider_structured`: the structured plan for the run, and the cost of every
+# candidate compared (in cost-model units, accumulator width included), in the order
+# compared. `permanent` uses only `plan`; `MatrixPermanents.plan` reports `costs`.
+mutable struct _Decision
+    plan::StructuredPlan
+    costs::Vector{Pair{Symbol, Float64}}
+end
+_Decision() = _Decision(nothing, Pair{Symbol, Float64}[])
 
 """
     _treewidth_cost(A, bound) -> (cost in units, plan or nothing)
@@ -385,13 +395,15 @@ accepted for the common interface).
 function _run_treewidth(A::Matrix{T}, threads::Bool,
                         plan::Union{Nothing, TreeDecomposition} = nothing) where {T}
     td = plan === nothing ? _tree_plan(A) : plan
-    isfinite(td.cost) ||
-        throw(ArgumentError("method = :treewidth supports tree decompositions with bags of at " *
-                            "most $(TREE_MAX_BAG) vertices; the elimination heuristics found " *
-                            "none for this $(size(A, 1))×$(size(A, 2)) matrix (its treewidth " *
-                            "is at least $(TREE_MAX_BAG - 1) or the heuristics miss it)"))
+    isfinite(td.cost) || throw(_treewidth_refusal(A))
     return _treewidth_dp(A, td, threads)
 end
+
+_treewidth_refusal(A::AbstractMatrix) =
+    ArgumentError("method = :treewidth supports tree decompositions with bags of at most " *
+                  "$(TREE_MAX_BAG) vertices; the elimination heuristics found none for this " *
+                  "$(size(A, 1))×$(size(A, 2)) matrix (its treewidth is at least " *
+                  "$(TREE_MAX_BAG - 1) or the heuristics miss it)")
 
 # ------------------------------------------------------------------ table passes
 #

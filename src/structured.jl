@@ -950,11 +950,13 @@ end
 function _run_frontier(A::Matrix{T}, threads::Bool,
                        given::Union{Nothing, FrontierPlan} = nothing) where {T}
     plan = given === nothing ? _frontier_plan(A) : given
-    isfinite(plan.cost) ||
-        throw(ArgumentError("method = :frontier supports at most 64 simultaneously open " *
-                            "columns; this matrix needs more in every row order tried"))
+    isfinite(plan.cost) || throw(_frontier_refusal())
     return _frontier_dp(plan.transpose ? permutedims(A) : A, plan.order, threads)
 end
+
+_frontier_refusal() =
+    ArgumentError("method = :frontier supports at most 64 simultaneously open columns; " *
+                  "this matrix needs more in every row order tried")
 
 # One frontier layer: the states (keys[s], vals[s]) in their canonical order, the
 # current row's nonzeros as (slot bit, entry), and the closing mask R.

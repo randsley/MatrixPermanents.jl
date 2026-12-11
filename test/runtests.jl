@@ -579,6 +579,25 @@ end
             end
             @test Dict(zip(jk, jv)) == ref
         end
+        # A join where both branches reach column 3: per = 2·11 + 2·7 + 3·11 = 69; letting
+        # both branches use column 3 would give 90. Rows as given and transposed.
+        Aj = [2 0 3; 0 11 7]
+        tdj = MP._tree_plan(Aj)
+        @test any(k -> count(==(k), tdj.parent) >= 2, eachindex(tdj.parent))   # has a join
+        @test permanent(Aj; method = :treewidth) == 69
+        @test permanent(permutedims(Aj); method = :treewidth) == 69
+        @test permanent(big.(Aj) .// 1; method = :treewidth) == 69
+        # State counts: subsets S of a bag with r rows and c columns such that
+        # |S ∩ rows| − |S ∩ cols| = f − below_rows for f forgotten columns matched
+        # (f = below_cols when square, 0 ≤ f ≤ below_cols otherwise), counted directly.
+        @test MP._tree_states([5], 2, false, 1, 1) == 2         # {} and {column}
+        for r in 0:3, c in 0:3, br in 0:3, bc in 0:4, square in (true, false)
+            bag = vcat(1:r, 100 .+ (1:c))
+            fs = square ? (bc:bc) : (0:bc)
+            want = sum(binomial(r, p) * binomial(c, q) for p in 0:r, q in 0:c
+                       if any(f -> p - q == f - br, fs); init = 0)
+            @test MP._tree_states(bag, 99, square, br, bc) == want
+        end
         # Refusals: no decomposition within 64-vertex bags; no accelerator path.
         @test_throws ArgumentError permanent(rand(rng, 1:3, 70, 70); method = :treewidth)
         err = try permanent(rand(rng, 1:3, 70, 70); method = :treewidth) catch e; e end
@@ -592,12 +611,12 @@ end
         # :auto plans a tree and hands the plan to the run (likewise a :frontier plan).
         Aw = shuffle(arrowhead(150, 2))
         @test !isfinite(MP._frontier_plan(Aw).cost)
-        tp = MP.PlanRef(nothing)
+        tp = MP._Decision()
         @test MP._select_exact(:auto, Aw, Inf, nothing, tp)[1] === :treewidth
-        @test tp[] isa MP.TreeDecomposition && MP._check_tree_decomposition(Aw, tp[])
-        tp = MP.PlanRef(nothing)
+        @test tp.plan isa MP.TreeDecomposition && MP._check_tree_decomposition(Aw, tp.plan)
+        tp = MP._Decision()
         @test MP._select_field(:auto, Float64.(Aw), true, Float64, tp) === :treewidth
-        @test tp[] isa MP.TreeDecomposition
+        @test tp.plan isa MP.TreeDecomposition
         x = permanent(BigInt, Aw; method = :treewidth)
         @test permanent(BigInt, Aw) == x
         @test permanent(Float64.(Aw)) ≈ x rtol = 1e-12
@@ -605,9 +624,9 @@ end
         # Plain bands stay with :frontier, which is cheaper there; dense matrices with the
         # dense methods (no tree is planned: more than half the entries are nonzero).
         B = shuffle(banded(rng, 200, 3, r -> rand(r, 1:3)))
-        tp = MP.PlanRef(nothing)
+        tp = MP._Decision()
         @test MP._select_exact(:auto, B, Inf, nothing, tp)[1] === :frontier
-        @test tp[] isa MP.FrontierPlan && tp[].cost == MP._frontier_plan(B).cost
+        @test tp.plan isa MP.FrontierPlan && tp.plan.cost == MP._frontier_plan(B).cost
         @test MP._treewidth_cost(ones(Int, 30, 30), Inf) === (Inf, nothing)
         @test MP._select_field(:auto, rand(rng, 20, 20), true, Float64) === :glynn
         # The planning charge is checked before planning.
@@ -1027,6 +1046,71 @@ end
         C = BigInt.(rand(rng, -1:1, n, n))
         C[rand(rng, 1:n), :] .= rand(rng, -big(2)^62:big(2)^62, n) .÷ n
         @test permanent(C) == permanent(C; method = :naive)
+    end
+end
+
+@testset "MatrixPermanents.plan" begin
+    rng = MersenneTwister(2026)
+    arrow(n) = (A = zeros(Int, n, n); for i in 1:n; A[i, i] = 2; A[1, i] = 1; A[i, 1] = 1; end; A)
+    band = banded(rng, 200, 1, _ -> 1)
+    blocks = zeros(Int, 30, 30); blocks[1:15, 1:15] .= 1; blocks[16:30, 16:30] .= 2
+    cases = [big.(band) => :frontier, big.(arrow(300)) => :treewidth, Float64.(arrow(300)) => :treewidth,
+             big.(ones(Int, 21, 21)) => :multiset, big.(rand(rng, -9:9, 18, 18)) => :glynn,
+             rand(rng, 20, 20) => :glynn, rand(rng, 5, 5) => :glynn, [1 2; 3 4; 5 6] => :naive,
+             big.(rand(rng, -9:9, 12, 12)) .// 7 => :glynn, big.(blocks) => :blocks,
+             zeros(Int, 0, 3) => :none, [1 2 3; 0 0 0] => :none]
+    blocks = big.(blocks)
+    for (A, alg) in cases
+        p = MP.plan(A)
+        @test p.method === alg
+        @test p.size == size(A) && p.element_type === eltype(A)
+        @test p.result_type === typeof(permanent(A))
+        @test p.transposed == (size(A, 1) > size(A, 2))
+        # The planned method computes the same value as :auto (blocks and trivial cases
+        # have no single method).
+        if alg !== :blocks && alg !== :none
+            @test permanent(A; method = alg) == permanent(A) || permanent(A; method = alg) ≈ permanent(A)
+            @test isfinite(p.cost) && p.cost > 0
+        end
+        @test occursin("PermanentPlan for a $(size(A, 1))×$(size(A, 2)) matrix", sprint(show, MIME"text/plain"(), p))
+    end
+    p = MP.plan(blocks)
+    @test length(p.blocks) == 2 && all(b -> b.method === :multiset, p.blocks)
+    @test p.cost ≈ sum(b.cost for b in p.blocks)
+    # :auto records every candidate it compared, and the chosen one is the cheapest.
+    p = MP.plan(big.(arrow(300)))
+    @test first.(p.compared) == [:naive, :multiset, :frontier, :treewidth]
+    @test p.cost == minimum(last.(p.compared))
+    # Arithmetic follows the magnitude bound; the result type follows the input.
+    @test MP.plan(rand(rng, -9:9, 10, 10)).arithmetic == "Int64 (wrapping)"
+    @test MP.plan(BigInt, ones(Int, 40, 40); method = :glynn).arithmetic == "multi-modular (8 primes)"
+    @test MP.plan(BigInt, ones(Int, 40, 40); method = :glynn).result_type === BigInt
+    @test MP.plan(Float32.(rand(rng, 12, 12))).arithmetic == "Float64"
+    # Explicit methods: their own cost (a dense 40×40 Glynn is hours), no comparison.
+    p = MP.plan(ones(Int, 40, 40); method = :glynn)
+    @test p.method === :glynn && isempty(p.compared) && p.cost * MP._UNIT_SECONDS > 3600
+    # Structure: the frontier width, checked against a direct count over the plan's order.
+    s = MP.plan(BigInt, band).structure
+    @test (s.nnz, s.distinct_columns, s.frontier_width, s.treewidth) == (598, 200, 3, 2)
+    A = [rand(rng) < 0.08 ? rand(rng, 1:3) : 0 for _ in 1:40, _ in 1:40]
+    fp = MP._frontier_plan(A)
+    if isfinite(fp.cost)
+        B = fp.transpose ? permutedims(A) : A
+        opened = falses(size(B, 2)); w = 0
+        for (t, i) in enumerate(fp.order)
+            done = [j for j in axes(B, 2) if !any(!iszero, B[fp.order[(t + 1):end], j])]
+            opened .|= .!iszero.(B[i, :])
+            w = max(w, count(opened))
+            opened[done] .= false
+        end
+        @test MP.plan(A).structure.frontier_width == w
+    end
+    # The same refusals as permanent, with the same messages.
+    msg(f) = try f(); "" catch e; sprint(showerror, e) end
+    for (A, m) in ((ones(2, 2), :laplace), (rand(rng, 3, 3), :dft), (ones(2, 64), :ryser),
+                   (rand(rng, 70, 70), :frontier), (rand(rng, 70, 70), :treewidth))
+        e = msg(() -> permanent(A; method = m))
+        @test !isempty(e) && msg(() -> MP.plan(A; method = m)) == e
     end
 end
 

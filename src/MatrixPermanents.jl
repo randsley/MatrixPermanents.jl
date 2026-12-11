@@ -8,6 +8,11 @@ module MatrixPermanents
 
 export permanent
 
+# Public but not exported (`plan` is a common name): `MatrixPermanents.plan(A)`.
+@static if VERSION >= v"1.11.0-DEV.469"
+    eval(Meta.parse("public plan, PermanentPlan, exact_halving"))
+end
+
 include("thresholds.jl")
 include("gray.jl")
 include("bigint.jl")
@@ -21,5 +26,6 @@ include("treewidth.jl")
 include("bounds.jl")
 include("pipelines.jl")
 include("api.jl")
+include("plan.jl")
 
 end

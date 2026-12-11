@@ -57,23 +57,27 @@ _feasible(alg::Symbol, m::Int, n::Int, halved::Bool) =
 # `wcost(alg)` is the relative cost of the accumulator for that method, and `glynn`
 # whether the multiset series runs in its Glynn form (floating point). Returns the
 # cheaper of (best, cost) and the structured methods. When `:frontier` or `:treewidth`
-# wins, its plan is stored in `tplan`, so the run does not plan again.
+# wins, its plan is stored in `dec.plan`, so the run does not plan again; every cost
+# compared is recorded in `dec.costs`.
 function _consider_structured(A::Matrix, best::Symbol, cost::Float64, wcost, glynn::Bool,
-                              tplan::PlanRef = PlanRef(nothing))
+                              dec::_Decision = _Decision())
     cost <= STRUCTURE_MIN_COST && return best, cost
     c = _multiset_cost(A, glynn) * wcost(:multiset)
+    push!(dec.costs, :multiset => c)
     c < cost && ((best, cost) = (:multiset, c))
     c, fp = _frontier_cost(A)
     c *= wcost(:frontier)
+    push!(dec.costs, :frontier => c)
     if c < cost
         best, cost = :frontier, c
-        tplan[] = fp
+        dec.plan = fp
     end
     w = wcost(:treewidth)
-    c, td = _treewidth_cost(A, cost / w)
+    c, td = _treewidth_cost(A, cost / w)    # Inf when not planned (cannot win)
+    push!(dec.costs, :treewidth => c * w)
     if c * w < cost
         best, cost = :treewidth, c * w
-        tplan[] = td
+        dec.plan = td
     end
     return best, cost
 end
@@ -111,7 +115,7 @@ _exact_shift(alg::Symbol, m::Int, n::Int) = alg === :glynn ? _glynn_shift(m, n) 
 # applies. It is evaluated lazily, only when some candidate needs 128 bits. `K` is the
 # number of primes for the wide tier (`nothing`: beyond the prime table, use GMP).
 function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, Int},
-                       tplan::PlanRef = PlanRef(nothing))
+                       dec::_Decision = _Decision())
     m, n = size(A)
     if method !== :auto
         method in STRUCTURED && return method, 0, _required_width(B, 0)
@@ -124,6 +128,7 @@ function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, 
     k = 0
     bits = _required_width(B, 0)
     cost = _base_cost(:naive, m, n, false) * _width_cost(bits, false, nothing)
+    push!(dec.costs, :naive => cost)
     for alg in (:glynn, :ryser)
         _feasible(alg, m, n, false) || continue
         ka = _exact_shift(alg, m, n)
@@ -132,12 +137,13 @@ function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, 
             split = _lane_layout(A) === nothing ? 1 : 2
         end
         ca = _base_cost(alg, m, n, false) * _width_cost(ba, split == 2, K)
+        push!(dec.costs, alg => ca)
         if ca < cost
             best, k, bits, cost = alg, ka, ba, ca
         end
     end
     b0 = _required_width(B, 0)
-    s, _ = _consider_structured(A, best, cost, alg -> _structured_width_cost(alg, b0, K), false, tplan)
+    s, _ = _consider_structured(A, best, cost, alg -> _structured_width_cost(alg, b0, K), false, dec)
     s === best || return s, 0, b0
     return best, k, bits
 end
@@ -239,19 +245,30 @@ function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
     method === :dft && return _checked_result(R, _run_dft(A, lB, threads))
     B = exp2(lB)
     K = _mod_prime_count(lB)
-    tplan = PlanRef(nothing)
-    alg, k, bits = _select_exact(method, A, B, K, tplan)
-    if bits == 64
-        return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads, tplan[]))
-    elseif bits == 128
-        return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads, tplan[]))
-    elseif (alg === :ryser || alg === :glynn) && K !== nothing
+    dec = _Decision()
+    alg, k, bits = _select_exact(method, A, B, K, dec)
+    arith = _exact_arithmetic(alg, bits, K)
+    if arith === :int64
+        return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads, dec.plan))
+    elseif arith === :int128
+        return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads, dec.plan))
+    elseif arith === :modular && K !== nothing     # (always true here; narrows K for the compiler)
+        alg === :multiset && return _checked_result(R, _run_modular_multiset(A, K, threads))
         return _checked_result(R, _run_modular(A, alg, K, threads))
-    elseif alg === :multiset && K !== nothing
-        return _checked_result(R, _run_modular_multiset(A, K, threads))
     else
-        return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads, tplan[]))
+        return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads, dec.plan))
     end
+end
+
+# Arithmetic of the exact CPU pipeline for method `alg` with accumulator width `bits`
+# (64, 128, or 0: wide) and `K` primes for the wide tier (`nothing`: beyond the prime
+# table): wrapping `:int64` or `:int128`, `:modular` (the dense series and `:multiset`
+# in residue lanes), or `:bigint` (the other methods, and everything beyond the table).
+function _exact_arithmetic(alg::Symbol, bits::Int, K::Union{Nothing, Int})
+    bits == 64 && return :int64
+    bits == 128 && return :int128
+    K !== nothing && alg in (:ryser, :glynn, :multiset) && return :modular
+    return :bigint
 end
 
 # --------------------------------------------------------------- rationals
@@ -260,8 +277,8 @@ end
 # d_i of its denominators gives an integer matrix, whose permanent is computed exactly by
 # the integer pipeline (machine words when the bound allows) and then divided by Π d_i.
 
-function _permanent_rational(A::Matrix{Rational{T}}, ::Type{Rational{U}}, method::Symbol,
-                             threads::Bool, backend = nothing) where {T, U}
+# Row i scaled by the lcm d_i of its denominators: the integer matrix Z and Π d_i.
+function _rational_to_integer(A::Matrix{<:Rational})
     m, n = size(A)
     Z = Matrix{BigInt}(undef, m, n)
     dprod = big(1)
@@ -276,6 +293,12 @@ function _permanent_rational(A::Matrix{Rational{T}}, ::Type{Rational{U}}, method
         end
         dprod *= d
     end
+    return Z, dprod
+end
+
+function _permanent_rational(A::Matrix{Rational{T}}, ::Type{Rational{U}}, method::Symbol,
+                             threads::Bool, backend = nothing) where {T, U}
+    Z, dprod = _rational_to_integer(A)
     q = _permanent_exact(Z, BigInt, method, threads, backend) // dprod
     if !(_fits(U, numerator(q)) && _fits(U, denominator(q)))
         throw(OverflowError("the permanent $q does not fit in Rational{$U}; compute it " *
@@ -313,7 +336,7 @@ _pow2_scale(z::Complex{<:AbstractFloat}, k::Int) = complex(ldexp(real(z), -k), l
 _pow2_scale(x, k::Int) = x / big(2)^k
 
 function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
-                       tplan::PlanRef = PlanRef(nothing)) where {T}
+                       dec::_Decision = _Decision()) where {T}
     m, n = size(A)
     if method !== :auto
         if method === :dft
@@ -331,22 +354,25 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
     end
     best = :naive
     cost = _base_cost(:naive, m, n, halving)
+    push!(dec.costs, :naive => cost)
     candidates = halving ? (:glynn, :ryser) : (:ryser,)
     for alg in candidates
         _feasible(alg, m, n, halving) || continue
         c = _base_cost(alg, m, n, halving)
+        push!(dec.costs, alg => c)
         if c < cost
             best, cost = alg, c
         end
     end
     dense = cost
-    best, cost = _consider_structured(A, best, cost, _ -> 1.0, halving, tplan)
+    best, cost = _consider_structured(A, best, cost, _ -> 1.0, halving, dec)
     # Nonnegative real floating point with repeated columns or rows: the alternating
     # series (dense or multiset) can cancel catastrophically, so the cancellation-free
     # `:multiset_dp` is used whenever its states fit, even where the multiset series
     # would be cheaper (it runs on all threads, the DP on one).
     if dense > STRUCTURE_MIN_COST && eltype(A) <: AbstractFloat && _nonnegative(A)
         c = _multiset_dp_cost(A)
+        push!(dec.costs, :multiset_dp => c)
         c < Inf && (best === :multiset || c < cost) && (best = :multiset_dp)
     end
     return best
@@ -428,9 +454,9 @@ function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
        SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}
         return convert(R, _glynn_small(Ac))
     end
-    tplan = PlanRef(nothing)
-    alg = _select_field(method, Ac, halving, T, tplan)
-    return convert(R, _run_field(Ac, alg, halving, threads, tplan[]))
+    dec = _Decision()
+    alg = _select_field(method, Ac, halving, T, dec)
+    return convert(R, _run_field(Ac, alg, halving, threads, dec.plan))
 end
 
 """

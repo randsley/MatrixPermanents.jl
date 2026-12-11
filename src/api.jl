@@ -202,20 +202,100 @@ permanent(BigInt, rand(-2^62:2^62, 26, 26); backend = MetalBackend())
 
 # Examples
 
+The basics, and the result type, which follows the element type:
+
 ```jldoctest
-julia> permanent([1 2; 3 4])
+julia> permanent([1 2; 3 4])                    # 1·4 + 2·3
 10
 
 julia> permanent(ones(Int, 20, 20)) == factorial(20)
 true
 
-julia> permanent([1 2 3; 4 5 6])          # 2×3: sum over injective maps
-58
-
 julia> permanent([1//2 1//3; 1//5 1//7])
 29//210
 
+julia> permanent([1+2im 3; 4 5-1im])            # Gaussian integers
+19 + 9im
+
+julia> permanent(Bool[1 1 0; 0 1 1; 1 0 1])     # counts perfect matchings, as an Int
+2
+
+julia> permanent(Float32[1 2; 3 4])
+10.0f0
+```
+
+Rectangular and empty matrices:
+
+```jldoctest
+julia> permanent([1 2 3; 4 5 6])                # 2×3: sum over injective maps
+58
+
+julia> permanent([1 2; 3 4; 5 6]) == permanent([1 3 5; 2 4 6])   # m > n: the transpose
+true
+
+julia> permanent(zeros(Int, 0, 3))
+1
+```
+
+Integer results that do not fit throw instead of wrapping; ask for a wider type:
+
+```jldoctest
+julia> permanent(ones(Int, 21, 21))
+ERROR: OverflowError: the permanent 51090942171709440000 does not fit in Int64; compute it in a wider type, e.g. permanent(BigInt, A) or permanent(Int128, A)
+[...]
+
+julia> permanent(Int128, ones(Int, 21, 21))
+51090942171709440000
+
 julia> permanent(BigInt, ones(Int, 25, 25)) == factorial(big(25))
+true
+```
+
+Choosing a method. All give the same value; `:dft` is an independent exact check for
+integer matrices. [`MatrixPermanents.plan`](@ref) shows what `:auto` would choose.
+
+```jldoctest
+julia> A = [3 1 4; 1 5 9; 2 6 5];
+
+julia> [permanent(A; method = m) for m in (:naive, :ryser, :glynn, :dft)]
+4-element Vector{Int64}:
+ 324
+ 324
+ 324
+ 324
+
+julia> MatrixPermanents.plan(rand(20, 20)).method
+:glynn
+```
+
+Structure: sparse matrices far beyond the dense methods' reach, here a 200×200
+tridiagonal matrix (a Fibonacci number) and a 1000×1000 arrowhead:
+
+```jldoctest
+julia> T = [abs(i - j) <= 1 ? 1 : 0 for i in 1:200, j in 1:200];
+
+julia> MatrixPermanents.plan(BigInt, T).method
+:frontier
+
+julia> permanent(BigInt, T) == 453973694165307953197296969697410619233826
+true
+
+julia> A = [i == j ? 2 : (i == 1 || j == 1 ? 1 : 0) for i in 1:1000, j in 1:1000];
+
+julia> permanent(BigInt, A) == big(2)^1000 + 999 * big(2)^998   # :treewidth
+true
+
+julia> permanent(rand(70, 70); method = :frontier)
+ERROR: ArgumentError: method = :frontier supports at most 64 simultaneously open columns; this matrix needs more in every row order tried
+[...]
+```
+
+Threads change the speed, never the value:
+
+```jldoctest
+julia> A = rand(16, 16);
+
+julia> permanent(A; threads = false) === permanent(A)
 true
 ```
 
@@ -252,8 +332,7 @@ true
 """
 function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = true,
                    backend = nothing)
-    method in METHODS ||
-        throw(ArgumentError("unknown method :$method; expected one of $(join(map(repr, METHODS), ", "))"))
+    _check_method(method)
     backend === nothing || return _permanent_backend(_dense_wide(A), method, backend)
     # Small dense float matrices: `_glynn_small` reads A without modifying it, so the
     # defensive copy (a large share of the time at these sizes) is skipped. The result
@@ -345,6 +424,9 @@ _numeric_type(::Type{<:AbstractIrrational}) = Float64
 # Dense copy with m ≤ n (transposing if needed). The copy costs O(mn), negligible next
 # to the exponential computation, and lets every kernel work on `Matrix` with unit-stride
 # columns, whatever the input array type (views, adjoints, sparse, offset axes).
+_check_method(method::Symbol) = method in METHODS ||
+    throw(ArgumentError("unknown method :$method; expected one of $(join(map(repr, METHODS), ", "))"))
+
 function _dense_wide(A::AbstractMatrix)
     S = _concrete_eltype(A)
     S <: Number || throw(ArgumentError("permanent requires a matrix of numbers; got element type $S"))
