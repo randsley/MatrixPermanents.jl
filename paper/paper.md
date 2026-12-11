@@ -14,7 +14,7 @@ authors:
 affiliations:
   - name: Independent Researcher
     index: 1
-date: 30 November 2026
+date: 11 December 2026
 bibliography: paper.bib
 ---
 
@@ -33,8 +33,8 @@ function, `permanent(A)`. It is fast for floating-point inputs, and integer, `Bi
 rational and Gaussian-integer inputs give the exact result in the input's type or raise
 an `OverflowError`, never a silently wrong value. The default method, `:auto`, selects an algorithm with a calibrated cost model.
 That model also considers methods that exploit block structure, repeated rows or columns,
-and sparsity or bandedness, and it avoids cancellation-prone formulas where they would
-lose accuracy. An optional KernelAbstractions extension runs the exact kernel on GPUs.
+and banded or tree-like sparsity, and it avoids cancellation-prone formulas where they
+would lose accuracy. An optional KernelAbstractions extension runs the exact kernel on GPUs.
 
 # Statement of need
 
@@ -51,7 +51,8 @@ in one mode) or small bandwidth, for which far cheaper algorithms exist, but few
 offer them without manual preparation. A third gap is floating-point accuracy. Ryser's
 and Glynn's formulas are alternating sums, and for large nonnegative matrices with
 repeated columns, such as those of the Bapat–Beg formula for order statistics
-[@BapatBeg1989], they can lose every significant digit without any warning.
+[@BapatBeg1989], or with columns of very different scales, they can lose every
+significant digit without any warning.
 `MatrixPermanents.jl` aims to be a default choice: it is exact when the input is exact,
 competitive with the fastest dense codes, aware of structure without user effort, and
 reproducible across thread counts.
@@ -86,7 +87,7 @@ SIMD lanes, and the result is reconstructed by the Chinese remainder theorem
 [@Garner1959]. The discrete-Fourier formula of @Fonollosa2026a is available as
 `method = :dft`, an exact cross-check that shares no algebra with Ryser or Glynn.
 
-Structured inputs are handled by four methods that `:auto` costs alongside the dense
+Structured inputs are handled by five methods that `:auto` costs alongside the dense
 ones:
 
 - block decomposition into connected components;
@@ -96,7 +97,17 @@ ones:
   [cf. @Barvinok1996; @Glueck2008], which adds only nonnegative terms for a nonnegative
   matrix and is chosen for nonnegative floating-point inputs with repeated columns;
 - `:frontier`, a dynamic programme over the open columns of sparse and banded matrices,
-  linear in $n$ for fixed bandwidth.
+  linear in $n$ for fixed bandwidth;
+- `:treewidth`, a matching dynamic programme on a tree decomposition of the bipartite
+  graph of nonzeros [@CifuentesParrilo2016], for sparse matrices that are tree-like but
+  not banded.
+
+Square floating-point matrices are scaled by powers of two, which is exact, so that
+their rows and columns have comparable magnitudes before an alternating series is
+summed. The methods that never subtract also work over semirings such as max-plus, and
+`:auto` restricts itself to them for types without subtraction.
+`MatrixPermanents.plan(A)` reports the method, arithmetic and estimated cost that
+`permanent(A)` would use, without computing it.
 
 Work is split into blocks whose number depends only on the problem size, and partial sums
 are reduced in a fixed order. Floating-point results are therefore bitwise identical for
@@ -105,7 +116,7 @@ through KernelAbstractions, which targets Metal, CUDA and ROCm devices; it has b
 tested on Apple (Metal) and NVIDIA (CUDA) GPUs.
 
 The cost-model constants were fitted on the development machine with a calibration
-script that ships with the package. The test suite has over 24,000 tests run on Julia
+script that ships with the package. The test suite has over 29,000 tests run on Julia
 1.10 and 1.13. They check results against the definition, independent formulas and
 BigFloat references, and include allocation and JET type-stability checks.
 
@@ -138,11 +149,13 @@ The package targets researchers simulating linear optics, who need fast complex
 permanents with repeated rows; combinatorialists and statisticians, who need exact counts
 or accurate probabilities; and developers of other permanent codes, who need exact
 reference values. Its deterministic threading and exactness policy suit it to that last
-role. The documentation has four worked examples, also as Jupyter notebooks, each checked
-against published or closed-form results: photon-counting probabilities and the
-Hong–Ou–Mandel effect [@HongOuMandel1987], Kekulé structures of benzenoids
-[@CyvinGutman1988], domino tilings [@Kasteleyn1961; @TemperleyFisher1961], and order
-statistics of non-identically distributed variables [@BapatBeg1989].
+role. The documentation has five worked examples, also as Jupyter notebooks, each checked
+against published, closed-form or brute-force results: photon-counting probabilities and
+the Hong–Ou–Mandel effect [@HongOuMandel1987], Kekulé structures of benzenoids
+[@CyvinGutman1988], domino tilings [@Kasteleyn1961; @TemperleyFisher1961], order
+statistics of non-identically distributed variables [@BapatBeg1989], and identification
+probabilities in disaster victim identification [@Narahara2013]. Six tutorials cover
+exact arithmetic, floating-point accuracy, structure, performance and GPUs.
 
 # AI usage disclosure
 

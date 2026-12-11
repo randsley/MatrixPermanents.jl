@@ -1,7 +1,7 @@
 name = "MatrixPermanents"
 uuid = "3789c504-a494-4d33-8a67-74ca98f790ff"
 authors = ["Nigel Randsley"]
-version = "0.1.0"
+version = "0.2.0"
 
 [weakdeps]
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"

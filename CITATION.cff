@@ -10,7 +10,9 @@ abstract: >-
   cost model chooses among Ryser, Nijenhuis–Wilf and Glynn series, block
   decomposition, a multiset series for repeated rows or columns, a
   cancellation-free dynamic programme for nonnegative floating-point matrices with
-  repeated columns, and a frontier dynamic programme for sparse and banded matrices. Results are bitwise reproducible
+  repeated columns, a frontier dynamic programme for sparse and banded matrices, and a
+  matching dynamic programme on tree decompositions for tree-like sparse matrices.
+  Results are bitwise reproducible
   across thread counts, and an optional KernelAbstractions extension runs the exact
   kernels on GPUs.
 authors:

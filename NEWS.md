@@ -1,0 +1,62 @@
+# News
+
+## v0.2.0
+
+### Fixes
+
+* **Floating-point matrices whose columns differ greatly in scale.** Ryser's and
+  Glynn's formulas, and the multiset series, sum over column subsets with rounding
+  error relative to the largest terms. Square `Float64` and `ComplexF64` matrices with
+  columns of very different scales could lose every digit (relative errors up to
+  1e68; `[1 1e-20; 1 1e-20]` gave 0). Square floating-point matrices are now scaled by
+  powers of two, exactly, before those methods. Matrices whose column scales span at
+  most 2 bits are left as they are, so typical results are unchanged bit for bit.
+  Rectangular matrices cannot be balanced this way; the documentation says what to
+  use instead.
+* **`InexactError` in the split-word `Int128` tier** for rows whose sums are close to
+  2^62, for example `Rational{BigInt}` likelihood ratios with large common
+  denominators. Such matrices now use the plain `Int128` kernel.
+* **Types that opt in to `exact_halving`.** Rectangular Glynn divides by (n−m)!, which
+  can be zero in such a type (GF(7) when n − m ≥ 7, where `:auto` chose Glynn and
+  failed). They now use Ryser for rectangular matrices, and an explicit
+  `method = :glynn` throws an `ArgumentError` that says why. The square Nijenhuis–Wilf
+  finish computes `S + S` instead of `2S`, so it no longer needs `Int × T`.
+* **`:multiset_dp` over semirings** such as max-plus counted free columns with
+  `convert(T, k)`, which in max-plus adds `k` to the score. It now adds `one(T)`
+  `k` times for types without their own subtraction.
+
+### New
+
+* **`method = :treewidth`**: a matching dynamic programme on a tree decomposition of
+  the matrix's bipartite graph (after Cifuentes and Parrilo, 2016), for sparse
+  matrices that are tree-like but not banded. `:auto` costs it against the other
+  methods and uses it when it is cheaper.
+* **`MatrixPermanents.plan(A)`** reports what `permanent` would do without computing
+  it: the method, the arithmetic, the cost estimate and a rough time, the candidates
+  `:auto` compared, the structure found (nonzeros, distinct rows and columns, frontier
+  width, treewidth) and any block decomposition. `plan`, `PermanentPlan` and
+  `exact_halving` are public (Julia 1.11 and later).
+* **Semirings.** For a type that defines no `-` of its own, such as max-plus, `:auto`
+  chooses among the methods that never subtract (`:naive`, `:frontier`, `:treewidth`,
+  `:multiset_dp`); the methods that subtract throw an `ArgumentError` naming the
+  cause.
+* **Tutorials** in the documentation, each also a notebook in `examples/notebooks/`:
+  Getting started, Exact arithmetic, Floating point and accuracy, Structure and
+  `:auto`, Performance, and GPUs. The `permanent` docstring has worked examples, and
+  the API page a "How do I …?" table.
+* A worked example on disaster victim identification.
+
+### Faster
+
+* **Small dense floating-point matrices**: square `Float64` and `ComplexF64` matrices
+  up to 8×8 use a single-allocation kernel (on an Apple M1, a 4×4 complex permanent
+  takes 59 ns instead of 494 ns).
+* **`:frontier` finds bands hidden by row and column permutations** (Cuthill–McKee
+  orders): a shuffled 80×80 band of width 3 plans at 1.1e4 transitions instead of
+  4.0e12.
+* **`:auto` spends less time choosing**: 0.98–1.4× the time of the fastest single
+  method on bands, arrowheads, grids and block chains (was 1.2–6×).
+
+## v0.1.0
+
+First public release.
