@@ -65,7 +65,7 @@ function _nijenhuis_wilf_parts(A::Matrix{T}) where {T}
     return A[:, 1:(n - 1)], v0, AlternatingWeights(), n - 1
 end
 
-_nijenhuis_wilf_finish(S, n::Int) = isodd(n) ? 2S : -2S
+_nijenhuis_wilf_finish(S, n::Int) = isodd(n) ? S + S : -(S + S)   # no Int × S: any ring
 
 # ------------------------------------------------------------------------ Glynn
 #

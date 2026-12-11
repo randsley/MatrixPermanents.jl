@@ -314,12 +314,30 @@ end
 
 Whether `x / 2` is exact in `T` (up to underflow). This enables the Nijenhuis–Wilf form
 of Ryser and Glynn's formula, which both divide by powers of two. It is true for binary
-floating point, rationals and their complex versions. Other number types may opt in by
-adding a method.
+floating point, rationals and their complex versions.
+
+Other number types may opt in by adding a method, for example
+`MatrixPermanents.exact_halving(::Type{MyType}) = true`. Such a type must also define
+`x / d` for an integer `d` (2, or a power of two as a `BigInt`), returning the exact
+quotient in `MyType`; a prime field of odd characteristic, for instance, multiplies by
+the inverse of `d`. For a rectangular matrix, Glynn's formula also divides by
+``(n-m)!``, which can be zero in such a type, so opted-in types use these formulas for
+square matrices only, and Ryser's division-free formula for rectangular ones.
 """
 exact_halving(::Type) = false
 exact_halving(::Type{<:Union{Base.IEEEFloat, BigFloat, Rational}}) = true
 exact_halving(::Type{Complex{T}}) where {T <: Real} = exact_halving(T)
+
+# Rectangular Glynn (dense and multiset) divides by (n-m)!, exact only in characteristic
+# zero: floating point, rationals and their complex versions.
+_exact_factorial_division(::Type) = false
+_exact_factorial_division(::Type{<:Union{AbstractFloat, Rational}}) = true
+_exact_factorial_division(::Type{Complex{T}}) where {T <: Real} = _exact_factorial_division(T)
+
+# Whether the halving formulas (Glynn, Nijenhuis–Wilf, multiset Glynn) may run on an m×n
+# matrix of compute type C.
+_halving_usable(::Type{C}, m::Int, n::Int) where {C} =
+    exact_halving(C) && (m == n || _exact_factorial_division(C))
 
 # Reduced-precision floats are accumulated in Float64 and rounded once at the end.
 _compute_type(::Type{T}) where {T} = T
@@ -343,6 +361,11 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
             throw(ArgumentError("method = :dft is implemented in modular arithmetic, for " *
                                 "integer, Gaussian-integer and rational matrices only; " *
                                 "element type $T is not supported"))
+        end
+        if method === :glynn && !halving && exact_halving(_compute_type(T))
+            throw(ArgumentError("method = :glynn on a rectangular matrix divides by " *
+                                "(n-m)!, which is exact only for floating-point and " *
+                                "rational types; element type $T uses method = :ryser"))
         end
         if method === :glynn && !halving
             throw(ArgumentError("method = :glynn divides by 2^(n-1), which is not exact " *
@@ -448,7 +471,7 @@ _backend_float64(backend) = true
 function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool) where {T, R}
     m, n = size(A)
     C = _compute_type(T)
-    halving = exact_halving(C)
+    halving = _halving_usable(C, m, n)
     Ac = C === T ? A : convert(Matrix{C}, A)
     if (method === :auto || method === :glynn) && m == n &&
        SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}

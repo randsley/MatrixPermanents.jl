@@ -55,6 +55,8 @@ notebooks in `examples/notebooks`):
 
 * [Getting started](@ref): what the permanent is, what `permanent` returns, rectangular
   matrices, and how large a matrix it can handle.
+* [Exact arithmetic](@ref): integers of any size, rationals and Gaussian integers,
+  overflow, an independent check, and your own rings and semirings.
 
 ## Examples
 

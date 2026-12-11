@@ -41,6 +41,33 @@ Base.one(::Type{Z8}) = Z8(1)
 Base.iszero(a::Z8) = a.x == 0
 Base.convert(::Type{Z8}, x::Integer) = Z8(x)
 
+# The prime field GF(7), opted in to exact halving: x / d multiplies by d⁻¹.
+struct GF7 <: Number
+    x::Int
+    GF7(x::Integer) = new(mod(x, 7))
+end
+Base.:+(a::GF7, b::GF7) = GF7(a.x + b.x)
+Base.:-(a::GF7, b::GF7) = GF7(a.x - b.x)
+Base.:-(a::GF7) = GF7(-a.x)
+Base.:*(a::GF7, b::GF7) = GF7(a.x * b.x)
+Base.:/(a::GF7, b::GF7) = a * GF7(invmod(b.x, 7))
+Base.:/(a::GF7, d::Integer) = a / GF7(d)
+Base.zero(::Type{GF7}) = GF7(0)
+Base.one(::Type{GF7}) = GF7(1)
+Base.iszero(a::GF7) = a.x == 0
+Base.convert(::Type{GF7}, x::Integer) = GF7(x)
+MatrixPermanents.exact_halving(::Type{GF7}) = true
+
+# The max-plus semiring (no subtraction): the permanent is the best assignment's score.
+struct MaxPlus <: Number
+    x::Float64
+end
+Base.:+(a::MaxPlus, b::MaxPlus) = MaxPlus(max(a.x, b.x))
+Base.:*(a::MaxPlus, b::MaxPlus) = MaxPlus(a.x + b.x)
+Base.zero(::Type{MaxPlus}) = MaxPlus(-Inf)
+Base.one(::Type{MaxPlus}) = MaxPlus(0.0)
+Base.iszero(a::MaxPlus) = a.x == -Inf
+
 @testset "MatrixPermanents.jl" begin
 
 @testset "small cases and conventions" begin
@@ -922,6 +949,32 @@ end
     @test permanent(Z; method = :frontier) == expected
     @test permanent(Z) == expected
     @test_throws ArgumentError permanent(Z; method = :glynn)
+    # GF(7), opted in to exact halving: Glynn and Nijenhuis–Wilf (whose finish must not
+    # need Int × GF7) on square matrices. A rectangular Glynn would divide by (n-m)!,
+    # zero in GF(7) for n - m ≥ 7, so rectangular matrices use Ryser and an explicit
+    # Glynn is refused.
+    A = rand(rng, 0:6, 12, 12)
+    expected = GF7(permanent(BigInt, A))
+    for m in (:auto, :glynn, :ryser, :naive, :frontier)
+        @test permanent(GF7.(A); method = m) == expected
+    end
+    A = rand(rng, 0:6, 10, 20)
+    expected = GF7(permanent(BigInt, A))
+    @test permanent(GF7.(A)) == expected
+    @test permanent(GF7.(A); method = :ryser) == expected
+    @test MatrixPermanents.plan(GF7.(A)).method !== :glynn
+    err = try permanent(GF7.(A); method = :glynn) catch e; e end
+    @test err isa ArgumentError && occursin("(n-m)!", err.msg)
+    Rf = rand(rng, 5, 9)                                  # floats keep rectangular Glynn
+    @test permanent(Rf; method = :glynn) ≈ permanent(Rf; method = :ryser) rtol = 1e-12
+    @test MatrixPermanents.plan(rand(rng, 20, 30)).method === :glynn
+    # Max-plus: the subtraction-free methods give the best assignment.
+    C = rand(rng, 1:20, 7, 7)
+    best = maximum(sum(C[i, p[i]] for i in 1:7) for p in Iterators.filter(allunique,
+                   Iterators.product(ntuple(_ -> 1:7, 7)...)))
+    for m in (:naive, :frontier, :treewidth)
+        @test permanent(MaxPlus.(C); method = m) == MaxPlus(best)
+    end
     # Complex rationals take the generic exact path.
     CQ = Complex.(rand(rng, -3:3, 5, 5) .// 2, rand(rng, -3:3, 5, 5) .// 3)
     @test permanent(CQ) == ref_perm(Complex{Rational{BigInt}}.(CQ))

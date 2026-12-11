@@ -15,6 +15,7 @@ const EXAMPLES = [
 # Tutorials on using the package, in reading order; same pipeline as the examples.
 const TUTORIALS = [
     "getting_started" => "Getting started",
+    "exact_arithmetic" => "Exact arithmetic",
 ]
 
 const REPO = "https://github.com/randsley/MatrixPermanents.jl"

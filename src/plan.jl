@@ -162,7 +162,7 @@ end
 function _plan_field(A::Matrix{T}, method::Symbol, sz, S, tr) where {T}
     m, n = size(A)
     C = _compute_type(T)
-    halving = exact_halving(C)
+    halving = _halving_usable(C, m, n)
     Ac = C === T ? A : convert(Matrix{C}, A)
     if (method === :auto || method === :glynn) && m == n &&
        SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}
