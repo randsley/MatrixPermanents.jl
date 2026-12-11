@@ -16,3 +16,4 @@
 /benchmark/cuda/Manifest*.toml
 /docs/src/examples/
 /examples/Manifest*.toml
+/ExtRef/
