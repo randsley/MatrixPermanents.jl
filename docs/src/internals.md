@@ -37,4 +37,11 @@ _float_sum_backend
 FrontierPlan
 _frontier_dp
 _frontier_layer_parallel
+TreeDecomposition
+_eliminate
+_tree_decomposition
+_tree_plan
+_tree_states
+_tree_cost_estimate
+_check_tree_decomposition
 ```

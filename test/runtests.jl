@@ -409,6 +409,61 @@ end
         R = [1 1 0 0 0; 0 0 1 1 0]
         @test permanent(R) == 4
     end
+    @testset "tree decompositions (planning for :treewidth)" begin
+        shuffle(A) = A[randperm(rng, size(A, 1)), randperm(rng, size(A, 2))]
+        heuristics = (:min_degree, :min_fill)
+        # Valid decompositions of random patterns: square, rectangular, with zero rows
+        # and columns, and a single row.
+        for (m, n, p) in ((8, 8, 0.3), (12, 12, 0.15), (6, 11, 0.4), (15, 15, 0.1), (1, 9, 0.5))
+            for _ in 1:10, h in heuristics
+                S = rand(rng, 1:3, m, n) .* (rand(rng, m, n) .< p)
+                td = MP._tree_decomposition(S, h)
+                @test MP._check_tree_decomposition(S, td)
+                @test td.width == maximum(length, td.bags) - 1
+                @test sum(length, td.edges) == count(!iszero, S)
+            end
+        end
+        # Exact treewidths of the bipartite graph: a tree (diagonal plus a dense first
+        # row) has 1, a cycle (two cyclic diagonals) 2, and K_{n,n} (a dense matrix) n.
+        Tr = [i == j || i == 1 ? 1 : 0 for i in 1:150, j in 1:150]
+        Cy = [mod(j - i, 100) <= 1 ? 1 : 0 for i in 1:100, j in 1:100]
+        for h in heuristics
+            @test MP._tree_decomposition(shuffle(Tr), h).width == 1
+            @test MP._tree_decomposition(shuffle(Cy), h).width == 2
+            @test MP._tree_decomposition(rand(rng, 1:3, 12, 12), h).width == 12
+        end
+        # Bounds of Cifuentes & Parrilo (2016), Example 2.5: a band of half-width w has
+        # treewidth at most 2w + 1. A dense first row and column add at most 2. Neither
+        # bound depends on the row and column order.
+        for (n, w) in ((60, 2), (200, 3), (300, 5))
+            B = banded(rng, n, w, r -> rand(r, 1:3))
+            Ar = copy(B); Ar[1, :] .= 1; Ar[:, 1] .= 1
+            for M in (B, shuffle(B)), h in heuristics
+                td = MP._tree_decomposition(M, h)
+                @test td.width <= 2w + 1
+                @test MP._check_tree_decomposition(M, td)
+            end
+            for M in (Ar, shuffle(Ar))
+                td = MP._tree_plan(M)
+                @test td.width <= 2w + 3
+                @test isfinite(td.cost)
+                @test !isfinite(MP._frontier_plan(M).cost) || n <= 64
+            end
+        end
+        # The plan is the cheaper of the two heuristics.
+        A = shuffle(banded(rng, 120, 3, r -> rand(r, 1:3)))
+        @test MP._tree_plan(A).cost == min(MP._tree_decomposition(A, :min_degree).cost,
+                                           MP._tree_decomposition(A, :min_fill).cost)
+        # On a dense matrix the estimate counts the joins of the star-shaped tree: it is of
+        # the order of 2^n, like :frontier's.
+        D20 = rand(rng, 1:3, 20, 20)
+        @test 2.0^20 < MP._tree_plan(D20).cost < 2.0^20 * 40
+        # More than 64 vertices in a bag: infeasible, reported with the 64-vertex limit.
+        td = MP._tree_plan(rand(rng, 1:3, 70, 70))
+        @test !isfinite(td.cost) && td.width == MP.TREE_MAX_BAG
+        @test !MP._check_tree_decomposition(ones(Int, 70, 70), td)
+        @test_throws ArgumentError MP._eliminate(ones(Int, 3, 3), :min_width)
+    end
     @testset "limits" begin
         @test_throws ArgumentError permanent(randn(70, 70); method = :frontier)
         @test_throws ArgumentError permanent(randn(70, 70); method = :multiset)

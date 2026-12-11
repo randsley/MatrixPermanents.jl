@@ -1,6 +1,6 @@
 # Tree-decomposition permanents (after Cifuentes & Parrilo 2016)
 
-Status (2026-12-11): **plan; phase 0 done.** Method name chosen: `:treewidth`. Source: Cifuentes & Parrilo, *Linear Algebra
+Status (2026-12-11): **plan; phases 0 and 1 done.** Method name chosen: `:treewidth`. Source: Cifuentes & Parrilo, *Linear Algebra
 Appl.* 493 (2016) 45–81 (local copy in `ExtRef/`, gitignored).
 
 ## Why
@@ -113,8 +113,18 @@ inclusion–exclusion.
 0. **Done (2026-12-11).** `:frontier` also tries the Cuthill–McKee order of G and its
    reverse (`_cuthill_mckee_order`). Shuffled bands now plan exactly as the unshuffled
    band (n = 80, w = 3: 1.1·10⁴ transitions, was 4.0·10¹²). Arrowheads are unchanged.
-1. Decomposition heuristic and cost estimate (internal, unit-tested: valid
-   decomposition, width on known families).
+1. **Done (2026-12-11).** `src/treewidth.jl`: greedy min-degree and min-fill
+   elimination of G (`_eliminate`), the elimination tree with each nonzero assigned to
+   the bag of its first-eliminated endpoint (`TreeDecomposition`, `_tree_decomposition`),
+   the cheaper of the two by estimated cost (`_tree_plan`), and a validity checker for
+   the tests. The DP will run on the elimination tree directly (children joined one at
+   a time over the parent's bag, then the node's edges, then its vertex forgotten), so no
+   separate nice decomposition is built. Elimination stops as soon as only vertices of
+   degree ≥ 64 remain (bag over the limit), which also bounds the min-fill work.
+   Measured: shuffled band n = 1000, w = 4: width 8, planned in 60 ms; shuffled
+   arrowhead n = 1000, w = 3: width 8, 67 ms (`:frontier`: infeasible). The cost
+   estimate (states from the balance invariant, joins child by child) is provisional;
+   on a dense 20×20 matrix it gives 2.1·10⁷, the same as `:frontier`'s estimate.
 2. Serial DP for generic `T`, with the tests above.
 3. `:auto` integration, calibration, docs (`docs/src/algorithms.md`, README method list,
    `docs/src/refs.bib`), benchmarks (shuffled banded n = 100…400, arrowheads,
