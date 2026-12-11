@@ -1075,6 +1075,47 @@ end
     @test (@allocated f(A)) <= 256                      # the row-sum vector only
 end
 
+@testset "power-of-two equilibration (columns of different scales)" begin
+    rng = Xoshiro(21)
+    exactp(A) = permanent(Complex{Rational{BigInt}}.(A))
+    relerr(x, A) = (e = exactp(A); Float64(abs(Complex{BigFloat}(x) - e) / abs(e)))
+    # Glynn and Ryser sum over column subsets; columns of very different scales made
+    # them lose every digit (relative errors up to 1e68) before equilibration.
+    A = rand(rng, 20, 20) .* repeat([1.0, 1e-3, 1e-6, 1e-9]', 20, 5)
+    for m in (:auto, :glynn, :ryser)
+        @test relerr(permanent(A; method = m), A) < 1e-10
+    end
+    A = randn(rng, ComplexF64, 14, 14) .* [exp2(-30rand(rng)) for _ in 1:1, _ in 1:14]
+    @test relerr(permanent(A), A) < 1e-10
+    F = rand(rng, 30) .* 1e-6                         # two column classes, multiset series
+    A = hcat(repeat(F, 1, 15), repeat(1 .- F, 1, 15))
+    @test relerr(permanent(A; method = :multiset), A) < 1e-6
+    # Even 2×2: Glynn computes ((a+b)(c+d) - (a-b)(c-d))/2, which was 0 here.
+    @test permanent([1.0 1e-20; 1.0 1e-20]) ≈ 2e-20 rtol = 1e-14
+    A = rand(rng, 8, 8) .* [exp2(-40rand(rng)) for _ in 1:1, _ in 1:8]    # small kernel
+    @test relerr(permanent(A), A) < 1e-12
+    @test permanent(view(A, :, :)) === permanent(A)                      # both small paths
+    # The identity per(A) = 2^e per(B), exactly.
+    A = randn(rng, 9, 9) .* [exp2(-8j) for _ in 1:9, j in 1:9]
+    B, e = MP._equilibrate(A)
+    @test B !== A && exactp(A) == exactp(B) * (big(2) // 1)^e
+    @test all(j -> 1 <= maximum(abs, B[:, j]) < 2, 1:9)            # columns in [1, 2)
+    # Typical matrices are left as they are (bitwise unchanged results); so are
+    # matrices with a zero line or a non-finite entry.
+    A = rand(rng, 30, 30)
+    @test MP._equilibrate(A)[1] === A
+    Z = copy(A); Z[3, :] .= 0
+    @test MP._equilibrate(Z)[1] === Z && permanent(Z) == 0
+    N = [1.0 NaN 0.0; 1e-30 1.0 2.0; 1.0 1.0 1.0] .* [1 1e-20 1]
+    @test MP._equilibrate(N)[1] === N && isnan(permanent(N))
+    # BigFloat goes through the same path.
+    A = big.(rand(rng, 10, 10)) .* [big(2.0)^(-50j) for _ in 1:1, j in 1:10]
+    @test Float64(abs(permanent(A) - exactp(A)) / exactp(A)) < 1e-60
+    # The accelerator path (KernelAbstractions CPU backend) equilibrates too.
+    A = rand(rng, 16, 16) .* repeat([1.0, 1e-8]', 16, 8)
+    @test relerr(permanent(A; backend = KernelAbstractions.CPU()), A) < 1e-10
+end
+
 @testset "split-word tier: rows with bounds near 2^62" begin
     # The split-word kernel narrows the Glynn differences ±2a_ij to Int64, so it must
     # refuse rows with 2 r_i ≥ 2^63 (regression: these threw InexactError).

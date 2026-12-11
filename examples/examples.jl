@@ -16,6 +16,7 @@ const EXAMPLES = [
 const TUTORIALS = [
     "getting_started" => "Getting started",
     "exact_arithmetic" => "Exact arithmetic",
+    "floating_point" => "Floating point and accuracy",
     "structure_and_auto" => "Structure and :auto",
 ]
 

@@ -57,6 +57,8 @@ notebooks in `examples/notebooks`):
   matrices, and how large a matrix it can handle.
 * [Exact arithmetic](@ref): integers of any size, rationals and Gaussian integers,
   overflow, an independent check, and your own rings and semirings.
+* [Floating point and accuracy](@ref): how accurate floating-point permanents are,
+  where digits can be lost, and how to check a result.
 * [Structure and `:auto`](@ref "Structure and `:auto`"): blocks, repeated columns,
   bands and tree-like sparsity, what `:auto` compares, and when to choose a method.
 

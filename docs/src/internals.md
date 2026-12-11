@@ -12,6 +12,7 @@ MatrixPermanents
 AlternatingWeights
 TableWeights
 _glynn_small
+_equilibrate
 _gray_block_sum
 _gray_sum
 _magnitude_bound

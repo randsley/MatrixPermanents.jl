@@ -153,7 +153,9 @@ primes below ``2^{31}``).
   are alternating sums whose rounding error scales with the sum of the absolute values
   of their terms. This is small for random signed matrices, but it can exceed the
   permanent of a large nonnegative matrix with repeated columns, the case `:auto`
-  sends to `:multiset_dp`.
+  sends to `:multiset_dp`. Columns of very different scales cause the same kind of
+  cancellation; square matrices are therefore first scaled by powers of two (exactly)
+  so that their rows, then their columns, have their largest entry in [1, 2).
 * **Other `Number` types** use only `+`, `-`, `*`, `zero` and `one` (Ryser, naive), so
   any commutative ring works. Glynn is available for square matrices when
   `MatrixPermanents.exact_halving(T)` is true. `:naive`, `:frontier` and `:treewidth`
@@ -341,7 +343,7 @@ function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = tr
     # is the same as through `_permanent`, which uses the same kernel.
     if A isa Matrix{<:Union{Float64, ComplexF64}} && (method === :auto || method === :glynn) &&
        size(A, 1) == size(A, 2) && SMALL_GLYNN_MIN_N <= size(A, 1) <= SMALL_GLYNN_MAX_N
-        return _glynn_small(A)
+        return _glynn_small_equilibrated(A)
     end
     return _permanent(_dense_wide(A), method, threads)
 end

@@ -472,9 +472,29 @@ Glynn multiset series against a 256-bit reference is:
 
 `:auto` therefore uses the cancellation-free `:multiset_dp` for nonnegative real
 floating-point matrices with repeated columns or rows (when its states fit). Nonnegative
-matrices without repetitions stay on dense Glynn. If they are large and very unevenly
-scaled, compare against `BigFloat` (e.g. `permanent(big.(A))` under a larger
-`setprecision`), or use exact rationals.
+matrices without repetitions stay on dense Glynn.
+
+**Columns of different scales.** The largest terms of Ryser's and Glynn's sums are
+dominated by the largest columns, so a matrix whose columns differ in scale loses digits
+to cancellation even when it is random. For square matrices,
+``\operatorname{per}(D_1 A D_2) = \operatorname{per}(A) \prod D_1 \prod D_2`` for
+diagonal ``D_1, D_2``, and scaling by powers of two is exact in binary floating point.
+Before Ryser, Glynn or the multiset series, each row of a square floating-point matrix
+is therefore scaled so that its largest |entry| lies in ``[1, 2)``, then each column
+likewise, and the exponents are added back at the end. It is skipped when the column
+exponents span at most 2 bits, where it gains nothing. Median relative errors of
+random 18×18 `Float64` permanents with column scales spread over ``u`` bits:
+
+| ``u`` | 0 | 4 | 8 | 16 | 32 |
+|:--|:--|:--|:--|:--|:--|
+| without scaling | 4e-13 | 3e-11 | 1e-5 | 6e8 | 2e40 |
+| with scaling | 4e-13 | 9e-13 | 3e-13 | 1e-12 | 1e-11 |
+
+Rectangular matrices (``m < n``) can only have their rows scaled, which does not change
+the rounding: a column factor would weight the assignments that use that column. For
+large rectangular matrices with columns of very different scales, compare against
+`BigFloat` (e.g. `permanent(big.(A))` under a larger `setprecision`), or use exact
+rationals.
 
 ## Threads and determinism
 

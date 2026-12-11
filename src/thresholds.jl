@@ -55,6 +55,13 @@ const STRUCTURE_MIN_COST = 1.0e6
 const SMALL_GLYNN_MIN_N = 1
 const SMALL_GLYNN_MAX_N = 8
 
+# Power-of-two equilibration of square floating-point matrices before the subset-sum
+# methods (`_equilibrate`) is skipped when the column exponents, after row scaling, span
+# at most this many bits. Median relative error of random 18×18 Float64 permanents, by
+# the spread of column scales: 0 bits 3.6e-13, 2 bits 6.4e-13, 4 bits 2.8e-11, 8 bits
+# 1.1e-5 (equilibrated: 3–9e-13 throughout).
+const EQUILIBRATE_MIN_SPREAD = 2
+
 # Frontier layers with at least FRONTIER_PARALLEL_STATES states are expanded in
 # parallel, with contributions grouped into 2^FRONTIER_BUCKETS_LOG2 hash groups. These
 # two are fixed (independent of the thread count), which keeps the result identical for

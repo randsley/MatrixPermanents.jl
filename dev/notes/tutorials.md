@@ -1,7 +1,7 @@
 # Tutorials for MatrixPermanents.jl: coverage audit and plan
 
 Status: **plan agreed** (2026-12-11): the six tutorials of §2 and the usage examples of §3;
-decisions in §5. Usage examples done; T1, T2 and T4 done.
+decisions in §5. Usage examples done; T1–T4 done.
 
 ## 1. What the worked examples cover
 
@@ -207,4 +207,7 @@ table, both doctested. T1 done (docs section "Tutorials", notebook). T2 done
 exact halving, fixed with tests: rectangular Glynn divided by (n-m)!, which can be zero
 (e.g. GF(7)), and the Nijenhuis–Wilf finish multiplied by an `Int`. It also documents
 semirings (max-plus) with the subtraction-free methods. T4 done
-(`examples/structure_and_auto.jl`). Next: T3.
+(`examples/structure_and_auto.jl`). T3 done (`examples/floating_point.jl`); writing it
+found that square float matrices with columns of different scales lost every digit in
+Ryser/Glynn (relative errors up to 1e68): fixed by power-of-two equilibration
+(`_equilibrate`, `EQUILIBRATE_MIN_SPREAD`). Next: T5.

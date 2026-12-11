@@ -334,6 +334,116 @@ _exact_factorial_division(::Type) = false
 _exact_factorial_division(::Type{<:Union{AbstractFloat, Rational}}) = true
 _exact_factorial_division(::Type{Complex{T}}) where {T <: Real} = _exact_factorial_division(T)
 
+# ------------------------------------------------ power-of-two equilibration
+#
+# Ryser's and Glynn's formulas (and the multiset series) sum over subsets of columns.
+# Their rounding error is relative to the largest terms, which are dominated by the
+# largest columns, so a matrix whose columns differ in scale loses digits to
+# cancellation: with column scales spread over 8 bits, a random 18×18 Float64 permanent
+# kept about 5 correct digits; over 30 bits, none. For square A,
+# per(D₁·A·D₂) = per(A)·Π D₁·Π D₂, and scaling by powers of two is exact in binary
+# floating point (barring underflow of entries far below their row's largest). So each
+# row is scaled to put its largest |entry| in [1, 2), then each column likewise, and the
+# exponents are added back at the end. One sweep suffices in practice (more sweeps
+# changed nothing in the measurements). Row scaling alone changes no rounding, so the
+# matrix is left as it is when no column needs scaling. The other methods add products
+# that use every column exactly once, so column scales cannot cause cancellation there.
+
+_equilibrable(::Type) = false
+_equilibrable(::Type{<:AbstractFloat}) = true
+_equilibrable(::Type{Complex{T}}) where {T <: AbstractFloat} = true
+
+_absmax(x::Real) = abs(x)
+_absmax(z::Complex) = max(abs(real(z)), abs(imag(z)))
+_ldexp(x::Real, k::Int) = ldexp(x, k)
+_ldexp(z::Complex, k::Int) = complex(ldexp(real(z), k), ldexp(imag(z), k))
+
+# Exponent of |x| (of the larger part for complex x), for nonzero finite x. For Float64
+# it is read from the bits: the biased exponent field minus 1023, which is exact for
+# normal numbers, -1023 for subnormals (still a valid power of two to scale by), and
+# 1024 for Inf and NaN, which `_glynn_small_equilibrated` checks for instead of a
+# separate isfinite pass.
+_absexp(x) = exponent(_absmax(x))
+_absexp(x::Float64) = Int((reinterpret(UInt64, x) >> 52) & 0x7ff) - 1023
+_absexp(z::ComplexF64) = max(_absexp(real(z)), _absexp(imag(z)))
+
+"""
+    _equilibrate(A) -> (B, e)
+
+For a square floating-point `A`: `B = D₁·A·D₂` with power-of-two diagonal scalings that
+put the largest |entry| of every row, then of every column, in [1, 2), and `e` with
+per(A) = 2^e · per(B). Returns `(A, 0)` unchanged when the column exponents (after the
+row scaling) span at most EQUILIBRATE_MIN_SPREAD bits, where scaling gains nothing, and
+when an entry is not finite or a row or column is zero (the methods handle those).
+Exponents are compared as integers: exponent(x·2^k) = exponent(x) + k.
+"""
+function _equilibrate(A::Matrix{T}) where {T}
+    n = size(A, 1)
+    all(isfinite, A) || return A, 0
+    r = Vector{Int}(undef, n)
+    @inbounds for i in 1:n
+        r[i] = _row_exponent(A, i, n)
+        r[i] == typemin(Int) && return A, 0
+    end
+    c = Vector{Int}(undef, n)
+    @inbounds for j in 1:n
+        c[j] = _column_exponent(A, j, n, i -> r[i])
+        c[j] == typemin(Int) && return A, 0
+    end
+    maximum(c) - minimum(c) <= EQUILIBRATE_MIN_SPREAD && return A, 0
+    return _scaled(A, r, c), sum(r) + sum(c)
+end
+
+# Largest exponent in row i (typemin(Int) for a zero row).
+@inline function _row_exponent(A::Matrix, i::Int, n::Int)
+    e = typemin(Int)
+    @inbounds for j in 1:n
+        x = A[i, j]
+        iszero(x) || (e = max(e, _absexp(x)))
+    end
+    return e
+end
+
+# Largest exponent in column j after scaling row i by 2^-rexp(i).
+@inline function _column_exponent(A::Matrix, j::Int, n::Int, rexp::F) where {F}
+    e = typemin(Int)
+    @inbounds for i in 1:n
+        x = A[i, j]
+        iszero(x) || (e = max(e, _absexp(x) - rexp(i)))
+    end
+    return e
+end
+
+function _scaled(A::Matrix, r, c)
+    n = size(A, 1)
+    B = similar(A)
+    @inbounds for j in 1:n, i in 1:n
+        B[i, j] = _ldexp(A[i, j], -(r[i] + c[j]))
+    end
+    return B
+end
+
+# The small-matrix Glynn kernel (n ≤ SMALL_GLYNN_MAX_N ≤ 8) on the equilibrated matrix,
+# with the same rule as `_equilibrate` but without allocating when nothing is scaled.
+function _glynn_small_equilibrated(A::Matrix{<:Union{Float64, ComplexF64}})
+    n = size(A, 1)
+    r = ntuple(i -> i <= n ? _row_exponent(A, i, n) : 0, Val(8))
+    any(e -> e == typemin(Int) || e >= 1024, r) && return _glynn_small(A)   # zero row, Inf/NaN
+    lo, hi = typemax(Int), typemin(Int)
+    for j in 1:n
+        cj = _column_exponent(A, j, n, i -> r[i])
+        cj == typemin(Int) && return _glynn_small(A)
+        lo, hi = min(lo, cj), max(hi, cj)
+    end
+    hi - lo <= EQUILIBRATE_MIN_SPREAD && return _glynn_small(A)
+    c = [_column_exponent(A, j, n, i -> r[i]) for j in 1:n]
+    e = sum(c)
+    for i in 1:n
+        e += r[i]
+    end
+    return _ldexp(_glynn_small(_scaled(A, r, c)), e)
+end
+
 # Whether the halving formulas (Glynn, Nijenhuis–Wilf, multiset Glynn) may run on an m×n
 # matrix of compute type C.
 _halving_usable(::Type{C}, m::Int, n::Int) where {C} =
@@ -446,10 +556,11 @@ function _permanent_backend_float(A::Matrix{T}, ::Type{R}, method::Symbol, backe
     Ac = C === T ? A : convert(Matrix{C}, A)
     alg = method === :auto ? :glynn : method
     _check_gray_size(alg, m, n, true)
-    S = _dense_field(Ac, alg, true) do D, v0, w, nbits
+    B, e = m == n ? _equilibrate(Ac) : (Ac, 0)
+    S = _dense_field(B, alg, true) do D, v0, w, nbits
         _float_sum_backend(backend, D, v0, w, nbits)
     end
-    return convert(R, S)
+    return convert(R, _ldexp(S, e))
 end
 
 """
@@ -475,10 +586,14 @@ function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
     Ac = C === T ? A : convert(Matrix{C}, A)
     if (method === :auto || method === :glynn) && m == n &&
        SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}
-        return convert(R, _glynn_small(Ac))
+        return convert(R, _glynn_small_equilibrated(Ac))
     end
     dec = _Decision()
     alg = _select_field(method, Ac, halving, T, dec)
+    if m == n && _equilibrable(C) && alg in (:glynn, :ryser, :multiset)
+        B, e = _equilibrate(Ac)
+        return convert(R, _ldexp(_run_field(B, alg, halving, threads, dec.plan), e))
+    end
     return convert(R, _run_field(Ac, alg, halving, threads, dec.plan))
 end
 
