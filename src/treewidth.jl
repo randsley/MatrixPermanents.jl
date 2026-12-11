@@ -252,38 +252,50 @@ end
 """
     _tree_cost_estimate(td) -> Float64
 
-Estimated DP work, provisional until the DP of phase 2 is measured. It follows the DP
-node by node, children before parents. At node k the children's tables, each re-indexed
-over bag(k), are joined one at a time into an accumulator: joining costs at most
-states(accumulator) × states(child), capped by 3^|bag| (the pairs of disjoint subsets),
-and the accumulator's states are bounded by `_tree_states` with the children's forgotten
-vertices so far. Then the edges assigned to k are introduced (one pass over the states
-per edge), and the vertex of node k is forgotten on the way to the parent.
+Estimated DP work, node by node, children before parents. A table's keys only use the
+bits of its *support*: the bag vertices that a matching below can cover (the children's
+supports and the other endpoints of the node's edges, minus forgotten vertices). Its
+states are bounded by `_tree_states` on the support. At node k, one pass over its table
+introduces its edges and forgets its vertex (states × (1 + edges)). Joining a message
+into the parent's accumulator costs at most min(states(acc) × states(msg),
+3^|O| · 2^(|acc ∪ msg| - |O|)), with O the bits both use (the pairs of disjoint masks),
+plus one pass over the message to group it.
 """
 function _tree_cost_estimate(td::TreeDecomposition)
     N = length(td.order)
+    m = td.m
     square = td.m == td.n
     acc_rows = zeros(Int, N)                   # forgotten under node k so far
     acc_cols = zeros(Int, N)
     acc_states = ones(Float64, N)
-    started = falses(N)                        # some child already joined
+    acc_supp = [Int[] for _ in 1:N]            # support of node k's accumulated table
     cost = 0.0
     for k in 1:N                               # children come before parents
-        bag = td.bags[k]
-        s = _tree_states(bag, td.m, square, acc_rows[k], acc_cols[k])
-        cost += s * (1 + length(td.edges[k]))
+        v = td.order[k]
+        supp = acc_supp[k]
+        cost += _tree_states(supp, m, square, acc_rows[k], acc_cols[k]) * (1 + length(td.edges[k]))
         p = td.parent[k]
         p == 0 && continue
-        v = td.order[k]
-        rows = acc_rows[k] + (v <= td.m)
-        cols = acc_cols[k] + (v > td.m)
-        pbag = td.bags[p]
-        child = _tree_states(pbag, td.m, square, rows, cols)
-        cost += started[p] ? min(acc_states[p] * child, 3.0^length(pbag)) : child
-        started[p] = true
+        rows = acc_rows[k] + (v <= m)
+        cols = acc_cols[k] + (v > m)
+        msupp = Set(supp)
+        for (i, j) in td.edges[k]
+            push!(msupp, i == v ? m + j : i)
+        end
+        delete!(msupp, v)
+        msg = sort!(collect(msupp))
+        ms = _tree_states(msg, m, square, rows, cols)
+        if isempty(acc_supp[p]) && acc_rows[p] == 0 && acc_cols[p] == 0 && acc_states[p] == 1.0
+            cost += ms
+        else
+            O = length(intersect(acc_supp[p], msg))
+            U = length(union(acc_supp[p], msg))
+            cost += ms + min(acc_states[p] * ms, 3.0^O * 2.0^(U - O))
+        end
         acc_rows[p] += rows
         acc_cols[p] += cols
-        acc_states[p] = _tree_states(pbag, td.m, square, acc_rows[p], acc_cols[p])
+        acc_supp[p] = sort!(union(acc_supp[p], msg))
+        acc_states[p] = _tree_states(acc_supp[p], m, square, acc_rows[p], acc_cols[p])
     end
     return cost
 end
@@ -345,8 +357,8 @@ const PlanRef = Base.RefValue{StructuredPlan}
 """
     _treewidth_cost(A, bound) -> (cost in units, plan or nothing)
 
-Cost of `:treewidth` for `:auto`: the planning charge plus TREE_COST per unit of the
-estimate, and the plan, so the run need not plan again. Returns `(Inf, nothing)`
+Cost of `:treewidth` for `:auto`: the planning charge, TREE_NODE_COST per node and
+TREE_COST per unit of the estimate, and the plan, so the run need not plan again. Returns `(Inf, nothing)`
 without planning when more than half the entries are nonzero (the treewidth is then too
 large to compete) or when the planning charge alone reaches `bound`, the cost of the
 best method found so far, so cheap cases never pay for it.
@@ -359,7 +371,7 @@ function _treewidth_cost(A::Matrix, bound::Float64)
     setup >= bound && return Inf, nothing
     td = _tree_plan(A)
     isfinite(td.cost) || return Inf, nothing
-    return setup + TREE_COST * td.cost, td
+    return setup + TREE_NODE_COST * (m + n) + TREE_COST * td.cost, td
 end
 
 """
@@ -378,98 +390,346 @@ function _run_treewidth(A::Matrix{T}, threads::Bool,
                             "most $(TREE_MAX_BAG) vertices; the elimination heuristics found " *
                             "none for this $(size(A, 1))×$(size(A, 2)) matrix (its treewidth " *
                             "is at least $(TREE_MAX_BAG - 1) or the heuristics miss it)"))
-    return _treewidth_dp(A, td)
+    return _treewidth_dp(A, td, threads)
 end
 
-# new[s1 | s2] += a·b over pairs of disjoint masks.
-function _tree_join(a::Dict{UInt64, T}, b::Dict{UInt64, T}) where {T}
-    out = Dict{UInt64, T}()
-    sizehint!(out, max(length(a), length(b)))
-    for (s1, v1) in a, (s2, v2) in b
-        iszero(s1 & s2) || continue
-        s = s1 | s2
-        out[s] = get(out, s, zero(T)) + v1 * v2
-    end
-    return out
+# ------------------------------------------------------------------ table passes
+#
+# Every step of the DP is a pass over a table (keys, vals): each source entry emits
+# contributions (key, value) through a sink, and the contributions to equal keys are
+# added. `_tree_pass` runs a pass serially into one hash table, or, for tables of at
+# least TREE_PARALLEL_STATES entries, with the bucketed scheme of the frontier DP (see
+# `_frontier_layer_parallel`): chunks of sources are expanded in parallel and their
+# contributions sorted stably into hash groups, which absorb them chunk by chunk. Each
+# key receives its terms in the order of a serial pass, and the choice between the two
+# depends only on the table size, so the result is the same for every thread count.
+
+struct _DictSink{T}
+    d::Dict{UInt64, T}
+end
+@inline function (s::_DictSink{T})(k::UInt64, v::T) where {T}
+    s.d[k] = get(s.d, k, zero(T)) + v
+    return nothing
+end
+
+# One task: contributions go straight into their hash group's table, in source order,
+# which is the order in which the chunked path absorbs them.
+struct _GroupSink{T}
+    tables::Vector{Dict{UInt64, T}}
+end
+@inline function (s::_GroupSink{T})(k::UInt64, v::T) where {T}
+    tab = @inbounds s.tables[_frontier_bucket(k) + 1]
+    tab[k] = get(tab, k, zero(T)) + v
+    return nothing
+end
+
+struct _BufSink{T}
+    k::Vector{UInt64}
+    v::Vector{T}
+end
+@inline function (s::_BufSink{T})(k::UInt64, v::T) where {T}
+    push!(s.k, k)
+    push!(s.v, v)
+    return nothing
 end
 
 """
-    _treewidth_dp(A, td) -> permanent
+    _tree_pass(expand, keys, vals, ntasks, W) -> (keys, vals)
+
+One pass of the `:treewidth` DP: `expand(sink, key, val)` is called for every source
+entry in order and emits contributions with `sink(key′, val′)`; contributions to equal
+keys are added in source order. Tables smaller than TREE_PARALLEL_STATES run serially;
+larger ones run on `ntasks` tasks with the work buffers `W` (a `FrontierWork`), with
+the same result for every thread count.
+"""
+function _tree_pass(expand::F, keys::Vector{UInt64}, vals::Vector{T}, ntasks::Int,
+                    W::FrontierWork{T}) where {F, T}
+    S = length(keys)
+    if S < TREE_PARALLEL_STATES
+        d = Dict{UInt64, T}()
+        sizehint!(d, S)
+        sink = _DictSink{T}(d)
+        @inbounds for i in 1:S
+            expand(sink, keys[i], vals[i])
+        end
+        return _dict_vectors(d)
+    end
+    NB = 1 << FRONTIER_BUCKETS_LOG2
+    wave = length(W.ck)
+    chunk = clamp(cld(S, wave), FRONTIER_CHUNK_MIN, FRONTIER_CHUNK_MAX)
+    nchunk = cld(S, chunk)
+    # Fresh group tables for each pass, sized for it (reused ones would keep the capacity
+    # of the largest pass so far, which clearing and gathering would pay for).
+    tables = [sizehint!(Dict{UInt64, T}(), cld(S, NB)) for _ in 1:NB]
+    if ntasks == 1
+        sink = _GroupSink{T}(tables)
+        @inbounds for i in 1:S
+            expand(sink, keys[i], vals[i])
+        end
+        nchunk = 0                              # skip the chunked loop
+    end
+    c0 = 1
+    while c0 <= nchunk
+        nw = min(wave, nchunk - c0 + 1)
+        cbase = c0 - 1
+        _frontier_foreach(nw, ntasks) do x
+            c = cbase + x
+            _tree_chunk!(expand, W, x, keys, vals, (c - 1) * chunk + 1, min(S, c * chunk))
+        end
+        _frontier_foreach(NB, ntasks) do g
+            tab = tables[g]
+            for x in 1:nw
+                sk = W.sk[x]; sv = W.sv[x]; off = W.off[x]
+                @inbounds for y in off[g]:(off[g + 1] - 1)
+                    k = sk[y]
+                    tab[k] = get(tab, k, zero(T)) + sv[y]
+                end
+            end
+        end
+        c0 += nw
+    end
+    start = Vector{Int}(undef, NB + 1)
+    start[1] = 1
+    for g in 1:NB
+        start[g + 1] = start[g] + length(tables[g])
+    end
+    nk = Vector{UInt64}(undef, start[NB + 1] - 1)
+    nv = Vector{T}(undef, start[NB + 1] - 1)
+    _frontier_foreach(NB, ntasks) do g
+        y = start[g] - 1
+        @inbounds for (k, v) in tables[g]
+            y += 1
+            nk[y] = k
+            nv[y] = v
+        end
+    end
+    return nk, nv
+end
+
+# Sources lo:hi of a large pass, expanded into slot x of W: contributions stably sorted
+# by hash group (group g occupies off[g]:off[g+1]-1 of sk/sv).
+function _tree_chunk!(expand::F, W::FrontierWork{T}, x::Int, keys::Vector{UInt64},
+                      vals::Vector{T}, lo::Int, hi::Int) where {F, T}
+    NB = 1 << FRONTIER_BUCKETS_LOG2
+    ck = W.ck[x]; cv = W.cv[x]; off = W.off[x]
+    empty!(ck); empty!(cv)
+    sink = _BufSink{T}(ck, cv)
+    @inbounds for s in lo:hi
+        expand(sink, keys[s], vals[s])
+    end
+    nc = length(ck)
+    fill!(off, 0)
+    @inbounds for y in 1:nc
+        off[_frontier_bucket(ck[y]) + 2] += 1
+    end
+    off[1] = 1
+    @inbounds for g in 2:(NB + 1)
+        off[g] += off[g - 1]
+    end
+    sk = W.sk[x]; sv = W.sv[x]
+    length(sk) < nc && (resize!(sk, nc); resize!(sv, nc))
+    pos = off
+    @inbounds for y in 1:nc
+        g = _frontier_bucket(ck[y]) + 1
+        sk[pos[g]] = ck[y]
+        sv[pos[g]] = cv[y]
+        pos[g] += 1
+    end
+    @inbounds for g in (NB + 1):-1:2
+        off[g] = off[g - 1]
+    end
+    off[1] = 1
+    return nothing
+end
+
+# The keys and values of a Dict, in its iteration order, in one pass.
+function _dict_vectors(d::Dict{UInt64, T}) where {T}
+    nk = Vector{UInt64}(undef, length(d))
+    nv = Vector{T}(undef, length(d))
+    y = 0
+    @inbounds for (k, v) in d
+        y += 1
+        nk[y] = k
+        nv[y] = v
+    end
+    return nk, nv
+end
+
+"""
+    _tree_join(ka, va, kb, vb, ntasks, W) -> (keys, vals)
+
+Join two tables over the same bag: new[s1 | s2] += a·b over pairs of disjoint masks.
+Two masks can only intersect inside O, the bits used by both tables, so the smaller
+table is grouped by its bits in O (entries sorted by that part, with a range per
+group). For each s1 of the larger table only the groups that are submasks of O ∖ s1
+are visited; when that has more submasks than the smaller table has entries, it is
+scanned instead.
+"""
+function _tree_join(ka::Vector{UInt64}, va::Vector{T}, kb::Vector{UInt64}, vb::Vector{T},
+                    ntasks::Int, W::FrontierWork{T}) where {T}
+    # Group the smaller table. (Swapping by reassignment would box the variables that the
+    # comprehensions below capture.)
+    length(ka) < length(kb) && return _tree_join(kb, vb, ka, va, ntasks, W)
+    ua = UInt64(0); ub = UInt64(0)
+    for s1 in ka; ua |= s1; end
+    for s2 in kb; ub |= s2; end
+    O = ua & ub
+    ord = sort!([(kb[t] & O, t) for t in eachindex(kb)])  # stable: ties by index
+    bk = [kb[t] for (_, t) in ord]
+    bv = [vb[t] for (_, t) in ord]
+    groups = Dict{UInt64, UnitRange{Int}}()
+    lo = 1
+    for t in eachindex(bk)
+        if t == length(bk) || (bk[t + 1] & O) != (bk[t] & O)
+            groups[bk[t] & O] = lo:t
+            lo = t + 1
+        end
+    end
+    return _tree_pass(_JoinExpand{T}(O, bk, bv, groups), ka, va, ntasks, W)
+end
+
+# The expansion of a join: s1 with every grouped entry s2 disjoint from it.
+struct _JoinExpand{T}
+    O::UInt64
+    bk::Vector{UInt64}
+    bv::Vector{T}
+    groups::Dict{UInt64, UnitRange{Int}}
+end
+
+@inline function (e::_JoinExpand{T})(sink::S, s1::UInt64, v1::T) where {T, S}
+    bk = e.bk; bv = e.bv
+    nb = length(bk)
+    free = e.O & ~s1
+    if (1 << count_ones(free)) > nb
+        @inbounds for t in 1:nb
+            s2 = bk[t]
+            iszero(s1 & s2) && sink(s1 | s2, v1 * bv[t])
+        end
+        return nothing
+    end
+    sub = free
+    while true                                  # every submask of free, free first
+        @inbounds for t in get(e.groups, sub, 1:0)
+            sink(s1 | bk[t], v1 * bv[t])
+        end
+        sub == 0 && break
+        sub = (sub - 1) & free
+    end
+    return nothing
+end
+
+# The expansion at a node: introduce its edges and forget its vertex (bit 0), with the
+# other bits re-indexed over the parent's bag (see `_treewidth_dp`).
+struct _NodeExpand{T}
+    shift::Vector{UInt64}
+    ebit::Vector{UInt64}
+    eshift::Vector{UInt64}
+    evals::Vector{T}
+    must::Bool
+end
+
+@inline function (e::_NodeExpand{T})(sink::S, s::UInt64, val::T) where {T, S}
+    shift = e.shift
+    r = s >> 1
+    q = UInt64(0)
+    t = 1
+    @inbounds while r != 0
+        isodd(r) && (q |= shift[t])
+        r >>= 1
+        t += 1
+    end
+    if isodd(s)                                 # v already matched below
+        sink(q, val)
+    else
+        ebit = e.ebit; eshift = e.eshift; evals = e.evals
+        @inbounds for t in eachindex(ebit)
+            iszero(s & ebit[t]) && sink(q | eshift[t], val * evals[t])
+        end
+        e.must || sink(q, val)
+    end
+    return nothing
+end
+
+"""
+    _treewidth_dp(A, td, threads = false; ntasks) -> permanent
 
 The matching DP of `:treewidth` on a feasible `TreeDecomposition` of `A`, nodes in
-elimination order (children before parents). At node k the children's tables, already
-re-indexed over bag(k), have been joined (disjoint union of matched sets); the edges
-assigned to k are introduced (each may stay unused or match its two free endpoints);
-then the vertex of node k, at bit 0, is forgotten: a row must be matched, a column too
-when A is square (for m < n both cases are merged). The rest of the mask is re-indexed
-over the parent's bag and joined into the parent's accumulator. A root ends with the
-empty bag, and per(A) is the product of the roots' values.
+elimination order (children before parents). A table maps a bit mask over the bag
+(bit t for `bag[t + 1]`) to the weighted number of matchings of the edges introduced
+below that cover exactly those bag vertices and every forgotten row (and, for square
+`A`, column). At node k the children's messages have been joined over bag(k). Every
+edge assigned to k contains its vertex v (bit 0), the endpoint eliminated first, so
+one pass introduces them and forgets v: a matched v passes on; a free v is matched
+along one of its edges whose other endpoint is free, or stays unmatched if allowed (a
+column of a rectangular matrix). The other bits are re-indexed over the parent's bag
+and the message is joined into the parent's table. A root's bag is {v}, and per(A) is
+the product of the roots' values. Passes over large tables run on `ntasks` tasks
+(`_tree_pass`; all threads when `threads`), with a result independent of `ntasks`.
 """
-function _treewidth_dp(A::Matrix{T}, td::TreeDecomposition) where {T}
+function _treewidth_dp(A::Matrix{T}, td::TreeDecomposition, threads::Bool = false;
+                       ntasks::Int = threads ? Threads.nthreads() : 1) where {T}
     m, n = size(A)
     square = m == n
     N = m + n
-    acc = Vector{Dict{UInt64, T}}(undef, N)  # accumulated children, once has[k]
+    W = FrontierWork{T}(4 * ntasks)
+    acck = Vector{Vector{UInt64}}(undef, N)    # accumulated children, once has[k]
+    accv = Vector{Vector{T}}(undef, N)
     has = falses(N)
     result = one(T)
-    pos = Dict{Int, Int}()                      # vertex -> bit position in the current bag
     for k in 1:N
         bag = td.bags[k]
-        tab = has[k] ? acc[k] : Dict{UInt64, T}(UInt64(0) => one(T))
-        empty!(pos)
-        for (t, u) in enumerate(bag)
-            pos[u] = t - 1
-        end
-        # Introduce the edges assigned to this node.
-        for (i, j) in td.edges[k]
-            e = (UInt64(1) << pos[i]) | (UInt64(1) << pos[m + j])
-            a = A[i, j]
-            nxt = copy(tab)
-            for (s, val) in tab
-                iszero(s & e) || continue
-                s2 = s | e
-                nxt[s2] = get(nxt, s2, zero(T)) + val * a
-            end
-            tab = nxt
-        end
-        # Forget the node's vertex (bit 0).
+        K, V = has[k] ? (acck[k], accv[k]) : (UInt64[0], T[one(T)])
+        has[k] && (acck[k] = UInt64[]; accv[k] = T[])     # release
         v = bag[1]
         must = v <= m || square
         p = td.parent[k]
+        nb = length(bag) - 1
+        shift = Vector{UInt64}(undef, nb)
+        if p != 0
+            pbag = td.bags[p]
+            rest = @view pbag[2:end]
+            for t in 1:nb
+                u = bag[t + 1]
+                shift[t] = UInt64(1) << (u == pbag[1] ? 0 : searchsortedfirst(rest, u))
+            end
+        end
+        E = td.edges[k]
+        ebit = Vector{UInt64}(undef, length(E))        # bit of u in this bag
+        eshift = Vector{UInt64}(undef, length(E))      # bit of u in the parent's bag
+        evals = Vector{T}(undef, length(E))
+        for (t, (i, j)) in enumerate(E)
+            u = i == v ? m + j : i
+            b = searchsortedfirst(@view(bag[2:end]), u)  # u = bag[b + 1]
+            ebit[t] = UInt64(1) << b
+            eshift[t] = p == 0 ? UInt64(0) : shift[b]
+            evals[t] = A[i, j]
+        end
         if p == 0
-            # A root: its bag is {v}, so the mask is 0 or 1.
-            x = get(tab, UInt64(1), zero(T))
-            must || (x += get(tab, UInt64(0), zero(T)))
+            x = zero(T)
+            for (s, val) in zip(K, V)
+                if isodd(s)
+                    x += val
+                else
+                    for t in eachindex(E)
+                        iszero(s & ebit[t]) && (x += val * evals[t])
+                    end
+                    must || (x += val)
+                end
+            end
             result *= x
             iszero(result) && return result
             continue
         end
-        # Re-index bag(k)[2:end] onto the parent's bag.
-        pbag = td.bags[p]
-        rest = @view pbag[2:end]
-        shift = Vector{UInt64}(undef, length(bag) - 1)
-        for t in 1:(length(bag) - 1)
-            u = bag[t + 1]
-            shift[t] = UInt64(1) << (u == pbag[1] ? 0 : searchsortedfirst(rest, u))
+        mk, mv = _tree_pass(_NodeExpand{T}(shift, ebit, eshift, evals, must), K, V, ntasks, W)
+        isempty(mk) && return zero(T)
+        if has[p]
+            jk, jv = _tree_join(acck[p], accv[p], mk, mv, ntasks, W)
+            isempty(jk) && return zero(T)
+            acck[p] = jk; accv[p] = jv
+        else
+            acck[p] = mk; accv[p] = mv
+            has[p] = true
         end
-        msg = Dict{UInt64, T}()
-        sizehint!(msg, length(tab))
-        for (s, val) in tab
-            must && !isodd(s) && continue       # an unmatched row (or square column)
-            r = s >> 1
-            q = UInt64(0)
-            t = 1
-            while r != 0
-                isodd(r) && (q |= shift[t])
-                r >>= 1
-                t += 1
-            end
-            msg[q] = get(msg, q, zero(T)) + val
-        end
-        isempty(msg) && return zero(T)
-        acc[p] = has[p] ? _tree_join(acc[p], msg) : msg
-        has[p] = true
-        isempty(acc[p]) && return zero(T)
     end
     return result
 end

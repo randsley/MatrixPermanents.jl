@@ -357,10 +357,12 @@ The DP is the matching DP on a tree decomposition [vanRooij2009](@cite), in the
 bipartite setting of Cifuentes & Parrilo's §4. The table of a node maps a set ``S`` of
 bag vertices to the weighted number of matchings, of the nonzeros introduced below,
 that cover exactly ``S`` among the bag and every vertex already forgotten. Children's
-tables are joined over the parent's bag (disjoint union of ``S``), a node's nonzeros are
-introduced (each stays unused or matches its two free endpoints), and its vertex is then
-forgotten: a row must be matched, and so must a column when ``A`` is square (for
-``m < n`` the two cases are merged). In the square case every matching edge covers one
+tables are joined over the parent's bag (disjoint union of ``S``). Every nonzero assigned
+to a node contains the node's vertex ``v``, so at most one of them is used, and one pass
+over the table introduces them and forgets ``v``: a matched ``v`` passes on, a free ``v``
+is matched along one of its nonzeros whose other endpoint is free, or stays unmatched if
+allowed. A row must be matched, and so must a column when ``A`` is square (for ``m < n``
+the two cases are merged). In the square case every matching edge covers one
 row and one column, so ``|S \cap \text{rows}| - |S \cap \text{cols}|`` is fixed at each
 node and only a binomial slice of the ``2^{|\text{bag}|}`` subsets can occur. The DP adds
 only products of entries, without the signs of Cifuentes & Parrilo's inclusion–exclusion
@@ -368,9 +370,27 @@ recursion (their Lemma 10), so it is exact over any commutative ring and loses n
 accuracy to cancellation in floating point. Bags hold at most 64 vertices; if the
 heuristics find no decomposition within that, `:treewidth` throws an `ArgumentError`.
 
+Two tables can only conflict on the bits that both use. A join therefore sorts the
+smaller table by those bits and, for each entry of the larger one, visits only the
+groups that fit in its free bits (or scans the smaller table when that is cheaper), so
+it costs about the number of compatible pairs. The cost estimate follows the same
+supports: a table only uses the bag vertices that a matching below can cover, and the
+balance of rows and columns bounds its states on that support.
+
+Passes over tables of at least `TREE_PARALLEL_STATES` (``2^{10}``) entries run on all
+threads, with the bucketed scheme of `:frontier`: chunks of entries are expanded in
+parallel, their contributions are sorted stably into 64 hash groups, and each group
+absorbs them chunk by chunk, so every entry receives its terms in serial order. The
+choice depends only on the table size, so the result is the same for every thread count,
+bitwise for floats. On 16 threads a 90 × 90 random sparse matrix with three nonzeros per
+row (width 23) takes 0.32 s, against 2.7 s on one thread; bands and arrowheads, whose
+tables stay small, gain little.
+
 Measured on a Windows development machine (2026-12-11, `BigInt`), a 200 × 200 arrowhead
-of half-width 3 takes 26 ms and a shuffled 1000 × 1000 one 0.47 s; `:frontier` cannot run either. On plain bands
-`:treewidth` is within about 2.5× of `:frontier`. It runs on one thread.
+of half-width 3 takes 19 ms and a shuffled 1000 × 1000 one 0.47 s; `:frontier` cannot run
+either. On plain bands `:treewidth` is within about 1.2× of `:frontier` in `BigInt`; in
+`Float64`, where planning is a larger share, it takes 1.5–3× as long, and `:auto`
+keeps `:frontier` there.
 
 The greedy elimination keeps its candidates in a binary heap ordered by (key, vertex),
 so each step costs a few heap operations instead of a scan of all vertices. When a
@@ -464,7 +484,8 @@ blocks. This count depends only on ``b``. Each block initialises its row sums fr
 `Threads.nthreads()` tasks, and their partial sums are reduced sequentially in block
 order. The floating-point evaluation order is therefore fixed by the matrix size alone,
 and results are bitwise reproducible across thread counts. Exact types are exact in any
-case.
+case. The DPs of `:frontier` and `:treewidth` parallelise large layers and passes with
+fixed hash groups (see their sections), and are likewise reproducible.
 
 ## `:auto` and its calibration
 

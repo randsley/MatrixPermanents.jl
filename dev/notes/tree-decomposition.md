@@ -1,6 +1,6 @@
 # Tree-decomposition permanents (after Cifuentes & Parrilo 2016)
 
-Status (2026-12-11): **plan; phases 0–3 done.** Method name chosen: `:treewidth`. Source: Cifuentes & Parrilo, *Linear Algebra
+Status (2026-12-11): **phases 0–4 done.** Method name chosen: `:treewidth`. Source: Cifuentes & Parrilo, *Linear Algebra
 Appl.* 493 (2016) 45–81 (local copy in `ExtRef/`, gitignored).
 
 ## Why
@@ -147,9 +147,27 @@ inclusion–exclusion.
    and some random sparse matrices, and stays with `:frontier` on bands and grids.
    Remaining `:auto` overhead at n = 1000 is mostly `_multiset_cost` and
    `_multiset_dp_cost` (≈ 50 ms, pre-existing).
-4. Later: parallel layers (reuse the bucketed layer code of `:frontier`), fast subset
-   convolution for the exact tiers.
-
+4. **Done (2026-12-11).**
+   * One pass per node introduces its edges and forgets its vertex (every edge assigned
+     to a node contains that vertex, so at most one is used): no table copy per edge.
+     Bands and arrowheads 3× faster (arrowhead n = 300, w = 5: 196 → 58 ms).
+   * Grouped joins: the smaller table sorted by its bits in the overlap O of the two
+     supports; each entry of the larger visits only the groups that are submasks of its
+     free bits (or scans). Random sparse 70 × 70: 86 → 31 ms.
+   * Cost estimate on supports (the bag vertices a matching below can cover): median
+     125 units per estimate unit, quartiles 83–141 (was off by up to 10⁸ on random
+     sparse matrices). TREE_COST 130 → 90, plus TREE_NODE_COST per node.
+   * Parallel passes (`_tree_pass`) for tables of ≥ 2^10 entries, with the frontier
+     DP's bucketed scheme; bitwise identical for any number of tasks (tested with 1, 3,
+     8). 16 threads: random sparse 90 × 90 (width 23) 2.7 s → 0.32 s.
+   * Not done: fast subset convolution. Tables are sparse (binomial slices of supports,
+     not of bags), the grouped join is already output-sensitive, and the transform needs
+     dense 2^|bag| arrays and subtraction (cancellation in floating point). Parallelism
+     across independent subtrees is also left: elimination trees of bands and arrowheads
+     are paths, and the wide cases are already parallel inside passes.
+   * Pitfall found: swapping `(ka, va, kb, vb)` by reassignment boxed the variables
+     captured by comprehensions in `_tree_join` (4–13× slower, not reported by JET);
+     the swap is now a recursive call.
 ## Open questions
 
 * Keep `:frontier` as the tuned path-decomposition special case (likely), or route

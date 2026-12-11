@@ -46,6 +46,8 @@ _tree_states
 _tree_cost_estimate
 _check_tree_decomposition
 _treewidth_cost
+_tree_pass
+_tree_join
 _run_treewidth
 _treewidth_dp
 ```

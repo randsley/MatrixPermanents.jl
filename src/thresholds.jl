@@ -72,15 +72,27 @@ const FRONTIER_INT128_COST = 1.5
 const FRONTIER_BIGINT_COST = 10.0
 
 # Tree-decomposition DP (`:treewidth`, `treewidth.jl`): TREE_COST units per unit of the
-# planner's estimate (`_tree_cost_estimate`) plus a planning charge of TREE_SETUP_COST
-# per matrix entry and TREE_FILL_COST·nnz²/(m+n) for the elimination (fill counting grows
-# with the average degree). Wider accumulators cost as for the frontier DP (measured
-# 1.3× for Int128, 7–10× for BigInt). Measured on the same Windows machine with shuffled
-# bands and arrowheads, n = 100…1000, half-width 2…6: 1.33× the frontier DP per unit,
-# planning 80 units per entry and 2200 per nnz²/(m+n); scaled by the same 0.70.
-const TREE_COST = 130.0
+# planner's estimate (`_tree_cost_estimate`), TREE_NODE_COST per node (one per row and
+# column: small tables, vectors and a hash table per pass), and a planning charge of
+# TREE_SETUP_COST per matrix entry and TREE_FILL_COST·nnz²/(m+n) for the elimination
+# (fill counting grows with the average degree). Wider accumulators cost as for the
+# frontier DP (measured 1.3× for Int128, 7–10× for BigInt). Measured on the same Windows
+# machine (one thread): shuffled bands and arrowheads n = 100…1000, random sparse
+# matrices, grids and block chains give a median of 125 units per unit of the estimate
+# (quartiles 83–141; random sparse matrices with three nonzeros per row are
+# overestimated, 3–60) and 2000 units per node; planning 80 units per entry and 2200
+# per nnz²/(m+n). All scaled by the same 0.70.
+const TREE_COST = 90.0
+const TREE_NODE_COST = 1400.0
 const TREE_SETUP_COST = 55.0
 const TREE_FILL_COST = 1500.0
+
+# Passes of the tree DP over tables of at least TREE_PARALLEL_STATES entries run on
+# threads, with the bucketed scheme (and buckets and chunk limits) of the frontier DP.
+# Fixed, so the result is the same for every thread count. Measured on 16 threads:
+# 2^10 gains 1.2× on a band of half-width 7 and 8× on a 90×90 random sparse matrix
+# (width 23); 2^8 makes bands of half-width 5–6 30% slower (task overhead).
+const TREE_PARALLEL_STATES = 1 << 10
 
 # `:multiset_dp` (cancellation-free DP over the used-column counts per class) costs
 # MULTISET_DP_COST units per state and class (measured 1.0–1.5 ns on the M1, against

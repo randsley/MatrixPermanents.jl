@@ -553,6 +553,32 @@ end
         @test permanent([1 1 0 0 0; 0 0 1 1 0]; method = :treewidth) == 4
         # Overflow is detected as for the other exact methods.
         @test_throws OverflowError permanent(shuffle(Matrix{Int}(I, 25, 25) .+ (T90[1:25, 1:25] .* 10^4)); method = :treewidth)
+        # Large passes run on tasks (tables of at least TREE_PARALLEL_STATES entries; a
+        # band of half-width 7 has 3432): the result is bitwise the same for any number of
+        # tasks, and exact in BigInt.
+        Bp = shuffle(banded(rng, 120, 7, randn))
+        tdp = MP._tree_plan(Bp)
+        x1 = MP._treewidth_dp(Bp, tdp; ntasks = 1)
+        @test MP._treewidth_dp(Bp, tdp; ntasks = 3) === x1
+        @test MP._treewidth_dp(Bp, tdp; ntasks = 8) === x1
+        @test MP._treewidth_dp(Bp, tdp, true) === x1
+        @test permanent(Bp; method = :treewidth) === x1
+        Bi = shuffle(banded(rng, 120, 7, r -> rand(r, -2:2)))
+        @test MP._treewidth_dp(big.(Bi), MP._tree_plan(Bi); ntasks = 4) ==
+              permanent(BigInt, Bi; method = :frontier)
+        # The grouped join equals the plain sum over pairs of disjoint masks.
+        Wj = MP.FrontierWork{Int}(4)
+        for _ in 1:50
+            ka = unique(rand(rng, UInt64(0):UInt64(0xff), rand(rng, 1:60)))
+            kb = unique(rand(rng, UInt64(0):UInt64(0xff), rand(rng, 1:60)))
+            va = rand(rng, -3:3, length(ka)); vb = rand(rng, -3:3, length(kb))
+            jk, jv = MP._tree_join(ka, va, kb, vb, 1, Wj)
+            ref = Dict{UInt64, Int}()
+            for (s1, v1) in zip(ka, va), (s2, v2) in zip(kb, vb)
+                iszero(s1 & s2) && (ref[s1 | s2] = get(ref, s1 | s2, 0) + v1 * v2)
+            end
+            @test Dict(zip(jk, jv)) == ref
+        end
         # Refusals: no decomposition within 64-vertex bags; no accelerator path.
         @test_throws ArgumentError permanent(rand(rng, 1:3, 70, 70); method = :treewidth)
         err = try permanent(rand(rng, 1:3, 70, 70); method = :treewidth) catch e; e end
