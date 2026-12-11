@@ -1,6 +1,6 @@
 # Tree-decomposition permanents (after Cifuentes & Parrilo 2016)
 
-Status (2026-12-11): **plan; phases 0 and 1 done.** Method name chosen: `:treewidth`. Source: Cifuentes & Parrilo, *Linear Algebra
+Status (2026-12-11): **plan; phases 0–2 done.** Method name chosen: `:treewidth`. Source: Cifuentes & Parrilo, *Linear Algebra
 Appl.* 493 (2016) 45–81 (local copy in `ExtRef/`, gitignored).
 
 ## Why
@@ -125,7 +125,16 @@ inclusion–exclusion.
    arrowhead n = 1000, w = 3: width 8, 67 ms (`:frontier`: infeasible). The cost
    estimate (states from the balance invariant, joins child by child) is provisional;
    on a dense 20×20 matrix it gives 2.1·10⁷, the same as `:frontier`'s estimate.
-2. Serial DP for generic `T`, with the tests above.
+2. **Done (2026-12-11).** `_treewidth_dp`: the matching DP on the elimination tree,
+   tables as `Dict{UInt64, T}` over bag masks; children joined pairwise over the parent's
+   bag (disjoint union, ≤ 3^|bag| pairs), edges introduced, the node's vertex forgotten
+   (a row must be matched, a square column too). `method = :treewidth` is wired into
+   every exact tier (wrapping Int64/Int128, BigInt, rationals, Gaussian integers) and the
+   float path; refused with a backend. Tested against Ryser on 200 random patterns, the
+   arrowhead closed form at n = 200 (shuffled too), `:frontier` on bands, F₉₁ for a
+   shuffled tridiagonal, ℤ/8ℤ, overflow and refusal. Measured (`BigInt`): arrowhead
+   n = 200, w = 3: 26 ms; shuffled n = 1000: 0.47 s; bands within 2.5× of `:frontier`.
+   The joins are the naive pairwise product, not the fast subset convolution.
 3. `:auto` integration, calibration, docs (`docs/src/algorithms.md`, README method list,
    `docs/src/refs.bib`), benchmarks (shuffled banded n = 100…400, arrowheads,
    series-parallel patterns; against `:frontier` and Ryser).

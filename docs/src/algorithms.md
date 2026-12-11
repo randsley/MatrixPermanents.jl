@@ -335,6 +335,42 @@ bandwidth-10, 60 × 60 Float64 matrix (about 10^8 transitions) takes 0.23 s, aga
 1.16 s for the earlier single-table version (0.79 s on one thread). With `BigInt`
 entries the gain is 2.6×, limited by allocation.
 
+### Tree decompositions: `:treewidth`
+
+`:frontier` expands rows in one order, a *path* through the matrix. Some patterns have
+no good path but a good *tree*: an arrowhead (a band with a dense first row and column)
+keeps about ``n`` columns open in every row order, yet its bipartite graph of nonzeros
+(rows and columns as vertices, a nonzero as an edge) has treewidth about ``2w + 3``.
+[CifuentesParrilo2016](@citet) compute the permanent in ``O(n\,2^{\omega})`` ring
+operations for a tree decomposition of width ``\omega`` of that graph, and the
+treewidth does not change under row and column permutations.
+
+The planner eliminates the vertices of the bipartite graph greedily, by minimum degree
+and by minimum fill, and keeps the cheaper elimination by estimated work. Eliminating
+``v`` gives the bag ``\{v\} \cup N(v)`` (its remaining neighbours, which then become a
+clique); the parent of that bag is the bag of the first of those neighbours to be
+eliminated. Each nonzero is assigned to the bag of whichever endpoint goes first.
+
+The DP is the matching DP on a tree decomposition [vanRooij2009](@cite), in the
+bipartite setting of Cifuentes & Parrilo's §4. The table of a node maps a set ``S`` of
+bag vertices to the weighted number of matchings, of the nonzeros introduced below,
+that cover exactly ``S`` among the bag and every vertex already forgotten. Children's
+tables are joined over the parent's bag (disjoint union of ``S``), a node's nonzeros are
+introduced (each stays unused or matches its two free endpoints), and its vertex is then
+forgotten: a row must be matched, and so must a column when ``A`` is square (for
+``m < n`` the two cases are merged). In the square case every matching edge covers one
+row and one column, so ``|S \cap \text{rows}| - |S \cap \text{cols}|`` is fixed at each
+node and only a binomial slice of the ``2^{|\text{bag}|}`` subsets can occur. The DP adds
+only products of entries, without the signs of Cifuentes & Parrilo's inclusion–exclusion
+recursion (their Lemma 10), so it is exact over any commutative ring and loses no
+accuracy to cancellation in floating point. Bags hold at most 64 vertices; if the
+heuristics find no decomposition within that, `:treewidth` throws an `ArgumentError`.
+
+Measured on a Windows development machine (2026-12-11, `BigInt`), a 200 × 200 arrowhead
+of half-width 3 takes 26 ms and a shuffled 1000 × 1000 one 0.47 s; `:frontier` cannot run either. On plain bands
+`:treewidth` is within about 2.5× of `:frontier`. It runs on one thread and is not yet
+chosen by `:auto`.
+
 ## GPUs: the multi-modular kernel on an accelerator
 
 The multi-modular kernel is a natural fit for GPUs: 32-bit integer arithmetic, no

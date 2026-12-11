@@ -26,6 +26,7 @@ entries of `A` to `T` first, e.g. `permanent(BigInt, A)`.
 | `:multiset` | Ryser/Glynn over classes of repeated columns (or rows) | ``\\prod_k (\\mu_k+1)`` | ring operations only |
 | `:multiset_dp` | row expansion over used-column counts per class; no cancellation | ``K\\prod_k (\\min(\\mu_k,m)+1)`` | ring operations only |
 | `:frontier` | row expansion memoised on the used open columns (sparse, banded) | ``\\lesssim m\\,2^{f}`` | ring operations only |
+| `:treewidth` | matching DP on a tree decomposition of the bipartite graph of nonzeros | ``\\lesssim (m+n)\\,3^{\\omega}`` | ring operations only |
 | `:auto`  | block decomposition, then the cheapest method by a calibrated cost model | | |
 
 Each Gray-code step updates the m running row sums with one column and forms their
@@ -101,6 +102,15 @@ Ryser (they use only ring operations):
   permutations) and, for square matrices, ``A^{\\mathsf T}`` are tried, and the
   cheapest is used. This
   method runs on one thread.
+* **Tree-like sparsity** (`:treewidth`). Some patterns have no good row order but a
+  good tree decomposition: an arrowhead (a band with a dense first row and column) keeps
+  about ``n`` columns open in every row order, but its bipartite graph of nonzeros has
+  treewidth about ``2w+3``. The planner eliminates that graph's vertices greedily (by
+  minimum degree and minimum fill, keeping the cheaper) and runs a matching DP over
+  subsets of each bag, after Cifuentes & Parrilo (2016) and van Rooij, Bodlaender &
+  Rossmanith (2009). Bags hold at most 64 vertices; otherwise it throws an
+  `ArgumentError`. It adds only products of entries (no cancellation), runs on one
+  thread and is not chosen by `:auto` yet.
 
 `:dft` is an independent exact method, intended for cross-checking, and is never chosen
 by `:auto`. With ``\\omega`` of order ``N = 2^n`` it evaluates
@@ -167,8 +177,8 @@ exact and identical to the CPU result, for integer, Gaussian-integer and rationa
 matrices. With `method = :auto` the matrix is first split into connected components
 (components with at most 16 columns are computed on the CPU, the others on the device),
 and each device component uses dense Glynn or the `:multiset` series, whichever the
-cost model prefers; `method = :multiset` can also be requested. `:frontier` and `:naive`
-run on the CPU only.
+cost model prefers; `method = :multiset` can also be requested. `:frontier`, `:treewidth` and
+`:naive` run on the CPU only.
 
 Floating-point matrices (`Float16`/`32`/`64`, real or complex) run on backends that
 support `Float64` (CUDA, ROCm, `KernelAbstractions.CPU()`; not Metal, which refuses them
@@ -259,8 +269,8 @@ end
 # the others on the device with Glynn or the multiset series. Every path is exact, so
 # the result does not depend on where a component runs.
 function _permanent_backend(A::Matrix{T}, method::Symbol, backend) where {T <: Number}
-    method === :frontier &&
-        throw(ArgumentError("method = :frontier runs on the CPU only; omit `backend`"))
+    method in (:frontier, :treewidth) &&
+        throw(ArgumentError("method = :$method runs on the CPU only; omit `backend`"))
     method in (:auto, :glynn, :ryser, :multiset) ||
         throw(ArgumentError("with a backend, method must be :auto, :glynn, :ryser or :multiset (got :$method)"))
     R = _result_type(T)

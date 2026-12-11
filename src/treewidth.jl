@@ -289,3 +289,123 @@ function _check_tree_decomposition(A::AbstractMatrix, td::TreeDecomposition)
     end
     return seen == Set((i, j) for j in 1:n for i in 1:m if !iszero(A[i, j]))
 end
+
+# ------------------------------------------------------------------------ the DP
+#
+# Matching DP on the elimination tree (van Rooij, Bodlaender & Rossmanith 2009, in the
+# setting of Cifuentes & Parrilo 2016, §4). The table of node k maps a subset S of
+# bag(k), as a bit mask over the bag's positions, to the weighted number of matchings
+# of the edges introduced in k's subtree that cover exactly S among the bag vertices and
+# every row (and, for square A, every column) already forgotten. Only products of
+# entries are added, so the DP is cancellation-free and exact over any commutative ring.
+
+"""
+    _run_treewidth(A, threads) -> permanent
+
+`method = :treewidth`: plan a tree decomposition of the bipartite graph of `A` (m×n,
+m ≤ n) and run the matching DP on it. Throws an `ArgumentError` when every
+decomposition tried needs a bag of more than 64 vertices. Serial (`threads` is
+accepted for the common interface).
+"""
+function _run_treewidth(A::Matrix{T}, threads::Bool) where {T}
+    td = _tree_plan(A)
+    isfinite(td.cost) ||
+        throw(ArgumentError("method = :treewidth supports tree decompositions with bags of at " *
+                            "most $(TREE_MAX_BAG) vertices; the elimination heuristics found " *
+                            "none for this $(size(A, 1))×$(size(A, 2)) matrix (its treewidth " *
+                            "is at least $(TREE_MAX_BAG - 1) or the heuristics miss it)"))
+    return _treewidth_dp(A, td)
+end
+
+# new[s1 | s2] += a·b over pairs of disjoint masks.
+function _tree_join(a::Dict{UInt64, T}, b::Dict{UInt64, T}) where {T}
+    out = Dict{UInt64, T}()
+    sizehint!(out, max(length(a), length(b)))
+    for (s1, v1) in a, (s2, v2) in b
+        iszero(s1 & s2) || continue
+        s = s1 | s2
+        out[s] = get(out, s, zero(T)) + v1 * v2
+    end
+    return out
+end
+
+"""
+    _treewidth_dp(A, td) -> permanent
+
+The matching DP of `:treewidth` on a feasible `TreeDecomposition` of `A`, nodes in
+elimination order (children before parents). At node k the children's tables, already
+re-indexed over bag(k), have been joined (disjoint union of matched sets); the edges
+assigned to k are introduced (each may stay unused or match its two free endpoints);
+then the vertex of node k, at bit 0, is forgotten: a row must be matched, a column too
+when A is square (for m < n both cases are merged). The rest of the mask is re-indexed
+over the parent's bag and joined into the parent's accumulator. A root ends with the
+empty bag, and per(A) is the product of the roots' values.
+"""
+function _treewidth_dp(A::Matrix{T}, td::TreeDecomposition) where {T}
+    m, n = size(A)
+    square = m == n
+    N = m + n
+    acc = Vector{Dict{UInt64, T}}(undef, N)  # accumulated children, once has[k]
+    has = falses(N)
+    result = one(T)
+    pos = Dict{Int, Int}()                      # vertex -> bit position in the current bag
+    for k in 1:N
+        bag = td.bags[k]
+        tab = has[k] ? acc[k] : Dict{UInt64, T}(UInt64(0) => one(T))
+        empty!(pos)
+        for (t, u) in enumerate(bag)
+            pos[u] = t - 1
+        end
+        # Introduce the edges assigned to this node.
+        for (i, j) in td.edges[k]
+            e = (UInt64(1) << pos[i]) | (UInt64(1) << pos[m + j])
+            a = A[i, j]
+            nxt = copy(tab)
+            for (s, val) in tab
+                iszero(s & e) || continue
+                s2 = s | e
+                nxt[s2] = get(nxt, s2, zero(T)) + val * a
+            end
+            tab = nxt
+        end
+        # Forget the node's vertex (bit 0).
+        v = bag[1]
+        must = v <= m || square
+        p = td.parent[k]
+        if p == 0
+            # A root: its bag is {v}, so the mask is 0 or 1.
+            x = get(tab, UInt64(1), zero(T))
+            must || (x += get(tab, UInt64(0), zero(T)))
+            result *= x
+            iszero(result) && return result
+            continue
+        end
+        # Re-index bag(k)[2:end] onto the parent's bag.
+        pbag = td.bags[p]
+        rest = @view pbag[2:end]
+        shift = Vector{UInt64}(undef, length(bag) - 1)
+        for t in 1:(length(bag) - 1)
+            u = bag[t + 1]
+            shift[t] = UInt64(1) << (u == pbag[1] ? 0 : searchsortedfirst(rest, u))
+        end
+        msg = Dict{UInt64, T}()
+        sizehint!(msg, length(tab))
+        for (s, val) in tab
+            must && !isodd(s) && continue       # an unmatched row (or square column)
+            r = s >> 1
+            q = UInt64(0)
+            t = 1
+            while r != 0
+                isodd(r) && (q |= shift[t])
+                r >>= 1
+                t += 1
+            end
+            msg[q] = get(msg, q, zero(T)) + val
+        end
+        isempty(msg) && return zero(T)
+        acc[p] = has[p] ? _tree_join(acc[p], msg) : msg
+        has[p] = true
+        isempty(acc[p]) && return zero(T)
+    end
+    return result
+end

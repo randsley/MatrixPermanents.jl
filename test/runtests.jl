@@ -1,12 +1,12 @@
 using MatrixPermanents
 using Test
 using Random
-using LinearAlgebra: I, det, transpose
+using LinearAlgebra: I, det, diagind, transpose
 using Aqua
 using JET
 
 const MP = MatrixPermanents
-const METHODS = (:naive, :ryser, :glynn, :multiset, :multiset_dp, :frontier, :auto)
+const METHODS = (:naive, :ryser, :glynn, :multiset, :multiset_dp, :frontier, :treewidth, :auto)
 
 # Independent reference: sum over injective maps by plain recursion, in BigInt/BigFloat.
 function ref_perm(A::AbstractMatrix)
@@ -202,7 +202,7 @@ end
             m == n && rand(rng, Bool) && (A = permutedims(A))   # or repeated rows
             rand(rng, Bool) && (A .*= rand(rng, 0:1, m, n))     # sparsity
             r = ref_perm(big.(A))
-            for meth in (:multiset, :multiset_dp, :frontier, :auto)
+            for meth in (:multiset, :multiset_dp, :frontier, :treewidth, :auto)
                 @test permanent(BigInt, A; method = meth) == r
                 @test permanent(Complex.(A, A); method = meth) == r * (1 + im)^m
                 @test permanent(A .// 3; method = meth) == r // 3^m
@@ -463,6 +463,80 @@ end
         @test !isfinite(td.cost) && td.width == MP.TREE_MAX_BAG
         @test !MP._check_tree_decomposition(ones(Int, 70, 70), td)
         @test_throws ArgumentError MP._eliminate(ones(Int, 3, 3), :min_width)
+    end
+    @testset "tree-decomposition DP (:treewidth)" begin
+        shuffle(A) = A[randperm(rng, size(A, 1)), randperm(rng, size(A, 2))]
+        # Random patterns, square and rectangular, sparse to dense, against Ryser.
+        for _ in 1:200
+            m = rand(rng, 1:9); n = rand(rng, m:10)
+            S = rand(rng, -3:3, m, n) .* (rand(rng, m, n) .< rand(rng, (0.2, 0.4, 0.7, 1.0)))
+            @test permanent(BigInt, S; method = :treewidth) == permanent(BigInt, S; method = :ryser)
+        end
+        # Closed form for the arrowhead without band: a₁₁ = d₁, a₁ⱼ = rⱼ, aⱼ₁ = cⱼ,
+        # aⱼⱼ = dⱼ, zeros elsewhere. A permutation either fixes 1 (all diagonal) or is the
+        # transposition (1 j), so per = Π dᵢ + Σ_{j≥2} rⱼ cⱼ Π_{i≥2, i≠j} dᵢ. At n = 200 it
+        # is out of reach of the dense methods and of :frontier (n open columns).
+        n = 200
+        d, r, c = rand(rng, 1:3, n), rand(rng, 1:3, n), rand(rng, 1:3, n)
+        Aw = zeros(Int, n, n)
+        for i in 1:n
+            Aw[i, i] = d[i]
+        end
+        Aw[1, 2:n] = r[2:n]; Aw[2:n, 1] = c[2:n]
+        D = prod(big.(d[2:n]))
+        closed = d[1] * D + sum(r[j] * c[j] * (D ÷ d[j]) for j in 2:n)
+        @test permanent(BigInt, Aw; method = :treewidth) == closed
+        @test permanent(BigInt, shuffle(Aw); method = :treewidth) == closed
+        @test !isfinite(MP._frontier_plan(Aw).cost)
+        # Bands and bordered bands: equal to :frontier where both run, shuffled or not.
+        for (n, w) in ((40, 2), (120, 3), (60, 4))
+            B = banded(rng, n, w, r -> rand(r, -3:3))
+            x = permanent(BigInt, B; method = :frontier)
+            @test permanent(BigInt, B; method = :treewidth) == x
+            @test permanent(BigInt, shuffle(B); method = :treewidth) == x
+            Ar = copy(B); Ar[1, :] .= rand(rng, 1:3, n); Ar[:, 1] .= rand(rng, 1:3, n)
+            n <= 64 && @test permanent(BigInt, Ar; method = :treewidth) ==
+                             permanent(BigInt, Ar; method = :frontier)
+        end
+        # A shuffled tridiagonal all-ones matrix: per = F_{n+1}.
+        T90 = [abs(i - j) <= 1 ? 1 : 0 for i in 1:90, j in 1:90]
+        @test permanent(BigInt, shuffle(T90); method = :treewidth) == fibonacci(91)
+        # Element types: wrapping machine integers, Gaussian integers, rationals, floats,
+        # Bool, and the generic ring ℤ/8ℤ (no division anywhere in the DP).
+        S = rand(rng, -3:3, 11, 11) .* (rand(rng, 11, 11) .< 0.35)
+        ref = permanent(BigInt, S; method = :ryser)
+        @test permanent(S; method = :treewidth) == ref
+        @test permanent(Int128, S; method = :treewidth) == ref
+        G = complex.(S, rand(rng, -2:2, 11, 11) .* (S .!= 0))
+        @test permanent(G; method = :treewidth) == permanent(G; method = :ryser)
+        @test permanent(S .// 5; method = :treewidth) == ref // 5^11
+        @test permanent(Float64.(S); method = :treewidth) ≈ ref rtol = 1e-12
+        F = randn(rng, ComplexF64, 14, 14) .* (rand(rng, 14, 14) .< 0.3)
+        F[diagind(F)] .= randn(rng, ComplexF64, 14)    # a perfect matching: per(F) ≠ 0
+        @test permanent(F; method = :treewidth) ≈ permanent(F; method = :glynn) rtol = 1e-10
+        @test permanent(S .!= 0; method = :treewidth) == permanent(S .!= 0; method = :ryser)
+        Zs = Z8.(rand(rng, 0:7, 8, 8) .* (rand(rng, 8, 8) .< 0.5))
+        @test permanent(Zs; method = :treewidth) == permanent(Zs; method = :ryser)
+        # Floating point: the DP adds only products of entries, so nonnegative inputs keep
+        # full relative accuracy. The entries k/1024 are exact in Float64, so the exact
+        # value is per(K)/1024^n for the integer matrix K.
+        K = banded(rng, 150, 3, r -> rand(r, 0:1023)); K[1, :] .= rand(rng, 1:1023, 150)
+        K[:, 1] .= rand(rng, 1:1023, 150)
+        exact = permanent(BigInt, K; method = :treewidth) // big(1024)^150
+        @test abs(permanent(K ./ 1024; method = :treewidth) / exact - 1) < 1e-12
+        # Zero rows, zero columns, disconnected patterns, rectangular free columns.
+        @test permanent([1 0 0; 0 0 0; 0 0 1]; method = :treewidth) == 0
+        @test permanent([1 0 1; 1 0 1; 0 0 1]; method = :treewidth) == 0
+        Dg = zeros(Int, 9, 9); Dg[1:4, 1:4] = rand(rng, 1:3, 4, 4); Dg[5:9, 5:9] = rand(rng, 1:3, 5, 5)
+        @test permanent(BigInt, Dg; method = :treewidth) ==
+              permanent(BigInt, Dg[1:4, 1:4]) * permanent(BigInt, Dg[5:9, 5:9])
+        @test permanent([1 1 0 0 0; 0 0 1 1 0]; method = :treewidth) == 4
+        # Overflow is detected as for the other exact methods.
+        @test_throws OverflowError permanent(shuffle(Matrix{Int}(I, 25, 25) .+ (T90[1:25, 1:25] .* 10^4)); method = :treewidth)
+        # Refusals: no decomposition within 64-vertex bags; no accelerator path.
+        @test_throws ArgumentError permanent(rand(rng, 1:3, 70, 70); method = :treewidth)
+        err = try permanent(rand(rng, 1:3, 70, 70); method = :treewidth) catch e; e end
+        @test occursin("64", err.msg)
     end
     @testset "limits" begin
         @test_throws ArgumentError permanent(randn(70, 70); method = :frontier)

@@ -1,8 +1,8 @@
 # Element-type pipelines. Each takes a dense m×n matrix with 1 ≤ m ≤ n, picks a method,
 # runs it in a suitable computation type and converts the result to the result type R.
 
-const METHODS = (:auto, :naive, :ryser, :glynn, :dft, :multiset, :multiset_dp, :frontier)
-const STRUCTURED = (:multiset, :multiset_dp, :frontier)
+const METHODS = (:auto, :naive, :ryser, :glynn, :dft, :multiset, :multiset_dp, :frontier, :treewidth)
+const STRUCTURED = (:multiset, :multiset_dp, :frontier, :treewidth)
 
 # ------------------------------------------------------------------ cost model
 
@@ -180,6 +180,7 @@ function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool) wh
     alg === :multiset && return _run_multiset(Aw, threads)
     alg === :multiset_dp && return _run_multiset_dp(Aw)
     alg === :frontier && return _run_frontier(Aw, threads)
+    alg === :treewidth && return _run_treewidth(Aw, threads)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(Aw)
         o = m == n ? nothing : _glynn_odd_factor(m, n)
@@ -344,6 +345,7 @@ function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool) whe
     alg === :multiset && return halving ? _run_multiset_glynn(A, threads) : _run_multiset(A, threads)
     alg === :multiset_dp && return _run_multiset_dp(A)
     alg === :frontier && return _run_frontier(A, threads)
+    alg === :treewidth && return _run_treewidth(A, threads)
     return _dense_field(A, alg, halving) do D, v0, w, nbits
         _gray_sum(D, v0, w, nbits, threads)
     end
