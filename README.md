@@ -72,6 +72,9 @@ true
   should work but are untested.
 * Deterministic multithreading: bitwise identical results for any thread count.
 * No dependencies (KernelAbstractions is an optional weak dependency).
+* For matrices too large for any exact method, `permanent_estimate(A)` gives a
+  randomised estimate (Gurvits' estimator) with its standard error and a guaranteed
+  bound, reproducible from its seed on any number of threads.
 
 See the [documentation](https://randsley.github.io/MatrixPermanents.jl/dev/) for the
 algorithms, the exactness and overflow policy, and how `:auto` is calibrated.

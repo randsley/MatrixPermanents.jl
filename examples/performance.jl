@@ -132,6 +132,43 @@ all_permanents(matrices) == serial
 # ``16×16`` or larger is split across threads by default, and nested parallelism only
 # adds overhead.
 
+# ## Too large for `permanent`: estimates
+#
+# A dense ``60×60`` permanent is far out of reach:
+
+E = randn(rng, 60, 60) ./ sqrt(60)
+@printf("rough time: %.0f years\n", MatrixPermanents.plan(E).cost * 7.5e-11 / 3.15e7)
+
+# [`permanent_estimate`](@ref) averages random samples of Glynn's formula (Gurvits'
+# estimator) and reports the sample standard error and a bound that holds with
+# probability `conf` (0.99 by default) for every matrix. Its error is *additive*: it
+# scales with ``\|A\|_2^n / \sqrt{N}``, not with the permanent. It works well when the
+# permanent is not much smaller than ``\|A\|_2^n``, for example near the identity.
+# Checked first where the exact value is available:
+
+P24 = [i == j ? 1.0 : 0.0 for i in 1:24, j in 1:24] .+ 0.2 .* randn(rng, 24, 24) ./ sqrt(24)
+r = permanent_estimate(P24; nsamples = 10^6, seed = 1)
+@printf("exact %.5f, estimate %.5f ± %.5f\n", permanent(P24), r.estimate, r.stderr)
+
+# and then at ``n = 60``, in a fraction of a second:
+
+P60 = [i == j ? 1.0 : 0.0 for i in 1:60, j in 1:60] .+ 0.2 .* randn(rng, 60, 60) ./ sqrt(60)
+r = permanent_estimate(P60; nsamples = 10^6, seed = 1)
+@printf("estimate %.4f ± %.4f (%.1f %%)\n", r.estimate, r.stderr, 100 * r.stderr / abs(r.estimate))
+
+# For a random Gaussian matrix the permanent is exponentially smaller than
+# ``\|A\|_2^n``, and the standard error is larger than the value itself:
+
+G = randn(rng, 20, 20) ./ sqrt(20)
+r = permanent_estimate(G; nsamples = 10^6, seed = 1)
+@printf("exact %.2e, estimate %.2e ± %.2e\n", permanent(G), r.estimate, r.stderr)
+
+# More samples do not rescue this: the error falls only as ``1/\sqrt{N}``. The
+# guaranteed `bound` (here, `r.bound`) is looser still than the standard error; it
+# holds without assumptions, while the standard error is the typical size of the
+# error. Results depend only on the matrix, `nsamples` and `seed`, on any number of
+# threads.
+#
 # ## Summary
 #
 # * Measure the second call, not the first; `MatrixPermanents.plan` estimates in
@@ -142,3 +179,5 @@ all_permanents(matrices) == serial
 # * For many small matrices, thread the outer loop and pass `threads = false`.
 # * For large matrices with structure, the structure-aware methods matter far more
 #   than threads; for very large dense exact permanents, see the GPU tutorial.
+# * Beyond exact methods, `permanent_estimate` gives an estimate with error bars; it is
+#   useful when the permanent is not much smaller than ``\|A\|_2^n``.

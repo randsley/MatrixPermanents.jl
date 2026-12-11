@@ -1,6 +1,23 @@
 # Randomised permanent estimator (Gurvits / Glynn sampling)
 
-Status (2026-12-08): **plan, not started.** It came out of Permanents.jl issue #9
+Status (2026-12-11): **square matrices done** (`src/estimate.jl`, exported as
+`permanent_estimate`). Rectangular matrices and the "Later" items remain.
+
+Decisions taken in the implementation, against the design below:
+* No `Random`/`LinearAlgebra` dependency: a built-in xoshiro256++ (checked against
+  `Random.Xoshiro` from the same state in the tests) with one stream per block of
+  `ESTIMATE_BLOCK` samples, a `seed` keyword instead of `rng` (the seed is returned;
+  without one it is drawn from the clock), and a vectorised per-sample product (eight
+  samples share each column load) instead of BLAS: 6.5e6 samples/s at n = 20, 6e5 at
+  n = 100, one thread.
+* Rows are scaled by powers of two (exact; a constant factor on every sample) so the
+  products stay in `Float64` range for large n.
+* `bound` uses R = min(‖A‖₂ⁿ, Π‖row‖₁), with ‖A‖₂ bounded above via λ_max(AᴴA) ≤
+  (tr (AᴴA)^p)^{1/p}, p = 2^Q by repeated squaring (within 1e-5 of the true norm from
+  n = 5; 0.3 s at n = 600).
+* Rectangular input is refused with a message (open question below).
+
+Originally: **plan, not started.** It came out of Permanents.jl issue #9
 ("Glynn precision"), which `glynn` and `glynn_precision` there never resolved.
 
 ## Why

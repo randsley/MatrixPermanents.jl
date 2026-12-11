@@ -1,5 +1,18 @@
 # News
 
+## Unreleased
+
+### New
+
+* **`permanent_estimate(A)`**: a randomised estimate of the permanent (Gurvits'
+  estimator, Glynn's formula sampled) for square matrices too large for `permanent`.
+  It returns the estimate, the sample standard error, and a half-width that holds with
+  probability `conf` for every matrix (Hoeffding, with a rigorous upper bound on
+  ‖A‖₂). `atol` chooses the number of samples in advance to meet a bound. Results
+  depend only on the matrix, `nsamples` and `seed`: the same on any number of threads
+  and any Julia version (built-in xoshiro256++ generator, so the package still has no
+  dependencies).
+
 ## v0.2.0
 
 ### Fixes

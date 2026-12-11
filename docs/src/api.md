@@ -5,7 +5,9 @@ DocTestSetup = :(using MatrixPermanents)
 
 # API
 
-The package exports one function, [`permanent`](@ref). [`MatrixPermanents.plan`](@ref)
+The package exports two functions: [`permanent`](@ref), which is exact or accurate to
+floating-point rounding, and [`permanent_estimate`](@ref), a randomised estimate with
+error bars for matrices too large for `permanent`. [`MatrixPermanents.plan`](@ref)
 shows what `permanent` would do with a matrix, without computing the permanent, and
 [`MatrixPermanents.exact_halving`](@ref) lets a custom number type use Glynn's formula.
 
@@ -24,6 +26,8 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | estimate how long a call will take | `MatrixPermanents.plan(A).cost * 7.5e-11` seconds, roughly |
 | run on one thread (e.g. inside your own `Threads.@threads` loop) | `permanent(A; threads = false)` |
 | run on a GPU | `using CUDA` (or `Metal`), then `permanent(A; backend = CUDABackend())` |
+| estimate a permanent too large to compute | `permanent_estimate(A; nsamples = 10^7)`: estimate, standard error and a guaranteed bound |
+| make an estimate reproducible | `permanent_estimate(A; seed = 1)`; the result is the same on any number of threads |
 | use my own commutative ring | define `+`, `-`, `*`, `zero`, `one`; for Glynn also [`exact_halving`](@ref MatrixPermanents.exact_halving) |
 
 ```jldoctest
@@ -45,6 +49,7 @@ julia> p.method, p.arithmetic, p.result_type
 
 ```@docs
 permanent
+permanent_estimate
 MatrixPermanents.plan
 MatrixPermanents.PermanentPlan
 MatrixPermanents.exact_halving

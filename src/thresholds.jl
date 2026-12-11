@@ -130,6 +130,12 @@ const BACKEND_CPU_MAX_N = 16
 # single block on the calling thread. On the M1 the measured crossover sits between 12
 # and 13 depending on the run, so the conservative value is used.
 const MIN_BLOCK_BITS = 13
+
+# permanent_estimate: samples per block (one random stream per block; the layout depends
+# only on the number of samples, so results do not depend on the thread count), and the
+# most squarings in the upper bound on ‖A‖₂ (cost O(n³) each).
+const ESTIMATE_BLOCK = 4096
+const ESTIMATE_NORM_SQUARINGS = 12
 const MAX_BLOCKS_LOG2 = 9
 
 # Largest Gray-code length (in bits) the dense exponential methods accept.

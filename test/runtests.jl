@@ -1282,6 +1282,79 @@ end
     @test (@allocated MP._mod_multiset_block_sum(Sm, up, down, 0, 8)) <= 16 * 1024
 end
 
+@testset "permanent_estimate" begin
+    MP = MatrixPermanents
+    rng = Xoshiro(20261211)
+    # The built-in generator is xoshiro256++: the same stream as Random.Xoshiro from the
+    # same state.
+    st = MP._xoshiro_stream(UInt64(42), 7)
+    ours = let s = st, o = UInt64[]
+        for _ in 1:20
+            v, s = MP._xoshiro_next(s)
+            push!(o, v)
+        end
+        o
+    end
+    rx = Xoshiro(st...)
+    @test ours == [rand(rx, UInt64) for _ in 1:20]
+    # Pinned: the stream, and so the result, depends only on the seed.
+    A3 = [1.0 2 3; 4 5 6; 7 8 10]
+    r3 = permanent_estimate(A3; nsamples = 1000, seed = 2026)
+    @test r3.estimate == 437.656 && r3.stderr == 32.511302072147565 && r3.seed == 2026
+    @test abs(r3.estimate - permanent(A3)) < 3r3.stderr
+    # Unbiased: within 5 standard errors of the exact value.
+    fourier(n) = [cispi(2 * (j - 1) * (k - 1) / n) / sqrt(n) for j in 1:n, k in 1:n]
+    for n in 4:2:14
+        for A in (randn(rng, n, n), randn(rng, ComplexF64, n, n), rand(rng, n, n), fourier(n))
+            r = permanent_estimate(A; nsamples = 20_000, seed = n)
+            @test abs(r.estimate - permanent(A)) <= 5r.stderr
+            @test r.bound >= r.stderr && r.nsamples == 20_000 && r.conf == 0.99
+            @test typeof(r.estimate) == (eltype(A) <: Complex ? ComplexF64 : Float64)
+        end
+    end
+    # Coverage over 200 seeds: the Hoeffding interval always (at least 99 %), the
+    # ±2 stderr interval about 95 % of the time.
+    C = randn(rng, 10, 10)
+    pc = permanent(C)
+    rs = [permanent_estimate(C; nsamples = 4096, seed = s) for s in 1:200]
+    @test count(r -> abs(r.estimate - pc) <= r.bound, rs) >= 198
+    @test 180 <= count(r -> abs(r.estimate - pc) <= 2r.stderr, rs) <= 199
+    # Bitwise identical for any number of threads.
+    D = randn(rng, ComplexF64, 16, 16)
+    @test permanent_estimate(D; nsamples = 50_000, seed = 5, threads = false) ===
+          permanent_estimate(D; nsamples = 50_000, seed = 5)
+    # A run without a seed reports the one it drew, which repeats it.
+    r = permanent_estimate(D; nsamples = 5000)
+    @test permanent_estimate(D; nsamples = 5000, seed = r.seed) === r
+    # atol: the number of samples is chosen so that the bound meets it.
+    J = ones(12, 12) ./ 12
+    r = permanent_estimate(J; atol = 2e-3, seed = 1)
+    @test r.bound <= 2e-3 && abs(r.estimate - permanent(J)) <= r.bound
+    @test_throws ArgumentError permanent_estimate(randn(rng, 40, 40) .* 10; atol = 1e-12)
+    # Integers become Float64; the 0 × 0, 1 × 1, zero-row and zero-column cases are exact.
+    r = permanent_estimate(rand(rng, 0:1, 8, 8); nsamples = 10_000, seed = 1)
+    @test r.estimate isa Float64
+    @test permanent_estimate(zeros(0, 0)).estimate == 1.0
+    @test permanent_estimate(fill(3.5 + 1im, 1, 1)).estimate == 3.5 + 1im
+    Z = randn(rng, 6, 6)
+    Z[3, :] .= 0
+    @test permanent_estimate(Z).estimate === 0.0 && permanent_estimate(Z).stderr == 0
+    @test permanent_estimate(permutedims(Z)).estimate === 0.0
+    # Large n: the scaling keeps the products in range, the bound is finite.
+    H = randn(rng, 200, 200) ./ sqrt(200)
+    r = permanent_estimate(H; nsamples = 2000, seed = 1)
+    @test isfinite(r.estimate) && isfinite(r.stderr) && isfinite(r.bound) && r.bound > r.stderr
+    # Refusals name the cause.
+    msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
+    @test occursin("square", msg(() -> permanent_estimate(randn(rng, 3, 4))))
+    @test occursin("BigFloat", msg(() -> permanent_estimate(big.(randn(rng, 3, 3)))))
+    @test occursin("finite", msg(() -> permanent_estimate([1.0 NaN; 2 3])))
+    @test occursin("at least 2", msg(() -> permanent_estimate(C; nsamples = 1)))
+    @test occursin("not both", msg(() -> permanent_estimate(C; nsamples = 10, atol = 1.0)))
+    @test occursin("conf", msg(() -> permanent_estimate(C; conf = 1.0)))
+    @test occursin("not supported", msg(() -> permanent_estimate(GF7.(rand(rng, 0:6, 3, 3)))))
+end
+
 @testset "type stability (JET)" begin
     for A in (randn(6, 6), randn(ComplexF64, 6, 6), rand(0:1, 6, 6), rand(-3:3, 4, 7),
               big.(rand(0:1, 5, 5)), rand(Int8, 3, 3), [1//2 1//3; 1//5 1//7], rand(Bool, 4, 4),

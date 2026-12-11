@@ -6,7 +6,7 @@ Fast, exact-capable matrix permanents for square and rectangular matrices over a
 """
 module MatrixPermanents
 
-export permanent
+export permanent, permanent_estimate
 
 # Public but not exported (`plan` is a common name): `MatrixPermanents.plan(A)`.
 @static if VERSION >= v"1.11.0-DEV.469"
@@ -27,5 +27,6 @@ include("bounds.jl")
 include("pipelines.jl")
 include("api.jl")
 include("plan.jl")
+include("estimate.jl")
 
 end
