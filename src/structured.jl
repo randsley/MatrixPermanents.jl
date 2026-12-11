@@ -712,6 +712,77 @@ function _band_order(A::Matrix)
     return sortperm(key)
 end
 
+# Rows in Cuthill–McKee order of the bipartite graph of A (rows 1:m and columns m+1:m+n
+# as vertices, nonzeros as edges): breadth-first search visiting neighbours by increasing
+# degree, from a pseudo-peripheral start vertex in each connected component. Unlike
+# `_band_order` it does not depend on the column order, so it recovers a band hidden by
+# row and column permutations. Returns the row order (the reverse order is the RCM
+# candidate).
+function _cuthill_mckee_order(A::Matrix)
+    m, n = size(A)
+    N = m + n
+    adj = [Int[] for _ in 1:N]
+    @inbounds for j in 1:n, i in 1:m
+        iszero(A[i, j]) && continue
+        push!(adj[i], m + j)
+        push!(adj[m + j], i)
+    end
+    deg = length.(adj)
+    for v in 1:N
+        sort!(adj[v]; by = u -> (deg[u], u))
+    end
+    level = zeros(Int, N)
+    visited = falses(N)
+    queue = Int[]
+    # Breadth-first levels from s inside its component; returns (last level, its vertices).
+    function bfs_levels(s)
+        fill!(level, 0)
+        level[s] = 1
+        q = [s]
+        h = 1
+        while h <= length(q)
+            v = q[h]
+            h += 1
+            for u in adj[v]
+                level[u] == 0 || continue
+                level[u] = level[v] + 1
+                push!(q, u)
+            end
+        end
+        last = level[q[end]]
+        return last, filter(v -> level[v] == last, q)
+    end
+    order = Int[]
+    for s0 in sortperm(deg)                    # start each component at a low degree
+        visited[s0] && continue
+        # Pseudo-peripheral start (George & Liu): move to a minimum-degree vertex of the
+        # last level while the eccentricity grows.
+        s = s0
+        ecc, far = bfs_levels(s)
+        for _ in 1:8
+            t = far[argmin(deg[far])]
+            e, f = bfs_levels(t)
+            e > ecc || break
+            s, ecc, far = t, e, f
+        end
+        empty!(queue)
+        push!(queue, s)
+        visited[s] = true
+        h = 1
+        while h <= length(queue)
+            v = queue[h]
+            h += 1
+            v <= m && push!(order, v)
+            for u in adj[v]
+                visited[u] && continue
+                visited[u] = true
+                push!(queue, u)
+            end
+        end
+    end
+    return order
+end
+
 # Simulate the frontier for a row order: the estimated number of state transitions
 # Σ_t (states before row t)·nnz(row t), or Inf if more than 64 columns are ever open.
 function _frontier_estimate(A::Matrix, order::Vector{Int})
@@ -763,7 +834,8 @@ function _frontier_plan(A::Matrix)
     best = FrontierPlan(false, collect(1:m), Inf)
     for tr in (m == n ? (false, true) : (false,))
         B = tr ? permutedims(A) : A
-        for order in (collect(1:m), _band_order(B))
+        cm = _cuthill_mckee_order(B)
+        for order in (collect(1:m), _band_order(B), cm, reverse(cm))
             c = _frontier_estimate(B, order)
             c < best.cost && (best = FrontierPlan(tr, order, c))
         end

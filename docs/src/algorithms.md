@@ -311,9 +311,12 @@ at most 64 slots, and with ``f`` open columns of which ``u`` are used there are 
 matrices of limited bandwidth. A block-diagonal or otherwise sparse pattern with a small frontier
 benefits in the same way.
 
-The frontier depends on the row order. The planner simulates it for the given order
-and for rows sorted by (first, last) nonzero column, and for square matrices also for
-``A^{\mathsf T}``. It picks the order with the fewest estimated state transitions. If
+The frontier depends on the row order. The planner simulates it for four orders: the
+given order, rows sorted by (first, last) nonzero column, and the Cuthill–McKee order of
+the bipartite graph of nonzeros and its reverse [CuthillMcKee1969](@cite), from a
+pseudo-peripheral start vertex [GeorgeLiu1979](@cite). The last two do not depend on
+the row or column order, so a band hidden by permutations is recovered. For square
+matrices the same four orders are tried on ``A^{\mathsf T}``. It picks the order with the fewest estimated state transitions. If
 more than 64 columns are open in every candidate, `:frontier` is unavailable. The
 states live in a hash table (one per row), so a transition costs about 100 dense Gray
 units; `:auto` charges it accordingly. Matrices with more than half their entries

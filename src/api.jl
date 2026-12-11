@@ -96,8 +96,10 @@ Ryser (they use only ring operations):
   partial sums are indexed by the set of used columns that still occur in later rows
   (the *frontier*, at most 64 columns). For bandwidth ``w`` the frontier has at most
   ``2w+1`` columns, so the cost is linear in ``n``: a 200×200 matrix of bandwidth 4
-  takes about 2 ms. Two row orders (as given, and sorted by first nonzero column) and,
-  for square matrices, ``A^{\\mathsf T}`` are tried, and the cheapest is used. This
+  takes about 2 ms. Four row orders (as given, sorted by first nonzero column, and the
+  Cuthill–McKee order of the bipartite graph and its reverse, which undo row and column
+  permutations) and, for square matrices, ``A^{\\mathsf T}`` are tried, and the
+  cheapest is used. This
   method runs on one thread.
 
 `:dft` is an independent exact method, intended for cross-checking, and is never chosen

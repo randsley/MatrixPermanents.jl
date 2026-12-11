@@ -324,6 +324,21 @@ end
         Bb = banded(rng, 200, 3, randn)                     # far beyond the dense limit
         @test isfinite(permanent(Bb))
         @test permanent(Bb) == permanent(Bb; method = :frontier)
+        # Large shuffled bands: the Cuthill–McKee row orders recover the band from the
+        # bipartite graph alone, whatever the row and column order.
+        T90 = [abs(i - j) <= 1 ? 1 : 0 for i in 1:90, j in 1:90]
+        @test permanent(BigInt, T90[randperm(rng, 90), randperm(rng, 90)]) == fibonacci(91)
+        for (n, w) in ((120, 3), (200, 4))
+            B = banded(rng, n, w, r -> rand(r, 1:3))
+            P = B[randperm(rng, n), randperm(rng, n)]
+            @test MP._frontier_plan(P).cost <= MP._frontier_plan(B).cost
+            @test MP._select_exact(:auto, P, Inf, nothing)[1] === :frontier
+            @test permanent(BigInt, P) == permanent(BigInt, B; method = :frontier)
+        end
+        # The order is a permutation of the rows, also with zero rows and several components.
+        Z = zeros(Int, 9, 9); Z[1:3, 1:3] .= 1; Z[5:9, 4:8] .= 1
+        @test sort(MP._cuthill_mckee_order(Z)) == 1:9
+        @test sort(MP._cuthill_mckee_order(Z[:, 1:8][1:7, :])) == 1:7
         # Rectangular sparse (unused closed columns are merged, not discarded).
         for _ in 1:30
             S = rand(rng, -2:2, 6, 11) .* (rand(rng, 6, 11) .< 0.4)
