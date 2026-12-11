@@ -1,0 +1,144 @@
+# Tree-decomposition permanents (after Cifuentes & Parrilo 2016)
+
+Status (2026-12-11): **plan; phase 0 done.** Method name chosen: `:treewidth`. Source: Cifuentes & Parrilo, *Linear Algebra
+Appl.* 493 (2016) 45–81 (local copy in `ExtRef/`, gitignored).
+
+## Why
+
+`:frontier` is a dynamic program over a **path** decomposition of the matrix's sparsity:
+rows are expanded in one order and the state is the set of used *open* columns. It is
+fast when some row order keeps few columns open, and it fails in two ways that a **tree**
+decomposition does not.
+
+Measured with the current code (`_frontier_plan`, 2026-12-11):
+
+| Matrix | `:frontier` estimate | Why |
+|---|---|---|
+| banded, n = 80, w = 3 | 1.1·10⁴ transitions | fine |
+| same, rows and columns shuffled | 4.0·10¹² transitions | only two row orders are tried (natural, sorted by first/last nonzero); neither recovers the band |
+| arrowhead: banded w = 2 plus a dense first row and column, n = 80 | `Inf` | every row order keeps ~n columns open; over the 64-slot limit |
+
+The arrowhead's bipartite graph has treewidth about 2w + 3 whatever n is: one bag holds
+the dense row, the dense column and a window of the band. Shuffling rows and columns does
+not change the treewidth at all (the bipartite graph is the same up to relabelling), so
+a method that finds its own decomposition is permutation-invariant by construction.
+
+Cifuentes & Parrilo compute per(M) in Õ(n·2^ω) ring operations, ω the treewidth of the
+bipartite graph G(M) (rows and columns as vertices, a nonzero as an edge). Their §2.2
+shows G is the right graph: tw(G) ≤ tw(G_X) + 1 for the column graph G_X (what a
+row-by-row method sees), while tw(G_X) is unbounded for fixed tw(G) (diagonal plus one
+dense row: G is a tree, G_X is complete).
+
+## What the paper gives
+
+* **Algorithm 1** (§3): tree decomposition of the *column graph*; each row is assigned
+  to a bag containing its nonzeros; tables P_t(Ŷ) over subsets of the bag's columns;
+  children combined by a subset convolution. Cancellation-free. Cost Õ(n·4^ω_X).
+* **Algorithm 2** (§4): decomposition of the *bipartite graph*; tables over pairs
+  (row subset, column subset) of the bag; the recursion (Lemma 10) uses inclusion–
+  exclusion, so terms carry signs (−1)^|D|. Cost Õ(n·2^ω).
+* Joins are subset convolutions, done fast with Björklund et al. (2007).
+* §5–6 (mixed discriminants, hyperdeterminants, mixed volumes) are out of scope.
+
+## Design
+
+Use the bipartite graph (Algorithm 2's setting) but the standard *matching* DP on a nice
+tree decomposition (van Rooij et al. 2009, the paper's ref. [28]) instead of Lemma 10's
+inclusion–exclusion.
+
+* **State** at a bag: the set S of bag vertices already matched by edges below, a bit
+  mask over ≤ 64 slots (the same limit and slot reuse as `:frontier`).
+* **Node types** (binary nice decomposition with edges introduced once):
+  - leaf: {∅ ↦ 1};
+  - introduce vertex v: v ∉ S;
+  - introduce edge (a, x) with weight a_ax: new[S ∪ {a, x}] += old[S]·a_ax when a, x ∉ S,
+    and new[S] += old[S];
+  - forget row a: keep only states with a ∈ S, drop the slot (every row must be matched);
+  - forget column x: square case as for rows; for m < n merge both cases (a column may
+    stay unused), as `:frontier` already does;
+  - join: new[S] = Σ_{S₁ ⊔ S₂ = S} P₁[S₁]·P₂[S₂] (disjoint union: a vertex is matched in
+    at most one subtree).
+* **State pruning.** Every forgotten vertex below a node is matched, and each matching
+  edge uses one row and one column, so in the square case |S ∩ rows| − |S ∩ cols| is a
+  constant per node. Like the binomial count in `:frontier`, this cuts the 2^|bag|
+  states to a binomial slice.
+* **Why not Lemma 10 directly.** Its signs bring cancellation into floating point. The
+  matching DP only adds products of entries, like `:frontier`, so floats keep the
+  accuracy of a cancellation-free sum (exact for nonnegative inputs up to rounding of
+  positive terms). It is exact over any commutative ring either way.
+* **Relation to `:frontier`.** On a path decomposition where each row is introduced and
+  forgotten at once, this DP is `:frontier`. Tests can use that.
+* **Decomposition heuristic** (pure Julia, no new dependency): greedy elimination
+  orderings on G (min-degree and min-fill), bag = vertex plus its later neighbours;
+  keep the ordering with the smallest estimated DP cost (Σ over nodes of the pruned state
+  count). O((m+n)·d²) for degree d. Make it nice (binary joins, one change per node).
+* **Joins.** First version: iterate over pairs of nonzero states with disjoint masks
+  (cancellation-free; the balance invariant keeps tables small). Later, for the exact
+  tiers only (wrapping Int64/Int128, BigInt, modular), a ranked zeta/Möbius subset
+  convolution (Björklund et al.) in O(2^w·w²): subtraction is harmless there.
+* **Refusal.** A bag of more than 64 vertices (after the heuristic) throws an
+  `ArgumentError` that names the width found, as `:frontier` does for open columns.
+
+## Integration
+
+* `METHODS` and `STRUCTURED` gain the new method (name: see open questions).
+  `_run_exact`, `_run_field` and the BigInt/modular paths dispatch to `_run_tree` like
+  `_run_frontier` (method name `:treewidth`). CPU only: refuse `backend` as `:frontier` does.
+* `_consider_structured` adds `_tree_cost(A) * wcost(:tree)`, with constants
+  `TREE_COST`, `TREE_SETUP_COST` and wide-accumulator factors in `src/thresholds.jl`,
+  measured with `benchmark/calibrate.jl`. The heuristic runs only past
+  `STRUCTURE_MIN_COST`, like the other structured planners.
+* Block decomposition stays in front: each component is decomposed separately.
+
+## Tests
+
+* Against `ref_perm`/Ryser on random sparse patterns of known small treewidth (trees,
+  series-parallel, banded, bordered banded, the Halin-type matrix of the paper's Fig. 4),
+  for `Bool`, `Int`, `BigInt`, `Rational`, Gaussian integers, `Float64`, `ComplexF64`
+  and the generic ring ℤ/8ℤ (no division).
+* Closed form, arrowhead without band: a₁₁ = d₁, a₁ⱼ = rⱼ, aⱼ₁ = cⱼ, aⱼⱼ = dⱼ, zeros
+  elsewhere. Then per = Π_{i≥1} dᵢ + Σ_{j≥2} rⱼ cⱼ Π_{i≥2, i≠j} dᵢ (σ fixes 1, or σ is
+  the transposition (1 j)). Test at n = 200, past every dense method and `:frontier`.
+* Invariance: the same value and the same decomposition width after random row and
+  column permutations.
+* Agreement with `:frontier` wherever both are feasible.
+* Rectangular m < n.
+* Refusal: a pattern whose heuristic width exceeds 64 throws, with the width in the
+  message.
+* `:auto` picks the method for shuffled banded and arrowhead matrices, and does not pick
+  it for dense ones.
+
+## Phases
+
+0. **Done (2026-12-11).** `:frontier` also tries the Cuthill–McKee order of G and its
+   reverse (`_cuthill_mckee_order`). Shuffled bands now plan exactly as the unshuffled
+   band (n = 80, w = 3: 1.1·10⁴ transitions, was 4.0·10¹²). Arrowheads are unchanged.
+1. Decomposition heuristic and cost estimate (internal, unit-tested: valid
+   decomposition, width on known families).
+2. Serial DP for generic `T`, with the tests above.
+3. `:auto` integration, calibration, docs (`docs/src/algorithms.md`, README method list,
+   `docs/src/refs.bib`), benchmarks (shuffled banded n = 100…400, arrowheads,
+   series-parallel patterns; against `:frontier` and Ryser).
+4. Later: parallel layers (reuse the bucketed layer code of `:frontier`), fast subset
+   convolution for the exact tiers.
+
+## Open questions
+
+* Keep `:frontier` as the tuned path-decomposition special case (likely), or route
+  everything through the tree DP once it is as fast?
+* Is min-fill worth its cost over min-degree on the sizes `:auto` sees? Measure.
+
+## References
+
+* D. Cifuentes, P. A. Parrilo, "An efficient tree decomposition method for permanents
+  and mixed discriminants", *Linear Algebra Appl.* 493 (2016) 45–81.
+  [doi:10.1016/j.laa.2015.12.004](https://doi.org/10.1016/j.laa.2015.12.004)
+* J. M. M. van Rooij, H. L. Bodlaender, P. Rossmanith, "Dynamic programming on tree
+  decompositions using generalised fast subset convolution", ESA 2009, LNCS 5757,
+  566–577. [doi:10.1007/978-3-642-04128-0_51](https://doi.org/10.1007/978-3-642-04128-0_51)
+* A. Björklund, T. Husfeldt, P. Kaski, M. Koivisto, "Fourier meets Möbius: fast subset
+  convolution", STOC 2007, 67–74.
+  [doi:10.1145/1250790.1250801](https://doi.org/10.1145/1250790.1250801)
+* B. Courcelle, J. A. Makowsky, U. Rotics, "On the fixed parameter complexity of graph
+  enumeration problems definable in monadic second-order logic", *Discrete Appl. Math.*
+  108 (2001) 23–52. [doi:10.1016/S0166-218X(00)00221-3](https://doi.org/10.1016/S0166-218X(00)00221-3)
