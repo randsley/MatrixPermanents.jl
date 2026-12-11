@@ -138,6 +138,20 @@ _ring_int(::Type{T}, x::Integer) where {T <: Base.BitInteger} = x % T
 _ring_int(::Type{Complex{T}}, x::Integer) where {T <: Base.BitInteger} = Complex{T}(x % T, zero(T))
 _ring_int(::Type{T}, x::Integer) where {T} = convert(T, x)
 
+# The count x ≥ 0 in T: `one(T)` added x times (by doubling). In a ring it equals
+# `_ring_int`; in a semiring such as max-plus, `convert(T, x)` may mean something else
+# (`MaxPlus(3.0)` is not one + one + one), so types without their own `-` use the sum.
+function _count(::Type{T}, x::Integer) where {T}
+    _subtractive(T) && return _ring_int(T, x)
+    s, b = zero(T), one(T)
+    while x > 0
+        isodd(x) && (s += b)
+        b += b
+        x >>= 1
+    end
+    return s
+end
+
 # The image of b^e in T. Machine integers use wrapping power-by-squaring (a ring
 # homomorphism ℤ → ℤ/2^w). Floats use native powers, whose rounding error is a few
 # ulps. Other rings go through an exact BigInt.

@@ -972,8 +972,40 @@ end
     C = rand(rng, 1:20, 7, 7)
     best = maximum(sum(C[i, p[i]] for i in 1:7) for p in Iterators.filter(allunique,
                    Iterators.product(ntuple(_ -> 1:7, 7)...)))
-    for m in (:naive, :frontier, :treewidth)
+    for m in (:naive, :frontier, :treewidth, :multiset_dp, :auto)
         @test permanent(MaxPlus.(C); method = m) == MaxPlus(best)
+    end
+    # :auto avoids the subtracting methods; asked for by name, they refuse.
+    @test !MatrixPermanents._subtractive(MaxPlus)
+    @test MatrixPermanents._subtractive(GF7) && MatrixPermanents._subtractive(Float64)
+    for m in (:ryser, :glynn, :multiset, :dft)
+        err = try permanent(MaxPlus.(C); method = m) catch e; e end
+        @test err isa ArgumentError && occursin("defines no `-`", err.msg)
+    end
+    Cbig = rand(rng, 1:20, 22, 22)                        # dense: naive is all that remains
+    @test MatrixPermanents.plan(MaxPlus.(Cbig)).method === :naive
+    @test all(p -> first(p) in (:naive, :frontier, :treewidth, :multiset_dp) || last(p) == Inf,
+              MatrixPermanents.plan(MaxPlus.(Cbig)).compared)
+    Rp = rand(rng, 1:9, 16, 4)[:, repeat(1:4, inner = 4)]   # repeated columns
+    @test MatrixPermanents.plan(MaxPlus.(Rp)).method === :multiset_dp
+    @test permanent(MaxPlus.(Rp)) == permanent(MaxPlus.(Rp); method = :frontier)
+    Bd = [abs(i - j) <= 2 ? MaxPlus(Float64(mod(3i + 5j, 11))) : zero(MaxPlus) for i in 1:60, j in 1:60]
+    @test MatrixPermanents.plan(Bd).method === :frontier
+    @test permanent(Bd) == permanent(Bd; method = :treewidth)
+    # Against brute force, with repeated columns and zeros (-Inf). The multiset DP counts
+    # free columns as sums of one(T): convert(MaxPlus, 3) would add 3 to the score.
+    for _ in 1:80
+        n = rand(rng, 1:7); k = rand(rng, 1:n)
+        X = rand(rng, 1:9, n, k)[:, rand(rng, 1:k, n)]
+        rand(rng, Bool) && (X = permutedims(X))
+        X[rand(rng, 1:n), rand(rng, 1:n)] = 0
+        M = [x == 0 ? zero(MaxPlus) : MaxPlus(x) for x in X]
+        ps = [p for p in Iterators.product(ntuple(_ -> 1:n, n)...)
+              if allunique(p) && all(X[i, p[i]] != 0 for i in 1:n)]
+        ref = isempty(ps) ? -Inf : maximum(sum(X[i, p[i]] for i in 1:n) for p in ps)
+        for m in (:multiset_dp, :frontier, :treewidth, :naive, :auto)
+            @test permanent(M; method = m) == MaxPlus(ref)
+        end
     end
     # Complex rationals take the generic exact path.
     CQ = Complex.(rand(rng, -3:3, 5, 5) .// 2, rand(rng, -3:3, 5, 5) .// 3)

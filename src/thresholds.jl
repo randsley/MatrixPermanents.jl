@@ -6,7 +6,17 @@
 #
 #     julia --project=benchmark -t auto benchmark/calibrate.jl
 #
-# and paste the printed constants here. Correctness never depends on them: each
+# and paste the printed constants here. Relative constants change less between machines
+# than the absolute speed. On an AMD Ryzen 9 5900HX (Windows, Julia 1.13.5, 2026-12-11)
+# the script measured INT128_SPLIT_COST 1.1, INT128_COST 3.0, BIGINT_COST 41, and the
+# multi-modular tier fitted 10.5 + 0.82·K (K = 8…168): within 1.4× of the values below
+# except BIGINT_COST, which is used only beyond the prime table. On the benchmark
+# matrices (benchmark/common.jl), one thread, that machine matched the M1 for Float64
+# and took 1.1× as long for ComplexF64, 1.5× for 0/1 (Int128) and 1.8× for 62-bit
+# entries (multi-modular). plan's rough times, about 1.4× short on the M1 itself for
+# the integer kernels, run 2–3× short there; the choices, which depend only on ratios,
+# are unaffected.
+# Correctness never depends on them: each
 # method is exact (or equally accurate) at every size, and the constants only decide
 # which method is fastest.
 

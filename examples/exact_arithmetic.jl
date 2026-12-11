@@ -203,12 +203,22 @@ Base.zero(::Type{MaxPlus}) = MaxPlus(-Inf)
 Base.one(::Type{MaxPlus}) = MaxPlus(0.0)
 Base.iszero(a::MaxPlus) = a.x == -Inf
 
-# Ryser's and Glynn's formulas need subtraction, but `:naive`, `:frontier` and
-# `:treewidth` only add products, so they work here. Name the method, since `:auto` may
-# choose Ryser. Four workers and four jobs, with the score of each pairing:
+# Ryser's and Glynn's formulas need subtraction, but `:naive`, `:frontier`,
+# `:treewidth` and `:multiset_dp` only add products, so they work here. `MaxPlus`
+# defines no `-`, and `permanent` notices: `:auto` chooses among those methods. Four
+# workers and four jobs, with the score of each pairing:
 
 score = [7 3 9 2; 4 8 6 5; 9 2 7 4; 3 6 5 8]
-permanent(MaxPlus.(score); method = :naive).x
+permanent(MaxPlus.(score)).x
+
+# A method that subtracts is refused with an `ArgumentError`, whose message says that
+# `:ryser` subtracts, that `MaxPlus` defines no `-`, and which methods to use instead:
+
+try
+    permanent(MaxPlus.(score); method = :ryser)
+catch err
+    err isa ArgumentError
+end
 
 # The best assignment found by checking all ``4! = 24`` of them:
 
@@ -216,13 +226,17 @@ maximum(score[1, p[1]] + score[2, p[2]] + score[3, p[3]] + score[4, p[4]]
         for p in Iterators.product(1:4, 1:4, 1:4, 1:4) if allunique(p))
 
 # For a large sparse score matrix (a pairing is only possible between nearby rows and
-# columns) the same works with `method = :frontier`. Specialised algorithms such as
+# columns) `:auto` uses `:frontier`, as for numbers. Specialised algorithms such as
 # the Hungarian method solve the assignment problem faster; the point here is that the
 # permanent's structure-aware methods carry over to any semiring.
 
 band_score = [abs(i - j) <= 2 ? MaxPlus(Float64(mod(3i + 5j, 11))) : zero(MaxPlus)
               for i in 1:300, j in 1:300]
-best = permanent(band_score; method = :frontier)
+MatrixPermanents.plan(band_score).method
+
+#-
+
+best = permanent(band_score)
 best.x
 
 # The tree-decomposition method agrees:
@@ -235,4 +249,5 @@ permanent(band_score; method = :treewidth) == best
 # * Rationals and Gaussian integers are exact; `Rational{BigInt}` avoids overflow.
 # * `method = :dft` is an independent exact check.
 # * Any commutative ring works; types with exact halving can opt in to Glynn's formula.
-# * `:naive`, `:frontier` and `:treewidth` also work over semirings such as max-plus.
+# * Over semirings such as max-plus, `:auto` uses only the methods that do not
+#   subtract.

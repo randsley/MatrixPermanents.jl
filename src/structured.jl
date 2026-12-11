@@ -477,7 +477,7 @@ function _multiset_dp(A::Matrix{T}) where {T}
         N *= radix[k]
     end
     # free[k][t] = μ_k - t + 1: columns of class k still free when the t-th is taken.
-    free = [T[_ring_int(T, x - t + 1) for t in 1:(radix[k] - 1)] for (k, x) in enumerate(μ)]
+    free = [T[_count(T, x - t + 1) for t in 1:(radix[k] - 1)] for (k, x) in enumerate(μ)]
     f = Vector{T}(undef, N)
     f[1] = one(T)
     t = zeros(Int, K)

@@ -20,8 +20,10 @@ What [`MatrixPermanents.plan`](@ref) found for a matrix. Fields:
   `"multi-modular (8 primes)"`, `"BigInt"`, `"Float64"`.
 * `cost`: the cost-model estimate for that method, in units of about one element update
   of the Gray-code loop; `NaN` where not modelled. One unit is about 75 ps on one core
-  of a recent laptop, so `cost * 7.5e-11` is a rough time in seconds: measured times are
-  within about 0.8–5× of it (the structured methods are the less accurate).
+  of an Apple M1, so `cost * 7.5e-11` is a rough time in seconds there: measured times are
+  within about 0.8–5× of it (the structured methods are the less accurate). Other
+  processors differ in speed per unit (an x86-64 laptop: the same for `Float64`, up to
+  1.8× slower for exact integers), not in which method is cheapest.
 * `compared`: for `method = :auto`, every candidate the cost model compared, in order,
   with its cost (`Inf`: not applicable, or not planned because it could not win).
 * `structure`: `nnz`; `distinct_columns` and `distinct_rows`; and for sparse matrices

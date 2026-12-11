@@ -463,10 +463,40 @@ _pow2_scale(x::AbstractFloat, k::Int) = ldexp(x, -k)
 _pow2_scale(z::Complex{<:AbstractFloat}, k::Int) = complex(ldexp(real(z), -k), ldexp(imag(z), -k))
 _pow2_scale(x, k::Int) = x / big(2)^k
 
+"""
+    _subtractive(T) -> Bool
+
+Whether `T` defines its own `-`. A type that only reaches Julia's generic fallbacks for
+`Number` (which throw "not defined"), such as a max-plus semiring, does not; for it `:auto` chooses among the methods that only add products
+(`:naive`, `:frontier`, `:treewidth`, `:multiset_dp`), and the methods that subtract
+refuse it by name.
+"""
+_subtractive(::Type{<:Union{Real, Complex}}) = true
+function _subtractive(::Type{T}) where {T}
+    M = try
+        which(-, Tuple{T, T})
+    catch
+        return false
+    end
+    # A Number subtype with no `-` of its own reaches the same fallback as this one.
+    return M !== which(-, Tuple{_NoSubtraction, _NoSubtraction}) &&
+           M !== which(-, Tuple{Number, Number})
+end
+struct _NoSubtraction <: Number end
+
+# The methods whose formulas subtract (signed sums over subsets or Fourier terms).
+const SUBTRACTING = (:ryser, :glynn, :multiset, :dft)
+
 function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
                        dec::_Decision = _Decision()) where {T}
     m, n = size(A)
+    subtractive = _subtractive(eltype(A))
     if method !== :auto
+        if !subtractive && method in SUBTRACTING
+            throw(ArgumentError("method = :$method subtracts, and element type $T defines " *
+                                "no `-`; use :naive, :frontier, :treewidth or :multiset_dp, " *
+                                "or method = :auto"))
+        end
         if method === :dft
             throw(ArgumentError("method = :dft is implemented in modular arithmetic, for " *
                                 "integer, Gaussian-integer and rational matrices only; " *
@@ -488,7 +518,7 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
     best = :naive
     cost = _base_cost(:naive, m, n, halving)
     push!(dec.costs, :naive => cost)
-    candidates = halving ? (:glynn, :ryser) : (:ryser,)
+    candidates = !subtractive ? () : halving ? (:glynn, :ryser) : (:ryser,)
     for alg in candidates
         _feasible(alg, m, n, halving) || continue
         c = _base_cost(alg, m, n, halving)
@@ -498,7 +528,9 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
         end
     end
     dense = cost
-    best, cost = _consider_structured(A, best, cost, _ -> 1.0, halving, dec)
+    best, cost = _consider_structured(A, best, cost,
+                                      alg -> !subtractive && alg === :multiset ? Inf : 1.0,
+                                      halving, dec)
     # Nonnegative real floating point with repeated columns or rows: the alternating
     # series (dense or multiset) can cancel catastrophically, so the cancellation-free
     # `:multiset_dp` is used whenever its states fit, even where the multiset series
@@ -507,6 +539,12 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
         c = _multiset_dp_cost(A)
         push!(dec.costs, :multiset_dp => c)
         c < Inf && (best === :multiset || c < cost) && (best = :multiset_dp)
+    elseif dense > STRUCTURE_MIN_COST && !subtractive
+        # Without subtraction the multiset series is out, but its cancellation-free DP
+        # serves repeated columns.
+        c = _multiset_dp_cost(A)
+        push!(dec.costs, :multiset_dp => c)
+        c < cost && (best = :multiset_dp)
     end
     return best
 end

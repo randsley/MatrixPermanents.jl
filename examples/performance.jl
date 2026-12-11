@@ -54,9 +54,10 @@ for n in (20, 22, 23, 24)
             MatrixPermanents.plan(BigInt, Z).cost * 7.5e-11)
 end
 
-# Measured on the machine described below, the step from `Int128` to multi-modular
-# arithmetic costs about ten times per term: 0.058 s for ``n = 22``, 1.2 s for
-# ``n = 23``. If an approximate value is enough, `permanent(Float64, Z)` avoids it.
+# The rough times assume an Apple M1, on which the cost model was calibrated; the
+# laptop described below takes 2 to 3 times as long as they say for exact integers. Measured
+# there, the step from `Int128` to multi-modular arithmetic costs about ten times per
+# term: 0.058 s for ``n = 22``, 1.2 s for ``n = 23``. If an approximate value is enough, `permanent(Float64, Z)` avoids it.
 
 # ## Threads
 #

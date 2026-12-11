@@ -212,6 +212,11 @@ found that square float matrices with columns of different scales lost every dig
 Ryser/Glynn (relative errors up to 1e68): fixed by power-of-two equilibration
 (`_equilibrate`, `EQUILIBRATE_MIN_SPREAD`). T5 done (`examples/performance.jl`):
 thread speed-ups recorded on this machine (the CI docs job runs on one thread). Seen:
-the cost model underestimates multi-modular arithmetic about 3× here (n = 23, 24).
+plan's times run 2–3× short here for exact integers. Calibrated (calibrate.jl plus a
+K-fit of the modular tier): the relative constants are close to the M1's (modular
+10.5 + 0.82·K vs 9.0 + 0.68·K). On the benchmark matrices, one thread, this machine
+matches the M1 for Float64 and is 1.5× (0/1) to 1.8× (62-bit) slower for integers; the
+model itself is 1.4× short on the M1 for integer kernels. Constants kept; x86 values
+recorded in thresholds.jl; plan docstring says the time is M1-specific.
 T6 done (`docs/src/gpus.md`, hand-written: output recorded on the RTX 3080 laptop,
 2026-12-11, no notebook).

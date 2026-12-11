@@ -159,8 +159,10 @@ primes below ``2^{31}``).
 * **Other `Number` types** use only `+`, `-`, `*`, `zero` and `one` (Ryser, naive), so
   any commutative ring works. Glynn is available for square matrices when
   `MatrixPermanents.exact_halving(T)` is true. `:naive`, `:frontier` and `:treewidth`
-  add products of entries without subtracting, so they also work over a commutative
-  semiring such as max-plus (name the method: `:auto` may choose Ryser).
+  add products of entries without subtracting, as does `:multiset_dp`, so they also work
+  over a commutative semiring such as max-plus. For a type that defines no `-` of its
+  own, `:auto` chooses among these, and the methods that subtract (`:ryser`, `:glynn`,
+  `:multiset`, `:dft`) throw an `ArgumentError`.
 
 # Threads
 
