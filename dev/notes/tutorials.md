@@ -1,7 +1,7 @@
 # Tutorials for MatrixPermanents.jl: coverage audit and plan
 
 Status: **plan agreed** (2026-12-11): the six tutorials of §2 and the usage examples of §3;
-decisions in §5. Usage examples done; tutorials not started.
+decisions in §5. Usage examples done; T1 (`examples/getting_started.jl`) done.
 
 ## 1. What the worked examples cover
 
@@ -202,4 +202,4 @@ keyword, most element types, overflow, structure, refusals.
 4. **T6:** a recorded, dated GPU run (RTX 3080 laptop, CUDA).
 
 Done: §3's usage examples in the `permanent` docstring and the API page's "How do I …?"
-table, both doctested. Next: T1.
+table, both doctested. T1 done (docs section "Tutorials", notebook). Next: T2.

@@ -172,7 +172,19 @@ inclusion–exclusion.
 
 * Keep `:frontier` as the tuned path-decomposition special case (likely), or route
   everything through the tree DP once it is as fast?
-* Is min-fill worth its cost over min-degree on the sizes `:auto` sees? Measure.
+* ~~Is min-fill worth its cost over min-degree?~~ Measured 2026-12-11 (one thread,
+  Float64, this Windows machine): **yes, keep both.**
+  * Hard sparse matrices: random 60×60 with 4 nonzeros per row, min-degree width 25
+    (estimate 1.15e12, not runnable) against min-fill width 22 (6.6e9, 8.0 s), about
+    170× less work; random 100×100 with 3 per row, 2.9× lower estimate (7.9 s). Grid
+    12×12 and arrowheads with a band (300 w=3, 500 w=5): min-fill's DP 1.7–1.9× faster.
+  * Cost: min-fill plans in 0.1–12 ms on these; at n = 1000 (bands, arrowhead, random
+    with 2 per row) min-degree takes 2.5–3.4 ms and min-fill 2.7–5.4 ms, while `:auto`
+    takes 7–14 ms in total. So the overhead is a few ms, only when a tree is planned.
+  * Not done: skipping min-fill when min-degree's estimate is small (saves ≤ ~2 ms on
+    large easy matrices, adds a threshold to calibrate).
+  * Seen: near-ties of the estimate can pick the slower decomposition (arrowhead 300
+    w=3: estimates within 0.7 %, min-fill's DP 1.9× faster). Harmless at these sizes.
 
 ## References
 

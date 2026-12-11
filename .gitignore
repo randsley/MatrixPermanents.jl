@@ -15,5 +15,6 @@
 /benchmark/gpu/Manifest*.toml
 /benchmark/cuda/Manifest*.toml
 /docs/src/examples/
+/docs/src/tutorials/
 /examples/Manifest*.toml
 /ExtRef/

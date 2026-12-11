@@ -48,6 +48,14 @@ true
 Start Julia with several threads (`julia -t auto`) to parallelise large permanents.
 `threads = false` disables threading for a single call.
 
+## Tutorials
+
+How to use the package, with small checked examples (also available as Jupyter
+notebooks in `examples/notebooks`):
+
+* [Getting started](@ref): what the permanent is, what `permanent` returns, rectangular
+  matrices, and how large a matrix it can handle.
+
 ## Examples
 
 Five worked examples from research applications, each checked against published or

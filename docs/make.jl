@@ -3,8 +3,15 @@ using Documenter
 using DocumenterCitations
 using Literate
 
-# Worked examples: Literate scripts in examples/ become executed pages in src/examples/.
+# Tutorials and worked examples: Literate scripts in examples/ become executed pages in
+# src/tutorials/ and src/examples/.
 include(joinpath(@__DIR__, "..", "examples", "examples.jl"))
+for (name, _) in TUTORIALS
+    Literate.markdown(joinpath(@__DIR__, "..", "examples", "$name.jl"),
+                      joinpath(@__DIR__, "src", "tutorials");
+                      preprocess = s -> add_notebook_link(s, name),
+                      documenter = true, credit = false)
+end
 for (name, _) in EXAMPLES
     Literate.markdown(joinpath(@__DIR__, "..", "examples", "$name.jl"),
                       joinpath(@__DIR__, "src", "examples");
@@ -28,6 +35,7 @@ makedocs(;
     ),
     pages=[
         "Home" => "index.md",
+        "Tutorials" => ["tutorials/$name.md" for (name, _) in TUTORIALS],
         "Algorithms" => "algorithms.md",
         "Benchmarks" => "benchmarks.md",
         "Examples" => ["examples/$name.md" for (name, _) in EXAMPLES],

@@ -1,4 +1,4 @@
-# The worked examples, shared by the documentation build and the notebooks.
+# The tutorials and worked examples, shared by the documentation build and the notebooks.
 #
 # Each example is a Literate.jl script in this directory. `docs/make.jl` turns it into an
 # executed documentation page, and `examples/make_notebooks.jl` into a Jupyter notebook
@@ -10,6 +10,11 @@ const EXAMPLES = [
     "dimer_coverings" => "Dimer coverings",
     "order_statistics" => "Order statistics",
     "victim_identification" => "Victim identification",
+]
+
+# Tutorials on using the package, in reading order; same pipeline as the examples.
+const TUTORIALS = [
+    "getting_started" => "Getting started",
 ]
 
 const REPO = "https://github.com/randsley/MatrixPermanents.jl"

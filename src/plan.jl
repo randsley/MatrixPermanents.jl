@@ -269,7 +269,7 @@ _fmt_cost(c::Float64) = isnan(c) ? "?" : isinf(c) ? "Inf" : _sig(c, 3)
 # `x` to `d` significant digits, without a trailing ".0" (330.0 → "330").
 function _sig(x::Float64, d::Int)
     r = round(x; sigdigits = d)
-    return 1 <= abs(r) < 1e15 && isinteger(r) ? string(Int(r)) : string(r)
+    return 1 <= abs(r) < 1e6 && isinteger(r) ? string(Int(r)) : string(r)
 end
 
 function _plan_lines!(lines::Vector{String}, p::PermanentPlan, indent::String, head::String)
