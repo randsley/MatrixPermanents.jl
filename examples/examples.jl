@@ -18,6 +18,7 @@ const TUTORIALS = [
     "exact_arithmetic" => "Exact arithmetic",
     "floating_point" => "Floating point and accuracy",
     "structure_and_auto" => "Structure and :auto",
+    "performance" => "Performance",
 ]
 
 const REPO = "https://github.com/randsley/MatrixPermanents.jl"

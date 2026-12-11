@@ -61,6 +61,8 @@ notebooks in `examples/notebooks`):
   where digits can be lost, and how to check a result.
 * [Structure and `:auto`](@ref "Structure and `:auto`"): blocks, repeated columns,
   bands and tree-like sparsity, what `:auto` compares, and when to choose a method.
+* [Performance](@ref): timing, threads and bitwise reproducibility, and many small
+  permanents.
 
 ## Examples
 

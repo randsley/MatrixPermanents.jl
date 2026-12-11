@@ -1,7 +1,7 @@
 # Tutorials for MatrixPermanents.jl: coverage audit and plan
 
 Status: **plan agreed** (2026-12-11): the six tutorials of §2 and the usage examples of §3;
-decisions in §5. Usage examples done; T1–T4 done.
+decisions in §5. Usage examples done; T1–T5 done.
 
 ## 1. What the worked examples cover
 
@@ -210,4 +210,7 @@ semirings (max-plus) with the subtraction-free methods. T4 done
 (`examples/structure_and_auto.jl`). T3 done (`examples/floating_point.jl`); writing it
 found that square float matrices with columns of different scales lost every digit in
 Ryser/Glynn (relative errors up to 1e68): fixed by power-of-two equilibration
-(`_equilibrate`, `EQUILIBRATE_MIN_SPREAD`). Next: T5.
+(`_equilibrate`, `EQUILIBRATE_MIN_SPREAD`). T5 done (`examples/performance.jl`):
+thread speed-ups recorded on this machine (the CI docs job runs on one thread). Seen:
+the cost model underestimates multi-modular arithmetic about 3× here (n = 23, 24).
+Next: T6.
