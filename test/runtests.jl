@@ -1,7 +1,7 @@
 using MatrixPermanents
 using Test
 using Random
-using LinearAlgebra: I, transpose
+using LinearAlgebra: I, det, transpose
 using Aqua
 using JET
 
@@ -544,6 +544,47 @@ end
         for n in 1:14, m in 1:n
             @test permanent(ones(Int, m, n)) == factorial(big(n)) ÷ factorial(big(n - m))
         end
+    end
+end
+
+@testset "inequalities for positive semidefinite matrices" begin
+    # For Hermitian PSD A, B (Gram matrices G G'), in every order:
+    #   Schur (1918):   det A ≤ per A;
+    #   Marcus (1963):  per A ≥ Π A_ii;
+    #   Chollet:        per(A ∘ B) ≤ per A · per B (Chollet 1982; proved in every order
+    #                   by Z. Liu, Zenodo 10.5281/zenodo.24423034, and T. Zhang,
+    #                   arXiv:2612.07595, both preprints);
+    #   Lavi:           det A · det B ≤ per(A ∘ B), the determinant companion of Chollet's
+    #                   inequality (Y. Lavi, "The generalized quadratic inequality for
+    #                   permanents through order five", 2026, Prop. 2.2; preprint, Zenodo
+    #                   10.5281/zenodo.25072092).
+    # The alternating series must keep these positive results accurate.
+    rng = Xoshiro(2612)
+    gram(G) = G * G'
+    # Exact: integer Gram matrices (also of lower rank, where det A = 0).
+    for n in 1:9, trial in 1:3
+        A = gram(big.(rand(rng, -3:3, n, rand(rng, max(1, n - 2):n + 1))))
+        B = gram(big.(rand(rng, -3:3, n, n)))
+        pA, pB, pAB = permanent(A), permanent(B), permanent(A .* B)
+        dA, dB = det(Rational{BigInt}.(A)), det(Rational{BigInt}.(B))
+        @test dA <= pA
+        @test prod(A[i, i] for i in 1:n) <= pA
+        @test pAB <= pA * pB
+        @test dA * dB <= pAB
+    end
+    # Floating point, real and complex, up to n = 20; a relative slack covers rounding.
+    le(x, y) = x <= y + 1e-9 * abs(y)
+    for T in (Float64, ComplexF64), n in (2, 5, 9, 14, 20)
+        A = gram(randn(rng, T, n, n) ./ sqrt(n))
+        B = gram(randn(rng, T, n, n) ./ sqrt(n))
+        pA, pB, pAB = permanent(A), permanent(B), permanent(A .* B)
+        for p in (pA, pB, pAB)
+            @test abs(imag(p)) <= 1e-9 * abs(p)
+        end
+        @test le(real(det(A)), real(pA))
+        @test le(prod(real(A[i, i]) for i in 1:n), real(pA))
+        @test le(real(pAB), real(pA) * real(pB))
+        @test le(real(det(A) * det(B)), real(pAB))
     end
 end
 
