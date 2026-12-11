@@ -68,6 +68,18 @@ const FRONTIER_SETUP_COST = 250.0
 const FRONTIER_INT128_COST = 1.5
 const FRONTIER_BIGINT_COST = 10.0
 
+# Tree-decomposition DP (`:treewidth`, `treewidth.jl`): TREE_COST units per unit of the
+# planner's estimate (`_tree_cost_estimate`) plus a planning charge of TREE_SETUP_COST
+# per matrix entry and TREE_FILL_COST·nnz²/(m+n) for the elimination (fill counting grows
+# with the average degree). Wider accumulators cost as for the frontier DP (measured
+# 1.3× for Int128, 7–10× for BigInt). Measured on a Windows x86-64 machine (2026-12-11)
+# with shuffled bands and arrowheads, n = 100…1000, half-width 2…6, and scaled by the
+# ratio of the frontier DP's measured costs there to FRONTIER_COST / FRONTIER_SETUP_COST
+# (DP: 170 vs 128 units; planning: 80 vs 150 units per entry, 2200 per nnz²/(m+n)).
+const TREE_COST = 130.0
+const TREE_SETUP_COST = 130.0
+const TREE_FILL_COST = 3700.0
+
 # `:multiset_dp` (cancellation-free DP over the used-column counts per class) costs
 # MULTISET_DP_COST units per state and class (measured 1.0–1.5 ns on the M1, against
 # about 0.09 ns per Gray unit, on 24…40-column matrices with 4–8 classes). It stores one value per state: `:auto`

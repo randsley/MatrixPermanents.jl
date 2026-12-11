@@ -1,6 +1,6 @@
 # Tree-decomposition permanents (after Cifuentes & Parrilo 2016)
 
-Status (2026-12-11): **plan; phases 0–2 done.** Method name chosen: `:treewidth`. Source: Cifuentes & Parrilo, *Linear Algebra
+Status (2026-12-11): **plan; phases 0–3 done.** Method name chosen: `:treewidth`. Source: Cifuentes & Parrilo, *Linear Algebra
 Appl.* 493 (2016) 45–81 (local copy in `ExtRef/`, gitignored).
 
 ## Why
@@ -135,9 +135,18 @@ inclusion–exclusion.
    shuffled tridiagonal, ℤ/8ℤ, overflow and refusal. Measured (`BigInt`): arrowhead
    n = 200, w = 3: 26 ms; shuffled n = 1000: 0.47 s; bands within 2.5× of `:frontier`.
    The joins are the naive pairwise product, not the fast subset convolution.
-3. `:auto` integration, calibration, docs (`docs/src/algorithms.md`, README method list,
-   `docs/src/refs.bib`), benchmarks (shuffled banded n = 100…400, arrowheads,
-   series-parallel patterns; against `:frontier` and Ryser).
+3. **Done (2026-12-11).** `:auto` costs `:treewidth` after `:frontier`
+   (`_treewidth_cost`): a planning charge of `TREE_SETUP_COST`·mn +
+   `TREE_FILL_COST`·nnz²/(m+n), checked against the best cost so far before any planning,
+   plus `TREE_COST` per unit of the estimate; wide accumulators as for `:frontier`. The
+   winning plan is handed to the run (`TreePlanRef`), so it is not planned twice.
+   Planning got a heap-ordered elimination and exact incremental fill updates (same
+   orders as before: 610/610 on random patterns): 1000 × 1000 shuffled arrowhead, 80 →
+   24 ms. Constants measured here (Windows x86-64) and scaled to the M1 units by the
+   frontier DP's measured costs. `:auto` picks `:treewidth` for arrowheads, block chains
+   and some random sparse matrices, and stays with `:frontier` on bands and grids.
+   Remaining `:auto` overhead at n = 1000 is mostly `_multiset_cost` and
+   `_multiset_dp_cost` (≈ 50 ms, pre-existing).
 4. Later: parallel layers (reuse the bucketed layer code of `:frontier`), fast subset
    convolution for the exact tiers.
 

@@ -109,8 +109,9 @@ Ryser (they use only ring operations):
   minimum degree and minimum fill, keeping the cheaper) and runs a matching DP over
   subsets of each bag, after Cifuentes & Parrilo (2016) and van Rooij, Bodlaender &
   Rossmanith (2009). Bags hold at most 64 vertices; otherwise it throws an
-  `ArgumentError`. It adds only products of entries (no cancellation), runs on one
-  thread and is not chosen by `:auto` yet.
+  `ArgumentError`. It adds only products of entries (no cancellation) and runs on one
+  thread. `:auto` plans it only when its planning cost is below the best cost found
+  so far, and then hands the plan to the run.
 
 `:dft` is an independent exact method, intended for cross-checking, and is never chosen
 by `:auto`. With ``\\omega`` of order ``N = 2^n`` it evaluates

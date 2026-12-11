@@ -368,8 +368,13 @@ heuristics find no decomposition within that, `:treewidth` throws an `ArgumentEr
 
 Measured on a Windows development machine (2026-12-11, `BigInt`), a 200 × 200 arrowhead
 of half-width 3 takes 26 ms and a shuffled 1000 × 1000 one 0.47 s; `:frontier` cannot run either. On plain bands
-`:treewidth` is within about 2.5× of `:frontier`. It runs on one thread and is not yet
-chosen by `:auto`.
+`:treewidth` is within about 2.5× of `:frontier`. It runs on one thread.
+
+The greedy elimination keeps its candidates in a binary heap ordered by (key, vertex),
+so each step costs a few heap operations instead of a scan of all vertices. When a
+vertex ``v`` is eliminated, the fill count of a vertex ``w`` outside ``N[v]`` drops by
+one for each new edge between two of ``w``'s neighbours; only ``v``'s neighbours are
+counted again. Planning a 1000 × 1000 shuffled arrowhead takes about 13 ms.
 
 ## GPUs: the multi-modular kernel on an accelerator
 
@@ -476,6 +481,13 @@ series and `:multiset`), or `BIGINT_COST` beyond the prime table. When the best 
 repeated class in each multiplied term) and `:frontier` (`FRONTIER_SETUP_COST` per
 entry plus `FRONTIER_COST` per estimated state transition, scaled by
 `FRONTIER_INT128_COST`/`FRONTIER_BIGINT_COST` for wide accumulators) are also costed.
+So is `:treewidth`: `TREE_SETUP_COST` per entry plus `TREE_FILL_COST`·nnz²/(m+n) for
+planning, plus `TREE_COST` per unit of the planner's estimate, with the same factors for
+wide accumulators. The planning charge is checked first: if it alone exceeds the best
+cost so far, no tree is planned, and if `:treewidth` wins, its plan is handed to the
+run. Matrices with more than half their entries nonzero are skipped, as for `:frontier`.
+The tree constants were measured on a Windows x86-64 machine and scaled by the
+frontier DP's measured costs there, so that both use the M1 units.
 For nonnegative real floating point with repeated columns or rows, `:multiset_dp`
 (`MULTISET_DP_COST` per state and class) replaces `:multiset` for accuracy whenever
 it has at most `MULTISET_DP_AUTO_STATES` states.

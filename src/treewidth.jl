@@ -68,6 +68,38 @@ function _fill_count(adj::Vector{BitSet}, v::Int)
     return f
 end
 
+# Minimal binary min-heap of (key1, key2, vertex) for the elimination order.
+function _heap_push!(h::Vector{NTuple{3, Int}}, x::NTuple{3, Int})
+    push!(h, x)
+    i = length(h)
+    @inbounds while i > 1
+        p = i >> 1
+        h[p] <= x && break
+        h[i] = h[p]
+        i = p
+    end
+    @inbounds h[i] = x
+    return h
+end
+
+function _heap_pop!(h::Vector{NTuple{3, Int}})
+    @inbounds top = h[1]
+    x = pop!(h)
+    n = length(h)
+    n == 0 && return top
+    i = 1
+    @inbounds while true
+        c = 2i
+        c > n && break
+        (c < n && h[c + 1] < h[c]) && (c += 1)
+        x <= h[c] && break
+        h[i] = h[c]
+        i = c
+    end
+    @inbounds h[i] = x
+    return top
+end
+
 """
     _eliminate(A, heuristic) -> (order, bags, feasible)
 
@@ -75,64 +107,70 @@ Greedy elimination of the bipartite graph of `A`. `heuristic` is `:min_degree` (
 a vertex of fewest remaining neighbours) or `:min_fill` (fewest fill edges, ties by
 degree). Ties go to the smaller vertex number. A vertex with 64 or more remaining
 neighbours would give a bag of more than 64 vertices: such vertices are never scored,
-and if only they remain the elimination stops with `feasible = false`.
+and if only they remain the elimination stops with `feasible = false`. The candidates
+are kept in a binary heap ordered by (key, vertex); a vertex whose key changes is pushed
+again, and stale entries are skipped when popped.
 """
 function _eliminate(A::AbstractMatrix, heuristic::Symbol)
     heuristic in (:min_degree, :min_fill) ||
         throw(ArgumentError("unknown elimination heuristic $heuristic"))
+    minfill = heuristic === :min_fill
     adj = _bipartite_adjacency(A)
     N = length(adj)
     alive = trues(N)
-    fill = heuristic === :min_fill ? [length(adj[v]) < TREE_MAX_BAG ? _fill_count(adj, v) : typemax(Int)
-                                      for v in 1:N] : Int[]
-    hits = zeros(Int, N)                       # min-fill update scratch
-    twice = Int[]
+    deg = [length(a) for a in adj]
+    fill = minfill ? [deg[v] < TREE_MAX_BAG ? _fill_count(adj, v) : 0 for v in 1:N] : Int[]
+    key(v) = minfill ? (fill[v], deg[v], v) : (deg[v], 0, v)
+    heap = NTuple{3, Int}[]
+    sizehint!(heap, 2N)
+    for v in 1:N
+        deg[v] < TREE_MAX_BAG && _heap_push!(heap, key(v))
+    end
     order = Int[]
     bags = Vector{Int}[]
     sizehint!(order, N)
     for _ in 1:N
-        best = 0
-        bkey = (typemax(Int), typemax(Int))
-        @inbounds for v in 1:N
-            alive[v] || continue
-            d = length(adj[v])
-            d >= TREE_MAX_BAG && continue
-            key = heuristic === :min_fill ? (fill[v], d) : (d, 0)
-            if key < bkey
-                best, bkey = v, key
+        v = 0
+        while !isempty(heap)
+            k = _heap_pop!(heap)
+            u = k[3]
+            if alive[u] && deg[u] < TREE_MAX_BAG && k == key(u)
+                v = u
+                break
             end
         end
-        best == 0 && return order, bags, false
-        v = best
+        v == 0 && return order, bags, false
         nb = collect(adj[v])                   # sorted
         push!(order, v)
         push!(bags, vcat(v, nb))
+        if minfill
+            # A vertex w outside N[v] keeps its neighbourhood; its fill count drops by one
+            # for each new edge {a, b} with a, b ∈ N(w). The neighbours are recounted below.
+            for x in 1:length(nb), y in (x + 1):length(nb)
+                a, b = nb[x], nb[y]
+                b in adj[a] && continue
+                small, big = deg[a] <= deg[b] ? (a, b) : (b, a)
+                for w in adj[small]
+                    (w == v || !(w in adj[big]) || deg[w] >= TREE_MAX_BAG) && continue
+                    w in adj[v] && continue
+                    fill[w] -= 1
+                    _heap_push!(heap, key(w))
+                end
+            end
+        end
         # Make the neighbourhood a clique and remove v.
         for u in nb
             delete!(adj[u], v)
             for w in nb
                 w == u || push!(adj[u], w)
             end
+            deg[u] = length(adj[u])
         end
         empty!(adj[v])
         alive[v] = false
-        if heuristic === :min_fill
-            # The new edges join pairs of v's neighbours, so a fill count changes only for
-            # those neighbours and for vertices adjacent to at least two of them.
-            for u in nb
-                for w in adj[u]
-                    hits[w] += 1
-                    hits[w] == 2 && push!(twice, w)
-                end
-            end
-            for u in Iterators.flatten((nb, twice))
-                alive[u] || continue
-                fill[u] = length(adj[u]) < TREE_MAX_BAG ? _fill_count(adj, u) : typemax(Int)
-            end
-            for u in nb, w in adj[u]
-                hits[w] = 0
-            end
-            empty!(twice)
+        for u in nb
+            minfill && (fill[u] = deg[u] < TREE_MAX_BAG ? _fill_count(adj, u) : 0)
+            deg[u] < TREE_MAX_BAG && _heap_push!(heap, key(u))
         end
     end
     return order, bags, true
@@ -299,16 +337,40 @@ end
 # every row (and, for square A, every column) already forgotten. Only products of
 # entries are added, so the DP is cancellation-free and exact over any commutative ring.
 
+# A plan handed from `:auto`'s cost model to the run (`nothing`: none made).
+const TreePlanRef = Base.RefValue{Union{Nothing, TreeDecomposition}}
+
 """
-    _run_treewidth(A, threads) -> permanent
+    _treewidth_cost(A, bound) -> (cost in units, plan or nothing)
+
+Cost of `:treewidth` for `:auto`: the planning charge plus TREE_COST per unit of the
+estimate, and the plan, so the run need not plan again. Returns `(Inf, nothing)`
+without planning when more than half the entries are nonzero (the treewidth is then too
+large to compete) or when the planning charge alone reaches `bound`, the cost of the
+best method found so far, so cheap cases never pay for it.
+"""
+function _treewidth_cost(A::Matrix, bound::Float64)
+    m, n = size(A)
+    nz = count(!iszero, A)
+    nz > length(A) ÷ 2 && return Inf, nothing
+    setup = TREE_SETUP_COST * length(A) + TREE_FILL_COST * nz^2 / (m + n)
+    setup >= bound && return Inf, nothing
+    td = _tree_plan(A)
+    isfinite(td.cost) || return Inf, nothing
+    return setup + TREE_COST * td.cost, td
+end
+
+"""
+    _run_treewidth(A, threads, td = nothing) -> permanent
 
 `method = :treewidth`: plan a tree decomposition of the bipartite graph of `A` (m×n,
-m ≤ n) and run the matching DP on it. Throws an `ArgumentError` when every
+m ≤ n), unless `:auto` passes the plan `td` it costed, and run the matching DP on it. Throws an `ArgumentError` when every
 decomposition tried needs a bag of more than 64 vertices. Serial (`threads` is
 accepted for the common interface).
 """
-function _run_treewidth(A::Matrix{T}, threads::Bool) where {T}
-    td = _tree_plan(A)
+function _run_treewidth(A::Matrix{T}, threads::Bool,
+                        plan::Union{Nothing, TreeDecomposition} = nothing) where {T}
+    td = plan === nothing ? _tree_plan(A) : plan
     isfinite(td.cost) ||
         throw(ArgumentError("method = :treewidth supports tree decompositions with bags of at " *
                             "most $(TREE_MAX_BAG) vertices; the elimination heuristics found " *

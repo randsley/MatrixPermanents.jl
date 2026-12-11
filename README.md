@@ -26,7 +26,7 @@ true
 julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (Apple M1)
 ```
 
-* `permanent(A; method = :auto | :naive | :ryser | :glynn | :dft | :multiset | :multiset_dp | :frontier, threads = true)` for square
+* `permanent(A; method = :auto | :naive | :ryser | :glynn | :dft | :multiset | :multiset_dp | :frontier | :treewidth, threads = true)` for square
   and rectangular matrices of any `Number` type.
 * Gray-code Ryser, Nijenhuis–Wilf and Glynn kernels, including rectangular Ryser and a
   rectangular Glynn variant with O(m) work per term. There is no allocation in the hot
@@ -41,7 +41,9 @@ julia> permanent(randn(ComplexF64, 24, 24))         # ≈ 0.03 s on 8 threads (A
 * Structure-aware methods, chosen automatically by `:auto`: block decomposition into
   connected components, `:multiset` for repeated columns or rows (Π(μ_k+1) terms), and
   `:frontier` for sparse and banded matrices (cost exponential in the frontier width,
-  linear in n for fixed bandwidth).
+  linear in n for fixed bandwidth), and `:treewidth` for tree-like sparsity (a DP on a
+  tree decomposition of the bipartite graph of nonzeros, after Cifuentes & Parrilo
+  2016; for example an arrowhead, a band with a dense first row and column).
 * GPU support through a KernelAbstractions package extension:
   `permanent(A; backend = MetalBackend())` (or `CUDABackend()`, …) runs the exact
   multi-modular kernel on the device, for integer, Gaussian-integer and rational

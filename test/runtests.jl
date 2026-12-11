@@ -538,6 +538,69 @@ end
         err = try permanent(rand(rng, 1:3, 70, 70); method = :treewidth) catch e; e end
         @test occursin("64", err.msg)
     end
+    @testset ":auto with :treewidth" begin
+        shuffle(A) = A[randperm(rng, size(A, 1)), randperm(rng, size(A, 2))]
+        arrowhead(n, w) = (A = banded(rng, n, w, r -> rand(r, 1:3)); A[1, :] .= rand(rng, 1:3, n);
+                           A[:, 1] .= rand(rng, 1:3, n); A)
+        # An arrowhead: :frontier cannot run it, the dense methods are out of reach, so
+        # :auto plans a tree and hands the plan to the run.
+        Aw = shuffle(arrowhead(150, 2))
+        @test !isfinite(MP._frontier_plan(Aw).cost)
+        tp = MP.TreePlanRef(nothing)
+        @test MP._select_exact(:auto, Aw, Inf, nothing, tp)[1] === :treewidth
+        @test tp[] isa MP.TreeDecomposition && MP._check_tree_decomposition(Aw, tp[])
+        tp = MP.TreePlanRef(nothing)
+        @test MP._select_field(:auto, Float64.(Aw), true, Float64, tp) === :treewidth
+        @test tp[] isa MP.TreeDecomposition
+        x = permanent(BigInt, Aw; method = :treewidth)
+        @test permanent(BigInt, Aw) == x
+        @test permanent(Float64.(Aw)) ≈ x rtol = 1e-12
+        @test permanent(big.(Aw) .// 1) == x
+        # Plain bands stay with :frontier, which is cheaper there; dense matrices with the
+        # dense methods (no tree is planned: more than half the entries are nonzero).
+        B = shuffle(banded(rng, 200, 3, r -> rand(r, 1:3)))
+        tp = MP.TreePlanRef(nothing)
+        @test MP._select_exact(:auto, B, Inf, nothing, tp)[1] === :frontier
+        @test tp[] === nothing
+        @test MP._treewidth_cost(ones(Int, 30, 30), Inf) === (Inf, nothing)
+        @test MP._select_field(:auto, rand(rng, 20, 20), true, Float64) === :glynn
+        # The planning charge is checked before planning.
+        @test MP._treewidth_cost(Aw, 1.0) === (Inf, nothing)
+        c, td = MP._treewidth_cost(Aw, Inf)
+        @test isfinite(c) && td isa MP.TreeDecomposition
+        @test c > MP.TREE_SETUP_COST * length(Aw)
+        # The heap-based elimination agrees with a direct scan of all vertices on small
+        # graphs: same (key, vertex) order, hence the same elimination order.
+        function scan_order(A, h)
+            adj = MP._bipartite_adjacency(A); N = length(adj); alive = trues(N); order = Int[]
+            for _ in 1:N
+                best = 0; bkey = (typemax(Int), typemax(Int))
+                for v in 1:N
+                    alive[v] || continue
+                    d = length(adj[v]); d >= MP.TREE_MAX_BAG && continue
+                    key = h === :min_fill ? (MP._fill_count(adj, v), d) : (d, 0)
+                    key < bkey && ((best, bkey) = (v, key))
+                end
+                best == 0 && break
+                nb = collect(adj[best]); push!(order, best)
+                for u in nb
+                    delete!(adj[u], best)
+                    for w in nb
+                        w == u || push!(adj[u], w)
+                    end
+                end
+                empty!(adj[best]); alive[best] = false
+            end
+            return order
+        end
+        for _ in 1:60
+            m = rand(rng, 1:25); n = rand(rng, m:30)
+            A = rand(rng, m, n) .< rand(rng, (0.05, 0.15, 0.4, 0.8))
+            for h in (:min_degree, :min_fill)
+                @test MP._eliminate(A, h)[1] == scan_order(A, h)
+            end
+        end
+    end
     @testset "limits" begin
         @test_throws ArgumentError permanent(randn(70, 70); method = :frontier)
         @test_throws ArgumentError permanent(randn(70, 70); method = :multiset)

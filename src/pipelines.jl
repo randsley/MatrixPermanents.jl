@@ -56,13 +56,21 @@ _feasible(alg::Symbol, m::Int, n::Int, halved::Bool) =
 # costs more than STRUCTURE_MIN_COST (so small matrices skip the O(mn) analysis).
 # `wcost(alg)` is the relative cost of the accumulator for that method, and `glynn`
 # whether the multiset series runs in its Glynn form (floating point). Returns the
-# cheaper of (best, cost) and the structured methods.
-function _consider_structured(A::Matrix, best::Symbol, cost::Float64, wcost, glynn::Bool)
+# cheaper of (best, cost) and the structured methods. When `:treewidth` wins, its plan
+# is stored in `tplan`, so the run does not plan again.
+function _consider_structured(A::Matrix, best::Symbol, cost::Float64, wcost, glynn::Bool,
+                              tplan::TreePlanRef = TreePlanRef(nothing))
     cost <= STRUCTURE_MIN_COST && return best, cost
     c = _multiset_cost(A, glynn) * wcost(:multiset)
     c < cost && ((best, cost) = (:multiset, c))
     c = _frontier_cost(A) * wcost(:frontier)
     c < cost && ((best, cost) = (:frontier, c))
+    w = wcost(:treewidth)
+    c, td = _treewidth_cost(A, cost / w)
+    if c * w < cost
+        best, cost = :treewidth, c * w
+        tplan[] = td
+    end
     return best, cost
 end
 
@@ -98,7 +106,8 @@ _exact_shift(alg::Symbol, m::Int, n::Int) = alg === :glynn ? _glynn_shift(m, n) 
 # Choose method and accumulator width. `split` is whether the split-word Int128 kernel
 # applies. It is evaluated lazily, only when some candidate needs 128 bits. `K` is the
 # number of primes for the wide tier (`nothing`: beyond the prime table, use GMP).
-function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, Int})
+function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, Int},
+                       tplan::TreePlanRef = TreePlanRef(nothing))
     m, n = size(A)
     if method !== :auto
         method in STRUCTURED && return method, 0, _required_width(B, 0)
@@ -124,18 +133,18 @@ function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, 
         end
     end
     b0 = _required_width(B, 0)
-    s, _ = _consider_structured(A, best, cost, alg -> _structured_width_cost(alg, b0, K), false)
+    s, _ = _consider_structured(A, best, cost, alg -> _structured_width_cost(alg, b0, K), false, tplan)
     s === best || return s, 0, b0
     return best, k, bits
 end
 
 # The structured kernels run in plain wrapping Int64/Int128 (no split-word variant).
 # Beyond 128 bits the multiset series runs in the multi-modular lanes (K primes; GMP
-# only beyond the prime table) and the frontier DP in BigInt. The frontier DP is
-# dominated by hashing, so a wider word costs it relatively little.
+# only beyond the prime table) and the frontier and tree DPs in BigInt. Both DPs are
+# dominated by hashing, so a wider word costs them relatively little.
 function _structured_width_cost(alg::Symbol, bits::Int, K::Union{Nothing, Int})
     bits == 64 && return 1.0
-    if alg === :frontier
+    if alg === :frontier || alg === :treewidth
         return bits == 128 ? FRONTIER_INT128_COST : FRONTIER_BIGINT_COST
     end
     return bits == 128 ? INT128_COST : _width_cost(0, false, K)
@@ -170,7 +179,8 @@ _exact_quotient(S::BigInt, k::Int, o::Union{Nothing, BigInt}) = o === nothing ? 
 _exact_quotient(S::Complex, k::Int, o::Union{Nothing, BigInt}) =
     complex(_exact_quotient(real(S), k, o), _exact_quotient(imag(S), k, o))
 
-function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool) where {W}
+function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool,
+                    td::Union{Nothing, TreeDecomposition} = nothing) where {W}
     Aw = Matrix{W}(undef, size(A))
     @inbounds for idx in eachindex(A, Aw)
         Aw[idx] = _wrap(W, A[idx])
@@ -180,7 +190,7 @@ function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool) wh
     alg === :multiset && return _run_multiset(Aw, threads)
     alg === :multiset_dp && return _run_multiset_dp(Aw)
     alg === :frontier && return _run_frontier(Aw, threads)
-    alg === :treewidth && return _run_treewidth(Aw, threads)
+    alg === :treewidth && return _run_treewidth(Aw, threads, td)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(Aw)
         o = m == n ? nothing : _glynn_odd_factor(m, n)
@@ -225,17 +235,18 @@ function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
     method === :dft && return _checked_result(R, _run_dft(A, lB, threads))
     B = exp2(lB)
     K = _mod_prime_count(lB)
-    alg, k, bits = _select_exact(method, A, B, K)
+    tplan = TreePlanRef(nothing)
+    alg, k, bits = _select_exact(method, A, B, K, tplan)
     if bits == 64
-        return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads))
+        return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads, tplan[]))
     elseif bits == 128
-        return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads))
+        return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads, tplan[]))
     elseif (alg === :ryser || alg === :glynn) && K !== nothing
         return _checked_result(R, _run_modular(A, alg, K, threads))
     elseif alg === :multiset && K !== nothing
         return _checked_result(R, _run_modular_multiset(A, K, threads))
     else
-        return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads))
+        return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads, tplan[]))
     end
 end
 
@@ -297,7 +308,8 @@ _pow2_scale(x::AbstractFloat, k::Int) = ldexp(x, -k)
 _pow2_scale(z::Complex{<:AbstractFloat}, k::Int) = complex(ldexp(real(z), -k), ldexp(imag(z), -k))
 _pow2_scale(x, k::Int) = x / big(2)^k
 
-function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T}) where {T}
+function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
+                       tplan::TreePlanRef = TreePlanRef(nothing)) where {T}
     m, n = size(A)
     if method !== :auto
         if method === :dft
@@ -324,7 +336,7 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T}) wher
         end
     end
     dense = cost
-    best, cost = _consider_structured(A, best, cost, _ -> 1.0, halving)
+    best, cost = _consider_structured(A, best, cost, _ -> 1.0, halving, tplan)
     # Nonnegative real floating point with repeated columns or rows: the alternating
     # series (dense or multiset) can cancel catastrophically, so the cancellation-free
     # `:multiset_dp` is used whenever its states fit, even where the multiset series
@@ -339,13 +351,14 @@ end
 # All entries ≥ 0 (false for NaN).
 _nonnegative(A::Matrix{<:Real}) = all(x -> x >= 0, A)
 
-function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool) where {T}
+function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool,
+                    td::Union{Nothing, TreeDecomposition} = nothing) where {T}
     m, n = size(A)
     alg === :naive && return _naive(A)
     alg === :multiset && return halving ? _run_multiset_glynn(A, threads) : _run_multiset(A, threads)
     alg === :multiset_dp && return _run_multiset_dp(A)
     alg === :frontier && return _run_frontier(A, threads)
-    alg === :treewidth && return _run_treewidth(A, threads)
+    alg === :treewidth && return _run_treewidth(A, threads, td)
     return _dense_field(A, alg, halving) do D, v0, w, nbits
         _gray_sum(D, v0, w, nbits, threads)
     end
@@ -411,8 +424,9 @@ function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
        SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}
         return convert(R, _glynn_small(Ac))
     end
-    alg = _select_field(method, Ac, halving, T)
-    return convert(R, _run_field(Ac, alg, halving, threads))
+    tplan = TreePlanRef(nothing)
+    alg = _select_field(method, Ac, halving, T, tplan)
+    return convert(R, _run_field(Ac, alg, halving, threads, tplan[]))
 end
 
 """
