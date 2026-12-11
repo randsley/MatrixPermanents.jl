@@ -545,6 +545,26 @@ end
             @test permanent(ones(Int, m, n)) == factorial(big(n)) ÷ factorial(big(n - m))
         end
     end
+    @testset "rectangular identities (Küçük 2025)" begin
+        # Küçük, Symmetry 17 (2025) 507, doi:10.3390/sym17040507: Theorem 1, per(A) is the
+        # sum of the permanents of the m×m submatrices A[:, S], |S| = m; and §2 (after
+        # Bebiano 1982), padding with n-m rows of ones gives per([A; J]) = (n-m)!·per(A).
+        rng = Xoshiro(507)
+        for n in 2:10, m in 1:n-1, trial in 1:2
+            A = rand(rng, -4:4, m, n)
+            p = permanent(BigInt, A)
+            subsets = [findall(k -> isodd(s >> (k - 1)), 1:n) for s in 0:(2^n - 1) if count_ones(s) == m]
+            @test p == sum(permanent(BigInt, A[:, S]) for S in subsets)
+            @test permanent(BigInt, [A; ones(Int, n - m, n)]) == factorial(big(n - m)) * p
+            Z = complex.(A, rand(rng, -4:4, m, n))
+            @test permanent(Z) == sum(permanent(Z[:, S]) for S in subsets)
+        end
+        # Floating point, complex.
+        F = randn(rng, ComplexF64, 6, 12)
+        Fs = [findall(k -> isodd(s >> (k - 1)), 1:12) for s in 0:(2^12 - 1) if count_ones(s) == 6]
+        @test permanent(F) ≈ sum(permanent(F[:, S]) for S in Fs) rtol = 1e-10
+        @test permanent([F; ones(6, 12)]) ≈ factorial(6) * permanent(F) rtol = 1e-10
+    end
 end
 
 @testset "inequalities for positive semidefinite matrices" begin
