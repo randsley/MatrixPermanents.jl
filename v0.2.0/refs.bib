@@ -1,0 +1,411 @@
+% Bibliography of MatrixPermanents.jl.
+%
+% Entries were checked against DOI records (Scite, 2026-11-29); bibliographic fields
+% come from those records. Balasubramanian (1980) is a thesis with no DOI record, and
+% Knuth (2011) has no DOI. `annote` says where each work is used in the package, or,
+% for the further-reading entries, why it is relevant. The documentation renders this
+% file with DocumenterCitations.jl (docs/src/references.md).
+
+% ------------------------------------------------------------------ algorithms used
+
+@book{Ryser1963,
+    author = {Ryser, Herbert J.},
+    title = {Combinatorial Mathematics},
+    series = {Carus Mathematical Monographs},
+    number = {14},
+    publisher = {Mathematical Association of America},
+    year = {1963},
+    doi = {10.5948/UPO9781614440147},
+    annote = {Inclusion-exclusion formula for the permanent, square and rectangular. Basis of method = :ryser and of the Ryser form of :multiset.}
+}
+
+@book{NijenhuisWilf1978,
+    author = {Nijenhuis, Albert and Wilf, Herbert S.},
+    title = {Combinatorial Algorithms},
+    edition = {2nd},
+    publisher = {Academic Press},
+    address = {New York},
+    year = {1978},
+    doi = {10.1016/C2013-0-11243-3},
+    note = {Chapter 23},
+    annote = {Half-row-sum shift of Ryser's formula (2^(n-1) terms) and its Gray-code evaluation. Used for exactly halvable types under method = :ryser.}
+}
+
+@phdthesis{Balasubramanian1980,
+    author = {Balasubramanian, K.},
+    title = {Combinatorics and Diagonals of Matrices},
+    school = {Indian Statistical Institute},
+    address = {Calcutta},
+    year = {1980},
+    annote = {First derivation of the formula now usually credited to Glynn (the "BBFG" formula).}
+}
+
+@article{BaxFranklin1996,
+    author = {Bax, Eric T. and Franklin, Joel},
+    title = {A Finite-Difference Sieve to Count Paths and Cycles by Length},
+    journal = {Information Processing Letters},
+    volume = {60},
+    number = {4},
+    pages = {171--176},
+    year = {1996},
+    doi = {10.1016/S0020-0190(96)00159-7},
+    annote = {Independent derivation of the BBFG/Glynn formula.}
+}
+
+@article{Glynn2010,
+    author = {Glynn, David G.},
+    title = {The Permanent of a Square Matrix},
+    journal = {European Journal of Combinatorics},
+    volume = {31},
+    number = {7},
+    pages = {1887--1891},
+    year = {2010},
+    doi = {10.1016/j.ejc.2010.01.010},
+    annote = {Glynn's formula with 2^(n-1) terms; the default method (method = :glynn) for square and, with column signs, rectangular matrices.}
+}
+
+@article{CarlenLiebLoss2006,
+    author = {Carlen, Eric A. and Lieb, Elliott H. and Loss, Michael},
+    title = {An Inequality of Hadamard Type for Permanents},
+    journal = {Methods and Applications of Analysis},
+    volume = {13},
+    number = {1},
+    pages = {1--18},
+    year = {2006},
+    doi = {10.4310/MAA.2006.v13.n1.a1},
+    annote = {Hadamard-type upper bound on |per(A)|, used for the magnitude bound that selects the exact accumulator width and the number of primes.}
+}
+
+@article{Masschelein2025,
+    author = {Masschelein, C. A. and Richer, Michelle and Ayers, Paul W.},
+    title = {Optimizing and Benchmarking the Computation of the Permanent of General Matrices},
+    journal = {arXiv preprint},
+    eprint = {2510.03421},
+    archiveprefix = {arXiv},
+    year = {2025},
+    doi = {10.48550/arXiv.2510.03421},
+    annote = {Rectangular Ryser (eq. 6) and rectangular Glynn by padding with rows of ones (eq. 10). The package uses column signs instead of padding, which makes a term O(m) rather than O(n).}
+}
+
+@article{Fonollosa2026a,
+    author = {Fonollosa, José A. R.},
+    title = {Ryser, Glynn, and the Discrete Fourier Transform: Orthogonal Schemes for the Permanent},
+    journal = {arXiv preprint},
+    eprint = {2607.09949},
+    archiveprefix = {arXiv},
+    year = {2026},
+    doi = {10.48550/arXiv.2607.09949},
+    annote = {Unifies Ryser, Glynn and a cyclic DFT scheme. Basis of method = :dft, an exact cross-check over finite fields with CRT.}
+}
+
+@article{Fonollosa2026b,
+    author = {Fonollosa, José A. R.},
+    title = {Minimum Modulus for the Unique Multiset-Sum Problem},
+    journal = {arXiv preprint},
+    eprint = {2607.08366},
+    archiveprefix = {arXiv},
+    year = {2026},
+    doi = {10.48550/arXiv.2607.08366},
+    annote = {Smallest transform length for the DFT scheme (machine-checked in Lean 4). The package keeps N = 2^n for its bit structure.}
+}
+
+@book{Knuth2011,
+    author = {Knuth, Donald E.},
+    title = {The Art of Computer Programming, Volume 4A: Combinatorial Algorithms, Part 1},
+    publisher = {Addison-Wesley},
+    address = {Upper Saddle River, NJ},
+    year = {2011},
+    note = {Section 7.2.1.1, Algorithm H},
+    annote = {Loopless reflected mixed-radix Gray code (focus pointers); the walk of method = :multiset on the CPU and GPU.}
+}
+
+@article{LundowMarkstrom2022,
+    author = {Lundow, P. H. and Markstr{\"o}m, Klas},
+    title = {Efficient Computation of Permanents, with Applications to Boson Sampling and Random Matrices},
+    journal = {Journal of Computational Physics},
+    volume = {455},
+    pages = {110990},
+    year = {2022},
+    doi = {10.1016/j.jcp.2022.110990},
+    note = {arXiv:1904.06229},
+    annote = {Linear-time permanents of matrices of limited bandwidth; the regime of method = :frontier. Not benchmarked: no public copy of the code was found.}
+}
+
+@inproceedings{CuthillMcKee1969,
+    author = {Cuthill, E. and McKee, J.},
+    title = {Reducing the Bandwidth of Sparse Symmetric Matrices},
+    booktitle = {Proceedings of the 24th ACM National Conference},
+    pages = {157--172},
+    year = {1969},
+    doi = {10.1145/800195.805928},
+    annote = {Breadth-first ordering by increasing degree. Applied to the bipartite graph of the matrix, it gives two of the row orders tried by the :frontier planner (Cuthill-McKee and its reverse); checked with Scite, 2026-12-11.}
+}
+
+@article{GeorgeLiu1979,
+    author = {George, Alan and Liu, Joseph W. H.},
+    title = {An Implementation of a Pseudoperipheral Node Finder},
+    journal = {ACM Transactions on Mathematical Software},
+    volume = {5},
+    number = {3},
+    pages = {284--295},
+    year = {1979},
+    doi = {10.1145/355841.355845},
+    annote = {Pseudo-peripheral start vertex for the Cuthill-McKee row orders of :frontier; checked with Scite, 2026-12-11.}
+}
+
+@article{CifuentesParrilo2016,
+    author = {Cifuentes, Diego and Parrilo, Pablo A.},
+    title = {An Efficient Tree Decomposition Method for Permanents and Mixed Discriminants},
+    journal = {Linear Algebra and its Applications},
+    volume = {493},
+    pages = {45--81},
+    year = {2016},
+    doi = {10.1016/j.laa.2015.12.004},
+    annote = {Permanents in O(n 2^w) ring operations for a tree decomposition of width w of the bipartite graph of nonzeros. Basis of method = :treewidth, which uses its bipartite setting (Section 4) with the matching DP of van Rooij et al. instead of the inclusion-exclusion recursion of Lemma 10; checked with Scite, 2026-12-11.}
+}
+
+@inproceedings{vanRooij2009,
+    author = {van Rooij, Johan M. M. and Bodlaender, Hans L. and Rossmanith, Peter},
+    title = {Dynamic Programming on Tree Decompositions Using Generalised Fast Subset Convolution},
+    booktitle = {Algorithms -- ESA 2009},
+    series = {Lecture Notes in Computer Science},
+    volume = {5757},
+    pages = {566--577},
+    year = {2009},
+    doi = {10.1007/978-3-642-04128-0_51},
+    annote = {Counting perfect matchings by dynamic programming on a tree decomposition. The cancellation-free matching DP of method = :treewidth; checked with Scite, 2026-12-11.}
+}
+
+@article{Montgomery1985,
+    author = {Montgomery, Peter L.},
+    title = {Modular Multiplication Without Trial Division},
+    journal = {Mathematics of Computation},
+    volume = {44},
+    number = {170},
+    pages = {519--521},
+    year = {1985},
+    doi = {10.1090/S0025-5718-1985-0777282-X},
+    annote = {Montgomery reduction with R = 2^32: the arithmetic of the multi-modular kernels (CPU and GPU).}
+}
+
+@article{Garner1959,
+    author = {Garner, Harvey L.},
+    title = {The Residue Number System},
+    journal = {IRE Transactions on Electronic Computers},
+    volume = {EC-8},
+    number = {2},
+    pages = {140--147},
+    year = {1959},
+    doi = {10.1109/TEC.1959.5219515},
+    annote = {Mixed-radix Chinese remaindering, used to recombine the residues of the multi-modular kernels.}
+}
+
+@article{Jaeschke1993,
+    author = {Jaeschke, Gerhard},
+    title = {On Strong Pseudoprimes to Several Bases},
+    journal = {Mathematics of Computation},
+    volume = {61},
+    number = {204},
+    pages = {915--926},
+    year = {1993},
+    doi = {10.1090/S0025-5718-1993-1192971-8},
+    annote = {Miller-Rabin with bases 2, 7, 61 is deterministic below 4.7e9; used to generate the 31-bit prime table.}
+}
+
+% ------------------------------------------------------------- software benchmarked
+
+@article{Elbek2026,
+    author = {Elbek, Deniz and Ta{\c{s}}yaran, Fatih and U{\c{c}}ar, Bora and Kaya, Kamer},
+    title = {SUperman: Efficient Permanent Computation on GPUs},
+    journal = {Computer Physics Communications},
+    volume = {321},
+    pages = {110027},
+    year = {2026},
+    doi = {10.1016/j.cpc.2026.110027},
+    annote = {SUperman; its CPU mode (OpenMP Nijenhuis-Wilf Ryser in double) is benchmarked on the Benchmarks page.}
+}
+
+@article{Gupt2019,
+    author = {Gupt, Brajesh and Izaac, Josh and Quesada, Nicol{\'a}s},
+    title = {The Walrus: A Library for the Calculation of Hafnians, Hermite Polynomials and Gaussian Boson Sampling},
+    journal = {Journal of Open Source Software},
+    volume = {4},
+    number = {44},
+    pages = {1705},
+    year = {2019},
+    doi = {10.21105/joss.01705},
+    annote = {thewalrus; its perm (BBFG and Ryser) is benchmarked on the Benchmarks page.}
+}
+
+% ----------------------------------------------------------------- further reading
+
+@article{Kaya2019,
+    author = {Kaya, Kamer},
+    title = {Parallel Algorithms for Computing Sparse Matrix Permanents},
+    journal = {Turkish Journal of Electrical Engineering and Computer Sciences},
+    volume = {27},
+    number = {6},
+    pages = {4284--4297},
+    year = {2019},
+    doi = {10.3906/elk-1904-135},
+    annote = {SkipPer: sparse Ryser that restructures the matrix and skips unnecessary steps, with coarse-grain shared-memory parallelism; an alternative to the frontier DP for sparse inputs.}
+}
+
+@article{Kiah2021,
+    author = {Kiah, Han Mao and Vardy, Alexander and Yao, Hanwen},
+    title = {Computing Permanents on a Trellis},
+    journal = {arXiv preprint},
+    eprint = {2107.07377},
+    archiveprefix = {arXiv},
+    year = {2021},
+    doi = {10.48550/arXiv.2107.07377},
+    annote = {Permanents as flows on a canonical trellis; vertex merging gives O(n^(t+1)) for t distinct rows and O(phi^n), phi < 2, for random sparse matrices. Related to the multiset and frontier methods.}
+}
+
+@incollection{Chakraborty2019,
+    author = {Chakraborty, Supratik and Shrotri, Aditya A. and Vardi, Moshe Y.},
+    title = {On Symbolic Approaches for Computing the Matrix Permanent},
+    booktitle = {Principles and Practice of Constraint Programming (CP 2019)},
+    series = {Lecture Notes in Computer Science},
+    volume = {11802},
+    publisher = {Springer},
+    pages = {71--90},
+    year = {2019},
+    doi = {10.1007/978-3-030-30048-7_5},
+    annote = {Algebraic decision diagrams (memoised dynamic programming) for 0/1 permanents of sparse, dense and similar-row matrices; a symbolic counterpart of the structure-aware methods.}
+}
+
+@article{Kucuk2025,
+    author = {K{\"u}{\c{c}}{\"u}k, Ahmet Zahid},
+    title = {On the Evaluation of Rectangular Matrix Permanents: A Symmetric and Combinatorial Analysis},
+    journal = {Symmetry},
+    volume = {17},
+    number = {4},
+    pages = {507},
+    year = {2025},
+    doi = {10.3390/sym17040507},
+    annote = {Combinatorial identities for rectangular permanents; a source of cross-checks for the rectangular Ryser and Glynn forms.}
+}
+
+@article{Scheinerman2024,
+    author = {Scheinerman, Danny},
+    title = {Fast Computation of Permanents over $\mathbb{F}_3$ via $\mathbb{F}_2$ Arithmetic},
+    journal = {arXiv preprint},
+    eprint = {2407.20205},
+    archiveprefix = {arXiv},
+    year = {2024},
+    doi = {10.48550/arXiv.2407.20205},
+    annote = {Bit-sliced finite-field permanents, with Julia code; relevant to small-modulus lanes.}
+}
+
+@article{Rivin2026,
+    author = {Rivin, Igor},
+    title = {Permanents of Matrix Ensembles: Computation, Distribution, and Geometry},
+    journal = {arXiv preprint},
+    eprint = {2602.10141},
+    archiveprefix = {arXiv},
+    year = {2026},
+    doi = {10.48550/arXiv.2602.10141},
+    annote = {GPU permanents over C, R, F_p and Q, used to study their distribution over random-matrix ensembles; a workload for the package and a source of test distributions.}
+}
+
+@article{CliffordClifford2024,
+    author = {Clifford, Peter and Clifford, Rapha{\"e}l},
+    title = {Faster Classical Boson Sampling},
+    journal = {Physica Scripta},
+    volume = {99},
+    number = {6},
+    pages = {065121},
+    year = {2024},
+    doi = {10.1088/1402-4896/ad4688},
+    annote = {Boson sampling, the main application of fast complex permanents (background).}
+}
+
+@article{Morse2024,
+    author = {Morse, Gregory and Rybotycki, Tomasz and Kaposi, {\'A}goston and Kolarovszki, Zolt{\'a}n and Stoj{\v{c}}i{\'c}, Uro{\v{s}} and Kozsik, Tam{\'a}s and Mencer, Oskar and Oszmaniec, Micha{\l} and Zimbor{\'a}s, Zolt{\'a}n and Rakyta, P{\'e}ter},
+    title = {High Performance Boson Sampling Simulation via Data-Flow Engines},
+    journal = {New Journal of Physics},
+    volume = {26},
+    number = {3},
+    pages = {033033},
+    year = {2024},
+    doi = {10.1088/1367-2630/ad313b},
+    annote = {BB/FG (Glynn) formula with an n-ary Gray code over photon multiplicities, on FPGA data-flow engines; the idea behind method = :multiset, in Glynn form.}
+}
+
+@article{Newman2020,
+    author = {Newman, James E. and Vardi, Moshe Y.},
+    title = {{FPRAS} Approximation of the Matrix Permanent in Practice},
+    journal = {arXiv preprint},
+    eprint = {2012.03367},
+    archiveprefix = {arXiv},
+    year = {2020},
+    doi = {10.48550/arXiv.2012.03367},
+    annote = {Practical evaluation of randomised approximation schemes for nonnegative matrices; the approximate regime the package does not cover.}
+}
+
+@article{KoehlerLeung2026,
+    author = {Koehler, Frederic and Leung, Pui Kuen},
+    title = {Approximating the Permanent of a Random Matrix with Polynomially Small Mean: Zeros and Universality},
+    journal = {arXiv preprint},
+    eprint = {2604.01367},
+    archiveprefix = {arXiv},
+    year = {2026},
+    doi = {10.48550/arXiv.2604.01367},
+    annote = {Approximation of permanents of random complex matrices; theory relevant to approximate methods.}
+}
+
+@article{Heurtel2023,
+    author = {Heurtel, Nicolas and Fyrillas, Andreas and de Gliniasty, Gr{\'e}goire and Le Bihan, Rapha{\"e}l and Malherbe, S{\'e}bastien and Pailhas, Marceau and Bertasi, Eric and Bourdoncle, Boris and Emeriau, Pierre-Emmanuel and Mezher, Rawad and Music, Luka and Belabas, Nadia and Valiron, Beno{\^i}t and Senellart, Pascale and Mansfield, Shane and Senellart, Jean},
+    title = {Perceval: A Software Platform for Discrete Variable Photonic Quantum Computing},
+    journal = {Quantum},
+    volume = {7},
+    pages = {931},
+    year = {2023},
+    doi = {10.22331/q-2023-02-21-931},
+    annote = {Quandela's photonic simulation platform; its compiled core, exqalibur, provides the multithreaded Glynn/Ryser permanents benchmarked here.}
+}
+
+@article{Kolarovszki2025,
+    author = {Kolarovszki, Zolt{\'a}n and Rybotycki, Tomasz and Rakyta, P{\'e}ter and Kaposi, {\'A}goston and Po{\'o}r, Boldizs{\'a}r and J{\'o}czik, Szabolcs and Nagy, D{\'a}niel T. R. and Varga, Henrik and El-Safty, Kareem H. and Morse, Gregory and Oszmaniec, Micha{\l} and Kozsik, Tam{\'a}s and Zimbor{\'a}s, Zolt{\'a}n},
+    title = {Piquasso: A Photonic Quantum Computer Simulation Software Platform},
+    journal = {Quantum},
+    volume = {9},
+    pages = {1708},
+    year = {2025},
+    doi = {10.22331/q-2025-04-15-1708},
+    annote = {Photonic simulation platform whose C++ permanent takes row and column multiplicities (the method of Morse et al. 2024); benchmarked here on dense and repeated-row inputs.}
+}
+
+@article{Barvinok1996,
+  author  = {Barvinok, Alexander I.},
+  title   = {Two Algorithmic Results for the Traveling Salesman Problem},
+  journal = {Mathematics of Operations Research},
+  volume  = {21},
+  number  = {1},
+  pages   = {65--84},
+  year    = {1996},
+  doi     = {10.1287/moor.21.1.65}
+}
+
+@article{BapatBeg1989,
+  author  = {Bapat, R. B. and Beg, M. I.},
+  title   = {Order Statistics for Nonidentically Distributed Variables and Permanents},
+  journal = {Sankhy\={a}: The Indian Journal of Statistics, Series A},
+  volume  = {51},
+  number  = {1},
+  pages   = {79--93},
+  year    = {1989},
+  url     = {https://www.jstor.org/stable/25050725}
+}
+
+@article{Glueck2008,
+  author  = {Glueck, Deborah H. and Karimpour-Fard, Anis and Mandel, Jan and Hunter, Lawrence and Muller, Keith E.},
+  title   = {Fast Computation by Block Permanents of Cumulative Distribution Functions of Order Statistics from Several Populations},
+  journal = {Communications in Statistics -- Theory and Methods},
+  volume  = {37},
+  number  = {18},
+  pages   = {2815--2824},
+  year    = {2008},
+  doi     = {10.1080/03610920802001896}
+}
