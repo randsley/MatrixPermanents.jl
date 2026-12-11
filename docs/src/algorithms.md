@@ -315,7 +315,9 @@ The frontier depends on the row order. The planner simulates it for four orders:
 given order, rows sorted by (first, last) nonzero column, and the Cuthill–McKee order of
 the bipartite graph of nonzeros and its reverse [CuthillMcKee1969](@cite), from a
 pseudo-peripheral start vertex [GeorgeLiu1979](@cite). The last two do not depend on
-the row or column order, so a band hidden by permutations is recovered. For square
+the row or column order, so a band hidden by permutations is recovered. The planner works on
+the lists of nonzeros of each row and column, built in one pass over the matrix, so it
+costs O(nnz) per candidate order, and ``A^{\mathsf T}`` is the same lists swapped. For square
 matrices the same four orders are tried on ``A^{\mathsf T}``. It picks the order with the fewest estimated state transitions. If
 more than 64 columns are open in every candidate, `:frontier` is unavailable. The
 states live in a hash table (one per row), so a transition costs about 100 dense Gray

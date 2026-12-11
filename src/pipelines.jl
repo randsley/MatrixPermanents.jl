@@ -56,15 +56,19 @@ _feasible(alg::Symbol, m::Int, n::Int, halved::Bool) =
 # costs more than STRUCTURE_MIN_COST (so small matrices skip the O(mn) analysis).
 # `wcost(alg)` is the relative cost of the accumulator for that method, and `glynn`
 # whether the multiset series runs in its Glynn form (floating point). Returns the
-# cheaper of (best, cost) and the structured methods. When `:treewidth` wins, its plan
-# is stored in `tplan`, so the run does not plan again.
+# cheaper of (best, cost) and the structured methods. When `:frontier` or `:treewidth`
+# wins, its plan is stored in `tplan`, so the run does not plan again.
 function _consider_structured(A::Matrix, best::Symbol, cost::Float64, wcost, glynn::Bool,
-                              tplan::TreePlanRef = TreePlanRef(nothing))
+                              tplan::PlanRef = PlanRef(nothing))
     cost <= STRUCTURE_MIN_COST && return best, cost
     c = _multiset_cost(A, glynn) * wcost(:multiset)
     c < cost && ((best, cost) = (:multiset, c))
-    c = _frontier_cost(A) * wcost(:frontier)
-    c < cost && ((best, cost) = (:frontier, c))
+    c, fp = _frontier_cost(A)
+    c *= wcost(:frontier)
+    if c < cost
+        best, cost = :frontier, c
+        tplan[] = fp
+    end
     w = wcost(:treewidth)
     c, td = _treewidth_cost(A, cost / w)
     if c * w < cost
@@ -107,7 +111,7 @@ _exact_shift(alg::Symbol, m::Int, n::Int) = alg === :glynn ? _glynn_shift(m, n) 
 # applies. It is evaluated lazily, only when some candidate needs 128 bits. `K` is the
 # number of primes for the wide tier (`nothing`: beyond the prime table, use GMP).
 function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, Int},
-                       tplan::TreePlanRef = TreePlanRef(nothing))
+                       tplan::PlanRef = PlanRef(nothing))
     m, n = size(A)
     if method !== :auto
         method in STRUCTURED && return method, 0, _required_width(B, 0)
@@ -180,7 +184,7 @@ _exact_quotient(S::Complex, k::Int, o::Union{Nothing, BigInt}) =
     complex(_exact_quotient(real(S), k, o), _exact_quotient(imag(S), k, o))
 
 function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool,
-                    td::Union{Nothing, TreeDecomposition} = nothing) where {W}
+                    plan::StructuredPlan = nothing) where {W}
     Aw = Matrix{W}(undef, size(A))
     @inbounds for idx in eachindex(A, Aw)
         Aw[idx] = _wrap(W, A[idx])
@@ -189,8 +193,8 @@ function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool,
     alg === :naive && return _naive(Aw)
     alg === :multiset && return _run_multiset(Aw, threads)
     alg === :multiset_dp && return _run_multiset_dp(Aw)
-    alg === :frontier && return _run_frontier(Aw, threads)
-    alg === :treewidth && return _run_treewidth(Aw, threads, td)
+    alg === :frontier && return _run_frontier(Aw, threads, plan isa FrontierPlan ? plan : nothing)
+    alg === :treewidth && return _run_treewidth(Aw, threads, plan isa TreeDecomposition ? plan : nothing)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(Aw)
         o = m == n ? nothing : _glynn_odd_factor(m, n)
@@ -235,7 +239,7 @@ function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
     method === :dft && return _checked_result(R, _run_dft(A, lB, threads))
     B = exp2(lB)
     K = _mod_prime_count(lB)
-    tplan = TreePlanRef(nothing)
+    tplan = PlanRef(nothing)
     alg, k, bits = _select_exact(method, A, B, K, tplan)
     if bits == 64
         return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads, tplan[]))
@@ -309,7 +313,7 @@ _pow2_scale(z::Complex{<:AbstractFloat}, k::Int) = complex(ldexp(real(z), -k), l
 _pow2_scale(x, k::Int) = x / big(2)^k
 
 function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
-                       tplan::TreePlanRef = TreePlanRef(nothing)) where {T}
+                       tplan::PlanRef = PlanRef(nothing)) where {T}
     m, n = size(A)
     if method !== :auto
         if method === :dft
@@ -352,13 +356,13 @@ end
 _nonnegative(A::Matrix{<:Real}) = all(x -> x >= 0, A)
 
 function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool,
-                    td::Union{Nothing, TreeDecomposition} = nothing) where {T}
+                    plan::StructuredPlan = nothing) where {T}
     m, n = size(A)
     alg === :naive && return _naive(A)
     alg === :multiset && return halving ? _run_multiset_glynn(A, threads) : _run_multiset(A, threads)
     alg === :multiset_dp && return _run_multiset_dp(A)
-    alg === :frontier && return _run_frontier(A, threads)
-    alg === :treewidth && return _run_treewidth(A, threads, td)
+    alg === :frontier && return _run_frontier(A, threads, plan isa FrontierPlan ? plan : nothing)
+    alg === :treewidth && return _run_treewidth(A, threads, plan isa TreeDecomposition ? plan : nothing)
     return _dense_field(A, alg, halving) do D, v0, w, nbits
         _gray_sum(D, v0, w, nbits, threads)
     end
@@ -424,7 +428,7 @@ function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
        SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}
         return convert(R, _glynn_small(Ac))
     end
-    tplan = TreePlanRef(nothing)
+    tplan = PlanRef(nothing)
     alg = _select_field(method, Ac, halving, T, tplan)
     return convert(R, _run_field(Ac, alg, halving, threads, tplan[]))
 end

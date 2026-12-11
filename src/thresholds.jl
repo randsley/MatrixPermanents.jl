@@ -40,8 +40,11 @@ const MOD_LANE_COST = 0.68
 # Gray step. The frontier DP costs FRONTIER_COST units per
 # state transition (a hash-table update) plus FRONTIER_SETUP_COST per matrix entry
 # (row orders, plans, tables); wider accumulators scale it by FRONTIER_INT128_COST /
-# FRONTIER_BIGINT_COST. Measured with banded 40…100 × 40…100 and repeated-column
-# 24 × 24 matrices.
+# FRONTIER_BIGINT_COST. FRONTIER_COST was measured on the M1 with banded 40…100 × 40…100
+# and repeated-column 24 × 24 matrices. FRONTIER_SETUP_COST was refitted after the planner
+# moved to nonzero lists (`_nz_lists`): on a Windows x86-64 machine (2026-12-11), shuffled
+# bands n = 40…2000, w = 1…6 fit 31.6 units per entry and 142 per transition; scaled by
+# FRONTIER_COST/142 ≈ 0.70 to the M1 units.
 const STRUCTURE_MIN_COST = 1.0e6
 
 # Square Float64/ComplexF64 matrices with SMALL_GLYNN_MIN_N ≤ n ≤ SMALL_GLYNN_MAX_N
@@ -64,7 +67,7 @@ const FRONTIER_CHUNK_MIN = 1 << 9
 const FRONTIER_CHUNK_MAX = 1 << 12
 const MULTISET_DIGIT_COST = 2.0
 const FRONTIER_COST = 100.0
-const FRONTIER_SETUP_COST = 250.0
+const FRONTIER_SETUP_COST = 22.0
 const FRONTIER_INT128_COST = 1.5
 const FRONTIER_BIGINT_COST = 10.0
 
@@ -72,13 +75,12 @@ const FRONTIER_BIGINT_COST = 10.0
 # planner's estimate (`_tree_cost_estimate`) plus a planning charge of TREE_SETUP_COST
 # per matrix entry and TREE_FILL_COST·nnz²/(m+n) for the elimination (fill counting grows
 # with the average degree). Wider accumulators cost as for the frontier DP (measured
-# 1.3× for Int128, 7–10× for BigInt). Measured on a Windows x86-64 machine (2026-12-11)
-# with shuffled bands and arrowheads, n = 100…1000, half-width 2…6, and scaled by the
-# ratio of the frontier DP's measured costs there to FRONTIER_COST / FRONTIER_SETUP_COST
-# (DP: 170 vs 128 units; planning: 80 vs 150 units per entry, 2200 per nnz²/(m+n)).
+# 1.3× for Int128, 7–10× for BigInt). Measured on the same Windows machine with shuffled
+# bands and arrowheads, n = 100…1000, half-width 2…6: 1.33× the frontier DP per unit,
+# planning 80 units per entry and 2200 per nnz²/(m+n); scaled by the same 0.70.
 const TREE_COST = 130.0
-const TREE_SETUP_COST = 130.0
-const TREE_FILL_COST = 3700.0
+const TREE_SETUP_COST = 55.0
+const TREE_FILL_COST = 1500.0
 
 # `:multiset_dp` (cancellation-free DP over the used-column counts per class) costs
 # MULTISET_DP_COST units per state and class (measured 1.0–1.5 ns on the M1, against

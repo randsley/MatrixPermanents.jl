@@ -28,6 +28,7 @@ _dft_block_sum
 _run_dft
 _components
 _column_classes
+_class_sizes
 _multiset_sum
 ModMultiset
 _mod_multiset_block_sum

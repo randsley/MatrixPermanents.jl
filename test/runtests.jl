@@ -298,6 +298,19 @@ end
         @test MP._select_field(:auto, rand(rng, 24, 24), true, Float64) === :glynn
         @test MP._multiset_dp_cost(rand(rng, 44, 22)[:, repeat(1:22, inner = 2)]) == Inf
         @test MP._select_field(:auto, fill(NaN, 24, 24), true, Float64) !== :multiset_dp
+        # The cost model's class sizes (hashes of nonzeros, then exact comparison) equal
+        # the multiplicities of `_column_classes`, for columns and rows, with -0.0 and NaN.
+        for _ in 1:300
+            m = rand(rng, 1:9); n = rand(rng, 1:9)
+            base = rand(rng, -1.0:1.0, m, rand(rng, 1:n))
+            C = base[:, rand(rng, 1:size(base, 2), n)]
+            rand(rng, Bool) && (C = C[rand(rng, 1:m, m), :])
+            rand(rng, Bool) && (C[rand(rng, 1:length(C))] = -0.0)
+            rand(rng) < 0.2 && (C[rand(rng, 1:length(C))] = NaN)
+            @test MP._class_sizes(C, 2) == sort(MP._column_classes(C)[2])
+            @test MP._class_sizes(C, 1) == sort(MP._column_classes(permutedims(C))[2])
+        end
+        @test MP._class_sizes([0.0 -0.0; 1.0 1.0], 2) == [1, 1]
         # Explicit limit (states counted before allocation).
         @test_throws ArgumentError permanent(rand(rng, 60, 30)[:, repeat(1:30, inner = 2)]; method = :multiset_dp)
     end
@@ -339,6 +352,13 @@ end
         Z = zeros(Int, 9, 9); Z[1:3, 1:3] .= 1; Z[5:9, 4:8] .= 1
         @test sort(MP._cuthill_mckee_order(Z)) == 1:9
         @test sort(MP._cuthill_mckee_order(Z[:, 1:8][1:7, :])) == 1:7
+        # The planner reads Aᵀ as the swapped nonzero lists: planning A and Aᵀ finds the
+        # same cheapest cost (both orientations are tried for square matrices).
+        for _ in 1:40
+            n = rand(rng, 2:30)
+            S = rand(rng, n, n) .* (rand(rng, n, n) .< rand(rng, (0.05, 0.15, 0.4)))
+            @test MP._frontier_plan(S).cost == MP._frontier_plan(permutedims(S)).cost
+        end
         # Rectangular sparse (unused closed columns are merged, not discarded).
         for _ in 1:30
             S = rand(rng, -2:2, 6, 11) .* (rand(rng, 6, 11) .< 0.4)
@@ -543,13 +563,13 @@ end
         arrowhead(n, w) = (A = banded(rng, n, w, r -> rand(r, 1:3)); A[1, :] .= rand(rng, 1:3, n);
                            A[:, 1] .= rand(rng, 1:3, n); A)
         # An arrowhead: :frontier cannot run it, the dense methods are out of reach, so
-        # :auto plans a tree and hands the plan to the run.
+        # :auto plans a tree and hands the plan to the run (likewise a :frontier plan).
         Aw = shuffle(arrowhead(150, 2))
         @test !isfinite(MP._frontier_plan(Aw).cost)
-        tp = MP.TreePlanRef(nothing)
+        tp = MP.PlanRef(nothing)
         @test MP._select_exact(:auto, Aw, Inf, nothing, tp)[1] === :treewidth
         @test tp[] isa MP.TreeDecomposition && MP._check_tree_decomposition(Aw, tp[])
-        tp = MP.TreePlanRef(nothing)
+        tp = MP.PlanRef(nothing)
         @test MP._select_field(:auto, Float64.(Aw), true, Float64, tp) === :treewidth
         @test tp[] isa MP.TreeDecomposition
         x = permanent(BigInt, Aw; method = :treewidth)
@@ -559,9 +579,9 @@ end
         # Plain bands stay with :frontier, which is cheaper there; dense matrices with the
         # dense methods (no tree is planned: more than half the entries are nonzero).
         B = shuffle(banded(rng, 200, 3, r -> rand(r, 1:3)))
-        tp = MP.TreePlanRef(nothing)
+        tp = MP.PlanRef(nothing)
         @test MP._select_exact(:auto, B, Inf, nothing, tp)[1] === :frontier
-        @test tp[] === nothing
+        @test tp[] isa MP.FrontierPlan && tp[].cost == MP._frontier_plan(B).cost
         @test MP._treewidth_cost(ones(Int, 30, 30), Inf) === (Inf, nothing)
         @test MP._select_field(:auto, rand(rng, 20, 20), true, Float64) === :glynn
         # The planning charge is checked before planning.

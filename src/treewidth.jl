@@ -337,8 +337,10 @@ end
 # every row (and, for square A, every column) already forgotten. Only products of
 # entries are added, so the DP is cancellation-free and exact over any commutative ring.
 
-# A plan handed from `:auto`'s cost model to the run (`nothing`: none made).
-const TreePlanRef = Base.RefValue{Union{Nothing, TreeDecomposition}}
+# A plan handed from `:auto`'s cost model to the run (`nothing`: none made): the tree
+# decomposition of `:treewidth` or the row order of `:frontier`.
+const StructuredPlan = Union{Nothing, TreeDecomposition, FrontierPlan}
+const PlanRef = Base.RefValue{StructuredPlan}
 
 """
     _treewidth_cost(A, bound) -> (cost in units, plan or nothing)

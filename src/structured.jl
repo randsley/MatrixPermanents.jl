@@ -92,6 +92,82 @@ function _column_classes(A::Matrix{T}) where {T}
     return A[:, first[p]], μ[p]
 end
 
+"""
+    _class_sizes(A, dim) -> μ
+
+Multiplicities of the distinct columns (`dim = 2`) or rows (`dim = 1`) of `A`, sorted
+increasingly: the `μ` of `_column_classes(A)` (or of `Aᵀ`), without copying slices or
+transposing. Each slice is hashed (rows in one column-major pass), the hashes are
+sorted, and slices with equal hashes are compared with `isequal`. Only nonzero entries
+are hashed, with their positions, so a sparse matrix costs little more than one scan.
+Used by the cost model, which needs only `μ`.
+"""
+function _class_sizes(A::Matrix, dim::Int)
+    m, n = size(A)
+    N = dim == 2 ? n : m
+    h = fill(UInt(0x6a09e667f3bcc908), N)
+    # Only nonzeros are hashed, with their position (zeros, including -0.0, are skipped;
+    # the exact comparison below still tells -0.0 from 0.0).
+    if dim == 2
+        @inbounds for j in 1:n
+            x = h[j]
+            for i in 1:m
+                a = A[i, j]
+                iszero(a) || (x = hash(a, hash(i, x)))
+            end
+            h[j] = x
+        end
+    else
+        @inbounds for j in 1:n, i in 1:m
+            a = A[i, j]
+            iszero(a) || (h[i] = hash(a, hash(j, h[i])))
+        end
+    end
+    p = sortperm(h)
+    μ = Int[]
+    sizehint!(μ, N)
+    reps = Int[]
+    cnts = Int[]
+    k = 1
+    @inbounds while k <= N
+        r = k
+        while r < N && h[p[r + 1]] == h[p[k]]
+            r += 1
+        end
+        if r == k
+            push!(μ, 1)
+        else                                   # equal hashes: split into exact classes
+            empty!(reps); empty!(cnts)
+            for t in k:r
+                v = p[t]
+                q = findfirst(u -> _slices_equal(A, dim, u, v), reps)
+                if q === nothing
+                    push!(reps, v); push!(cnts, 1)
+                else
+                    cnts[q] += 1
+                end
+            end
+            append!(μ, cnts)
+        end
+        k = r + 1
+    end
+    return sort!(μ)
+end
+
+function _slices_equal(A::Matrix, dim::Int, u::Int, v::Int)
+    m, n = size(A)
+    if dim == 2
+        @inbounds for i in 1:m
+            isequal(A[i, u], A[i, v]) || return false
+        end
+    else
+        @inbounds for j in 1:n
+            isequal(A[u, j], A[v, j]) || return false
+        end
+    end
+    return true
+end
+
 # Number of terms Π(μ_k + 1) as a Float64 (only compared against limits).
 _multiset_terms(μ::Vector{Int}) = prod(Float64(x + 1) for x in μ; init = 1.0)
 
@@ -371,8 +447,12 @@ end
 # Cost for `:auto` (floating point): Inf without repeated columns or rows (dense
 # methods are used then) or beyond MULTISET_DP_AUTO_STATES states.
 function _multiset_dp_cost(A::Matrix)
-    B, μ = _multiset_dp_orient(A)
-    m = size(B, 1)
+    m, n = size(A)
+    μ = _class_sizes(A, 2)
+    if m == n
+        μt = _class_sizes(A, 1)
+        _multiset_dp_states(μt, m) < _multiset_dp_states(μ, m) && (μ = μt)
+    end
     (isempty(μ) || maximum(μ) == 1) && return Inf
     S = _multiset_dp_states(μ, m)
     S > MULTISET_DP_AUTO_STATES && return Inf
@@ -653,9 +733,12 @@ end
 
 # Cost in Gray-loop units (see `_base_cost`), for the better orientation.
 function _multiset_cost(A::Matrix, glynn::Bool)
-    B = _multiset_transpose(A) ? permutedims(A) : A
-    m, n = size(B)
-    _, μ = _column_classes(B)
+    m, n = size(A)
+    μ = _class_sizes(A, 2)
+    if m == n                                  # repeated rows: columns of Aᵀ (same size)
+        μt = _class_sizes(A, 1)
+        _multiset_terms(μt) < _multiset_terms(μ) && (μ = μt)
+    end
     terms = _multiset_terms(μ)
     glynn && !isempty(μ) && μ[1] == 1 && (terms /= 2)
     terms > exp2(MAX_GRAY_BITS) && return Inf
@@ -695,22 +778,25 @@ struct FrontierPlan
     cost::Float64                 # estimated state transitions (Inf if infeasible)
 end
 
-# Rows ordered by (first nonzero column, last nonzero column), stable.
-function _band_order(A::Matrix)
+# The nonzero pattern as sorted index lists: `rows[i]` holds the columns of row i and
+# `cols[j]` the rows of column j. One column-major pass over A; the planners below work
+# on these lists (O(nnz) each), and the pattern of Aᵀ is `(cols, rows)`.
+function _nz_lists(A::Matrix)
     m, n = size(A)
-    key = Vector{Tuple{Int, Int}}(undef, m)
-    @inbounds for i in 1:m
-        lo = 0
-        hi = 0
-        for j in 1:n
-            iszero(A[i, j]) && continue
-            lo == 0 && (lo = j)
-            hi = j
-        end
-        key[i] = (lo, hi)
+    rows = [Int[] for _ in 1:m]
+    cols = [Int[] for _ in 1:n]
+    @inbounds for j in 1:n, i in 1:m
+        iszero(A[i, j]) && continue
+        push!(rows[i], j)
+        push!(cols[j], i)
     end
-    return sortperm(key)
+    return rows, cols
 end
+
+# Rows ordered by (first nonzero column, last nonzero column), stable; (0, 0) for a
+# zero row.
+_band_order(rows::Vector{Vector{Int}}) =
+    sortperm([isempty(r) ? (0, 0) : (r[1], r[end]) for r in rows])
 
 # Rows in Cuthill–McKee order of the bipartite graph of A (rows 1:m and columns m+1:m+n
 # as vertices, nonzeros as edges): breadth-first search visiting neighbours by increasing
@@ -718,14 +804,18 @@ end
 # `_band_order` it does not depend on the column order, so it recovers a band hidden by
 # row and column permutations. Returns the row order (the reverse order is the RCM
 # candidate).
-function _cuthill_mckee_order(A::Matrix)
-    m, n = size(A)
+_cuthill_mckee_order(A::Matrix) = _cuthill_mckee_order(_nz_lists(A)...)
+
+function _cuthill_mckee_order(rows::Vector{Vector{Int}}, cols::Vector{Vector{Int}})
+    m = length(rows)
+    n = length(cols)
     N = m + n
-    adj = [Int[] for _ in 1:N]
-    @inbounds for j in 1:n, i in 1:m
-        iszero(A[i, j]) && continue
-        push!(adj[i], m + j)
-        push!(adj[m + j], i)
+    adj = Vector{Vector{Int}}(undef, N)
+    for i in 1:m
+        adj[i] = rows[i] .+ m
+    end
+    for j in 1:n
+        adj[m + j] = copy(cols[j])
     end
     deg = length.(adj)
     for v in 1:N
@@ -785,16 +875,19 @@ end
 
 # Simulate the frontier for a row order: the estimated number of state transitions
 # Σ_t (states before row t)·nnz(row t), or Inf if more than 64 columns are ever open.
-function _frontier_estimate(A::Matrix, order::Vector{Int})
-    m, n = size(A)
+# `rows` is the pattern from `_nz_lists`, `n` the number of columns.
+function _frontier_estimate(rows::Vector{Vector{Int}}, n::Int, order::Vector{Int})
+    m = length(rows)
     firstpos = zeros(Int, n)
     lastpos = zeros(Int, n)
     nnz = zeros(Int, m)
-    for (t, i) in enumerate(order), j in 1:n
-        iszero(A[i, j]) && continue
-        nnz[t] += 1
-        firstpos[j] == 0 && (firstpos[j] = t)
-        lastpos[j] = t
+    for (t, i) in enumerate(order)
+        r = rows[i]
+        nnz[t] = length(r)
+        for j in r
+            firstpos[j] == 0 && (firstpos[j] = t)
+            lastpos[j] = t
+        end
     end
     opens = zeros(Int, m + 1)                  # columns opened at step t
     closes = zeros(Int, m + 1)
@@ -831,28 +924,32 @@ end
 
 function _frontier_plan(A::Matrix)
     m, n = size(A)
+    rows, cols = _nz_lists(A)
     best = FrontierPlan(false, collect(1:m), Inf)
     for tr in (m == n ? (false, true) : (false,))
-        B = tr ? permutedims(A) : A
-        cm = _cuthill_mckee_order(B)
-        for order in (collect(1:m), _band_order(B), cm, reverse(cm))
-            c = _frontier_estimate(B, order)
+        R, C = tr ? (cols, rows) : (rows, cols)  # the pattern of Aᵀ: rows ↔ columns
+        cm = _cuthill_mckee_order(R, C)
+        for order in (collect(1:m), _band_order(R), cm, reverse(cm))
+            c = _frontier_estimate(R, length(C), order)
             c < best.cost && (best = FrontierPlan(tr, order, c))
         end
     end
     return best
 end
 
-# Cost for `:auto`. Matrices with more than half their entries nonzero are not planned:
-# their frontier is about n/2 or more, so the DP cannot beat the dense methods there.
+# Cost for `:auto`, and the plan. Matrices with more than half their entries nonzero are
+# not planned: their frontier is about n/2 or more, so the DP cannot beat the dense
+# methods there.
 function _frontier_cost(A::Matrix)
-    count(!iszero, A) > length(A) ÷ 2 && return Inf
-    c = _frontier_plan(A).cost
-    return isfinite(c) ? FRONTIER_SETUP_COST * length(A) + FRONTIER_COST * c : Inf
+    count(!iszero, A) > length(A) ÷ 2 && return Inf, nothing
+    plan = _frontier_plan(A)
+    isfinite(plan.cost) || return Inf, nothing
+    return FRONTIER_SETUP_COST * length(A) + FRONTIER_COST * plan.cost, plan
 end
 
-function _run_frontier(A::Matrix{T}, threads::Bool) where {T}
-    plan = _frontier_plan(A)
+function _run_frontier(A::Matrix{T}, threads::Bool,
+                       given::Union{Nothing, FrontierPlan} = nothing) where {T}
+    plan = given === nothing ? _frontier_plan(A) : given
     isfinite(plan.cost) ||
         throw(ArgumentError("method = :frontier supports at most 64 simultaneously open " *
                             "columns; this matrix needs more in every row order tried"))
@@ -1051,7 +1148,12 @@ function _frontier_dp(A::Matrix{T}, order::Vector{Int}, threads::Bool;
                       parallel_states::Int = FRONTIER_PARALLEL_STATES) where {T}
     m, n = size(A)
     square = m == n
-    rows = [Tuple{Int, T}[(j, A[i, j]) for j in 1:n if !iszero(A[i, j])] for i in order]
+    byrow = [Tuple{Int, T}[] for _ in 1:m]     # nonzeros of each row, one column-major pass
+    @inbounds for j in 1:n, i in 1:m
+        a = A[i, j]
+        iszero(a) || push!(byrow[i], (j, a))
+    end
+    rows = byrow[order]
     lastpos = zeros(Int, n)
     firstpos = zeros(Int, n)
     for t in 1:m, (j, _) in rows[t]
