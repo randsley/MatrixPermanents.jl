@@ -1,7 +1,7 @@
 # Tutorials for MatrixPermanents.jl: coverage audit and plan
 
 Status: **plan agreed** (2026-12-11): the six tutorials of §2 and the usage examples of §3;
-decisions in §5. Usage examples done; T1–T5 done.
+decisions in §5. All done: usage examples and T1–T6.
 
 ## 1. What the worked examples cover
 
@@ -213,4 +213,5 @@ Ryser/Glynn (relative errors up to 1e68): fixed by power-of-two equilibration
 (`_equilibrate`, `EQUILIBRATE_MIN_SPREAD`). T5 done (`examples/performance.jl`):
 thread speed-ups recorded on this machine (the CI docs job runs on one thread). Seen:
 the cost model underestimates multi-modular arithmetic about 3× here (n = 23, 24).
-Next: T6.
+T6 done (`docs/src/gpus.md`, hand-written: output recorded on the RTX 3080 laptop,
+2026-12-11, no notebook).

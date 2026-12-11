@@ -35,7 +35,7 @@ makedocs(;
     ),
     pages=[
         "Home" => "index.md",
-        "Tutorials" => ["tutorials/$name.md" for (name, _) in TUTORIALS],
+        "Tutorials" => vcat(["tutorials/$name.md" for (name, _) in TUTORIALS], ["gpus.md"]),
         "Algorithms" => "algorithms.md",
         "Benchmarks" => "benchmarks.md",
         "Examples" => ["examples/$name.md" for (name, _) in EXAMPLES],

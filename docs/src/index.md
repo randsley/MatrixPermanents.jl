@@ -63,6 +63,8 @@ notebooks in `examples/notebooks`):
   bands and tree-like sparsity, what `:auto` compares, and when to choose a method.
 * [Performance](@ref): timing, threads and bitwise reproducibility, and many small
   permanents.
+* [GPUs](gpus.md): running the exponential sum on a GPU, and when it pays (with output
+  recorded on an NVIDIA GPU).
 
 ## Examples
 
