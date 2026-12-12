@@ -44,13 +44,13 @@ function add_notebook_setup(content, name)
     #nb # [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)]($(colab_url(name)))
     #nb #
     #nb # In a clone of the repository, the next cell activates `examples/Project.toml`,
-    #nb # which uses the package in the clone. Elsewhere, for example on Google Colab
-    #nb # (choose a Julia runtime), it installs the registered package.
+    #nb # which uses the package in the clone. Elsewhere, for example on Google Colab, it
+    #nb # installs the registered package in a fresh temporary environment.
     #nb import Pkg
     #nb if isfile(joinpath(@__DIR__, "..", "examples.jl"))
     #nb     Pkg.activate(joinpath(@__DIR__, "..")); Pkg.instantiate()
     #nb else
-    #nb     Pkg.add("MatrixPermanents")
+    #nb     Pkg.activate(; temp = true); Pkg.add("MatrixPermanents")
     #nb end
     """
     return string(title, "\n", setup, rest)
