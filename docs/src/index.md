@@ -11,7 +11,8 @@ Fast matrix permanents in Julia, exact when the inputs are exact:
 ```
 
 * **One function**, [`permanent`](@ref), for square and rectangular matrices of any
-  `Number` type.
+  `Number` type, including semirings such as max-plus (`:auto` then uses only the
+  methods that never subtract).
 * **Exact arithmetic** for `Bool`, machine integers, `BigInt`, `Rational` and Gaussian
   integers. The result type follows the input. Intermediate overflow is impossible, and
   an `OverflowError` is raised if the exact result does not fit the result type.
@@ -22,11 +23,18 @@ Fast matrix permanents in Julia, exact when the inputs are exact:
   banded matrices (`:frontier`) and tree-like sparsity such as arrowheads (`:treewidth`,
   a DP on a tree decomposition) are detected by `:auto` and computed far below ``2^n``
   cost (e.g. a 200×200 band matrix of bandwidth 4 in about 2 ms).
+* **Accurate floating point**: relative errors around 1e-12 for typical inputs. Square
+  matrices are scaled by powers of two (exactly) so that columns of different scales do
+  not cancel, and nonnegative matrices with repeated columns use a cancellation-free
+  method.
+* **Estimates beyond exact reach**: [`permanent_estimate`](@ref) samples Glynn's
+  formula (Gurvits' estimator) and reports the standard error and a bound that holds
+  with a stated probability, reproducibly from a seed.
 * **Deterministic multithreading.** The result is bitwise identical for any thread
   count, including for floating point.
 * **GPU support** (`backend = MetalBackend()`, CUDA, …) for exact integer
   permanents, through an optional KernelAbstractions extension.
-* **No dependencies** beyond Julia's standard library (KernelAbstractions is an
+* **No dependencies**, not even Julia's standard libraries (KernelAbstractions is an
   optional weak dependency).
 
 ```jldoctest
@@ -61,8 +69,8 @@ notebooks in `examples/notebooks`):
   where digits can be lost, and how to check a result.
 * [Structure and `:auto`](@ref "Structure and `:auto`"): blocks, repeated columns,
   bands and tree-like sparsity, what `:auto` compares, and when to choose a method.
-* [Performance](@ref): timing, threads and bitwise reproducibility, and many small
-  permanents.
+* [Performance](@ref): timing, threads and bitwise reproducibility, many small
+  permanents, and estimates of permanents too large to compute.
 * [GPUs](gpus.md): running the exponential sum on a GPU, and when it pays (with output
   recorded on an NVIDIA GPU).
 

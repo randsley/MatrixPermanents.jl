@@ -32,7 +32,8 @@ true
 ```
 
 * `permanent(A; method = :auto | :naive | :ryser | :glynn | :dft | :multiset | :multiset_dp | :frontier | :treewidth, threads = true)` for square
-  and rectangular matrices of any `Number` type.
+  and rectangular matrices of any `Number` type. Over a type without subtraction, such
+  as a max-plus semiring, `:auto` uses only the methods that never subtract.
 * Gray-code Ryser, Nijenhuis–Wilf and Glynn kernels, including rectangular Ryser and a
   rectangular Glynn variant with O(m) work per term. There is no allocation in the hot
   loop.
@@ -41,6 +42,10 @@ true
   for wider results, multi-modular arithmetic: residues modulo many 31-bit primes,
   vectorised across primes, followed by the Chinese remainder theorem. Intermediate overflow is harmless, and an `OverflowError` is raised
   rather than returning a wrong value.
+* Floating point: relative errors around 1e-12 for typical inputs. Square matrices are scaled
+  by powers of two (exactly) before the alternating series, so columns of very different
+  scales do not cancel, and nonnegative matrices with repeated columns use a
+  cancellation-free method.
 * `method = :dft`: Fonollosa's discrete-Fourier formula in modular arithmetic, an
   exact cross-check that shares no algebra with Ryser or Glynn.
 * Structure-aware methods, chosen automatically by `:auto` from a calibrated cost model:
@@ -98,13 +103,23 @@ separate implementation that focuses on the computation of the permanent itself:
 * **Structure-aware methods** (`:auto`): block decomposition, repeated rows or columns,
   and sparse, banded or tree-like sparse matrices, which reach sizes far beyond the
   dense 2ⁿ methods.
+* **Estimates with error bars.** Permanents.jl's `glynn_precision` stops when two
+  successive estimates agree, which is not an error estimate. `permanent_estimate`
+  reports the sample standard error and a bound that holds with a stated probability,
+  and is reproducible from its seed.
 * **Speed.** For dense `Float64` matrices, MatrixPermanents.jl on one thread is 1.5×
   faster than Permanents.jl's `ryser` at n = 28, and 7× faster on 8 threads; see the
   [benchmarks](https://randsley.github.io/MatrixPermanents.jl/dev/benchmarks/).
 
-## Examples
+## Tutorials and examples
 
-Worked research examples, each checked against published or closed-form results, are
+Six tutorials in the [documentation](https://randsley.github.io/MatrixPermanents.jl/dev/)
+teach the package: getting started, exact arithmetic, floating point and accuracy,
+structure and `:auto`, performance (threads, many small permanents, estimates), and
+GPUs. The first five are also Jupyter notebooks in [`examples/notebooks`](examples/notebooks).
+
+Worked research examples, each checked against published, closed-form or brute-force
+results, are
 in the [documentation](https://randsley.github.io/MatrixPermanents.jl/dev/examples/boson_sampling/)
 and as Jupyter notebooks in [`examples/notebooks`](examples/notebooks):
 

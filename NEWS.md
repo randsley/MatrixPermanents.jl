@@ -13,6 +13,12 @@
   and any Julia version (built-in xoshiro256++ generator, so the package still has no
   dependencies).
 
+### Documentation
+
+* The Performance tutorial has a section on estimates: where `permanent_estimate`
+  works (near the identity: 0.3 % at n = 60) and where an additive error cannot help
+  (random Gaussian matrices).
+
 ## v0.2.0
 
 ### Fixes
@@ -53,9 +59,10 @@
   chooses among the methods that never subtract (`:naive`, `:frontier`, `:treewidth`,
   `:multiset_dp`); the methods that subtract throw an `ArgumentError` naming the
   cause.
-* **Tutorials** in the documentation, each also a notebook in `examples/notebooks/`:
-  Getting started, Exact arithmetic, Floating point and accuracy, Structure and
-  `:auto`, Performance, and GPUs. The `permanent` docstring has worked examples, and
+* **Tutorials** in the documentation: Getting started, Exact arithmetic, Floating point
+  and accuracy, Structure and `:auto`, Performance, and GPUs. All but GPUs (a page with
+  output recorded on an NVIDIA GPU, since the documentation is built without one) are
+  also notebooks in `examples/notebooks/`. The `permanent` docstring has worked examples, and
   the API page a "How do I …?" table.
 * A worked example on disaster victim identification.
 
