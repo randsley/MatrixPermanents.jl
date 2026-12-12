@@ -23,21 +23,35 @@ const TUTORIALS = [
 
 const REPO = "https://github.com/randsley/MatrixPermanents.jl"
 
+colab_url(name) = "https://colab.research.google.com/github/randsley/MatrixPermanents.jl/" *
+                  "blob/main/examples/notebooks/$name.ipynb"
+
 # Adds a link to the notebook version below the title of each documentation page.
 function add_notebook_link(content, name)
     title, rest = split(content, '\n'; limit = 2)
     link = "#md # *This page is also available as a Jupyter notebook: " *
-           "[`$name.ipynb`]($REPO/blob/main/examples/notebooks/$name.ipynb).*"
+           "[`$name.ipynb`]($REPO/blob/main/examples/notebooks/$name.ipynb) " *
+           "([open in Colab]($(colab_url(name)))).*"
     return string(title, "\n#\n", link, "\n", rest)
 end
 
-# In notebooks, a first cell that activates `examples/Project.toml`.
-function add_notebook_setup(content)
+# In notebooks, an "Open in Colab" badge and a first cell that activates
+# `examples/Project.toml` in a clone of the repository, or installs the registered
+# package elsewhere (Colab, or a notebook downloaded on its own).
+function add_notebook_setup(content, name)
     title, rest = split(content, '\n'; limit = 2)
     setup = """
-    #nb # Run this notebook from a clone of the repository. The next cell activates
-    #nb # `examples/Project.toml`, which uses the package in the clone.
-    #nb import Pkg; Pkg.activate(joinpath(@__DIR__, "..")); Pkg.instantiate()
+    #nb # [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)]($(colab_url(name)))
+    #nb #
+    #nb # In a clone of the repository, the next cell activates `examples/Project.toml`,
+    #nb # which uses the package in the clone. Elsewhere, for example on Google Colab
+    #nb # (choose a Julia runtime), it installs the registered package.
+    #nb import Pkg
+    #nb if isfile(joinpath(@__DIR__, "..", "examples.jl"))
+    #nb     Pkg.activate(joinpath(@__DIR__, "..")); Pkg.instantiate()
+    #nb else
+    #nb     Pkg.add("MatrixPermanents")
+    #nb end
     """
     return string(title, "\n", setup, rest)
 end

@@ -1,9 +1,11 @@
 # # Getting started
 #
-# This tutorial introduces the permanent and the one function of the package,
+# This tutorial introduces the permanent and the main function of the package,
 # `permanent`: what it computes, what it returns for each kind of input, how it treats
 # rectangular matrices, and how large a matrix it can handle. Later tutorials go deeper
-# into exact arithmetic, floating point, structured matrices and performance.
+# into exact arithmetic, floating point, structured matrices and performance; the
+# performance tutorial also covers `permanent_estimate`, for matrices too large to
+# compute.
 
 using MatrixPermanents
 using LinearAlgebra: det

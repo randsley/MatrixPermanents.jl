@@ -18,6 +18,7 @@ end
 
 for (name, _) in vcat(TUTORIALS, EXAMPLES)
     Literate.notebook(joinpath(@__DIR__, "$name.jl"), joinpath(@__DIR__, "notebooks");
-                      preprocess = add_notebook_setup, execute = true, credit = false)
+                      preprocess = s -> add_notebook_setup(s, name), execute = true,
+                      credit = false)
     strip_local_paths(joinpath(@__DIR__, "notebooks", "$name.ipynb"))
 end
