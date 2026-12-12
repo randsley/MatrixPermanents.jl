@@ -3,6 +3,7 @@
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://randsley.github.io/MatrixPermanents.jl/stable/)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://randsley.github.io/MatrixPermanents.jl/dev/)
 [![Build Status](https://github.com/randsley/MatrixPermanents.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/randsley/MatrixPermanents.jl/actions/workflows/CI.yml?query=branch%3Amain)
+[![Julia package](https://juliahub.com/docs/General/MatrixPermanents/stable/version.svg)](https://juliahub.com/ui/Packages/General/MatrixPermanents)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24972524.svg)](https://doi.org/10.5281/zenodo.24972524)
 [![Aqua](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
 
