@@ -531,11 +531,15 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
     best, cost = _consider_structured(A, best, cost,
                                       alg -> !subtractive && alg === :multiset ? Inf : 1.0,
                                       halving, dec)
-    # Nonnegative real floating point with repeated columns or rows: the alternating
-    # series (dense or multiset) can cancel catastrophically, so the cancellation-free
-    # `:multiset_dp` is used whenever its states fit, even where the multiset series
-    # would be cheaper (it runs on all threads, the DP on one).
-    if dense > STRUCTURE_MIN_COST && eltype(A) <: AbstractFloat && _nonnegative(A)
+    # Floating point (real or complex) with repeated columns or rows: the alternating
+    # series (dense or multiset) has a rounding error relative to the sum of its absolute
+    # terms, which can exceed the permanent by any factor (per(J_n) in ComplexF64 was
+    # 220 % off at n = 100 and NaN at n = 160). The DP adds products of entries, so its
+    # error is relative to per(|A|): no larger than the series' in any measured case
+    # (signed and complex too), and exact up to rounding for nonnegative A. So the
+    # cancellation-free `:multiset_dp` is used whenever its states fit, even where the
+    # multiset series would be cheaper (it runs on all threads, the DP on one).
+    if dense > STRUCTURE_MIN_COST && _float_entries(A)
         c = _multiset_dp_cost(A)
         push!(dec.costs, :multiset_dp => c)
         c < Inf && (best === :multiset || c < cost) && (best = :multiset_dp)
@@ -549,8 +553,8 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
     return best
 end
 
-# All entries ≥ 0 (false for NaN).
-_nonnegative(A::Matrix{<:Real}) = all(x -> x >= 0, A)
+_float_entries(::Matrix{<:Union{AbstractFloat, Complex{<:AbstractFloat}}}) = true
+_float_entries(::Matrix) = false
 
 function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool,
                     plan::StructuredPlan = nothing) where {T}

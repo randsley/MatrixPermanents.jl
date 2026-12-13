@@ -11,6 +11,14 @@
   digits are those `permanent` computes), with a `BigFloat` recomputation for a block
   that would underflow. Exact types are computed exactly, then the logarithm is taken.
   `logpermanent(ones(200, 200))` is `log(200!)`, where `permanent` returns `Inf`.
+* **`permanent_minors(A)`** returns all permanental minors `D[i, j] = per(A without
+  row i and column j)` of a square matrix in one pass, by differentiating Glynn's
+  formula (floating point) or Ryser's (exact types: wrapping `Int64`/`Int128`, or word
+  primes and Chinese remaindering), in `O(n²·2ⁿ)`, with prefix and suffix products
+  instead of division. Matrices with zeros are split into their fine
+  Dulmage–Mendelsohn blocks, and the minors across blocks are assembled from the
+  blocks' minors and permanents. Exact results are range-checked (`OverflowError`
+  naming the entry); threads do not change the result.
 * **Accelerator backends** split square matrices into the fine Dulmage–Mendelsohn
   blocks under `:auto`, as the CPU does, instead of connected components only.
 
@@ -43,8 +51,21 @@
   and any Julia version (built-in xoshiro256++ generator, so the package still has no
   dependencies).
 
+### Fixed
+
+* `permanent(ones(ComplexF64, n, n))` was wrong from about ``n = 100`` (220 % off at
+  ``n = 100``, `NaN` at ``n = 160``): `:auto` sent complex and signed real matrices with
+  repeated columns to the alternating multiset series, which cancels catastrophically,
+  and used the cancellation-free `:multiset_dp` only for nonnegative real ones. It now
+  uses `:multiset_dp` for every floating-point matrix with repeated columns or rows
+  whose states fit; it was the more accurate of the two in every case measured.
+  `logpermanent` was affected the same way.
+
 ### Changed results
 
+* Floating-point matrices with repeated columns or rows that are signed or complex
+  now use `:multiset_dp` under `:auto` instead of the multiset series; their values
+  change within (much smaller) rounding.
 * Exact element types (integers, rationals, Gaussian integers, other rings): results
   are identical. Floating-point square matrices with zero entries that now split into
   more blocks, or that have no perfect matching, are computed as a product of smaller

@@ -277,7 +277,8 @@ end
         F = randn(rng, 24, 12)[:, repeat(1:12, inner = 2)]
         @test permanent(F; method = :multiset) ≈ permanent(F; method = :glynn) rtol = 1e-10
         @test permanent(F; method = :multiset, threads = true) === permanent(F; method = :multiset, threads = false)
-        @test MP._select_field(:auto, F, true, Float64) === :multiset
+        @test MP._select_field(:auto, F, true, Float64) === :multiset_dp   # floats: the DP when it fits
+        @test MP._select_field(:auto, round.(Int, 9 .* F), false, Int) === :multiset
     end
     @testset "repeated columns without cancellation (:multiset_dp)" begin
         rng = Xoshiro(41)
@@ -319,12 +320,28 @@ end
                       q[i + 1] * factorial(big(i)) * factorial(big(n - i)) rtol = 1e-60
             end
         end
-        # :auto keeps the multiset series for signed matrices and dense Glynn without
-        # repeats, and declines the DP beyond MULTISET_DP_AUTO_STATES states.
-        @test MP._select_field(:auto, randn(rng, 30, 6)[:, repeat(1:6, inner = 5)], true, Float64) === :multiset
+        # :auto uses the DP for signed and complex floats with repeats too, keeps dense
+        # Glynn without repeats and the multiset series for exact types, and declines
+        # the DP beyond MULTISET_DP_AUTO_STATES states.
+        @test MP._select_field(:auto, randn(rng, 30, 6)[:, repeat(1:6, inner = 5)], true, Float64) === :multiset_dp
+        @test MP._select_field(:auto, randn(rng, ComplexF64, 30, 6)[:, repeat(1:6, inner = 5)], true, ComplexF64) === :multiset_dp
         @test MP._select_field(:auto, rand(rng, 24, 24), true, Float64) === :glynn
+        @test MP._select_field(:auto, (rand(rng, -9:9, 30, 6) .// 1)[:, repeat(1:6, inner = 5)], true, Rational{Int}) === :multiset
         @test MP._multiset_dp_cost(rand(rng, 44, 22)[:, repeat(1:22, inner = 2)]) == Inf
-        @test MP._select_field(:auto, fill(NaN, 24, 24), true, Float64) !== :multiset_dp
+        @test isnan(permanent(fill(NaN, 24, 24)))
+        # Complex all-ones: the alternating multiset series cancelled catastrophically
+        # (220 % off at n = 100, NaN at n = 160) before :auto chose the DP for it.
+        for n in (100, 160)
+            @test permanent(ones(ComplexF64, n, n)) ≈ factorial(big(n)) rtol = 1e-14
+        end
+        @test permanent(fill(1.0 + 1.0im, 120, 120)) ≈ factorial(big(120)) * (1 + im)^120 rtol = 1e-14
+        @test logpermanent(ones(ComplexF64, 200, 200))[1] ≈ sum(log, 1:200) rtol = 1e-14
+        # Signed and complex with repeated columns: against a 256-bit reference.
+        for T in (Float64, ComplexF64)
+            A = randn(rng, T, 26, 4)[:, rand(rng, 1:4, 26)]
+            ref = permanent(Complex{BigFloat}.(A); method = :multiset_dp)
+            @test abs(permanent(A) - ref) <= 1e-13 * abs(ref)
+        end
         # The cost model's class sizes (hashes of nonzeros, then exact comparison) equal
         # the multiplicities of `_column_classes`, for columns and rows, with -0.0 and NaN.
         for _ in 1:300
@@ -1472,6 +1489,109 @@ end
     @test_throws ArgumentError logpermanent([1 2; 3 4]; method = :laplace)
 end
 
+@testset "permanent_minors" begin
+    rng = Xoshiro(1890)
+    dropij(A, i, j) = A[setdiff(axes(A, 1), i), setdiff(axes(A, 2), j)]
+    ref_minors(A) = [permanent(dropij(A, i, j)) for i in axes(A, 1), j in axes(A, 2)]
+    sparsify!(A) = (A[rand(rng, eachindex(A), length(A) ÷ 3)] .= 0; A)
+    # Every entry is the permanent of its submatrix, up to n = 10, dense and sparse;
+    # brute force for the smallest.
+    @test all(permanent_minors(A) == [ref_perm(dropij(A, i, j)) for i in 1:5, j in 1:5]
+              for A in (rand(rng, -3:3, 5, 5), rand(rng, 0:1, 5, 5)))
+    for n in 2:10, sparse in (false, true)
+        Ai = rand(rng, -3:3, n, n)
+        Aq = rand(rng, -3:3, n, n) .// rand(rng, 1:5, n, n)
+        Af = randn(rng, n, n)
+        Ac = randn(rng, ComplexF64, n, n)
+        Ag = Complex.(rand(rng, -2:2, n, n), rand(rng, -2:2, n, n))
+        sparse && foreach(sparsify!, (Ai, Aq, Af, Ac, Ag))
+        for A in (Ai, Aq, Ag, big.(Ai))
+            D = permanent_minors(A)
+            @test D == ref_minors(A)
+            @test eltype(D) === typeof(permanent(A))
+            # Laplace expansion along every row and column, exactly.
+            @test all(sum(A[i, :] .* D[i, :]) == permanent(A) for i in 1:n)
+            @test all(sum(A[:, j] .* D[:, j]) == permanent(A) for j in 1:n)
+        end
+        for A in (Af, Ac)
+            D = permanent_minors(A)
+            R = ref_minors(A)
+            @test isapprox(D, R; rtol = 1e-11, atol = 1e-11 * maximum(abs, R))
+            @test eltype(D) === eltype(A)
+        end
+    end
+    # Fine Dulmage–Mendelsohn blocks, permuted: minors across blocks come from the
+    # blocks' minors and permanents (zero above the block diagonal).
+    for _ in 1:40
+        n = rand(rng, 3:9)
+        A = rand(rng, -2:2, n, n) .* (rand(rng, n, n) .< 0.3)
+        A[diagind(A)] .= rand(rng, 1:3, n)
+        @test permanent_minors(A) == ref_minors(A)
+        @test isapprox(permanent_minors(Float64.(A)), ref_minors(A); atol = 1e-9)
+    end
+    T = zeros(Int, 9, 9)                   # blocks of 3, 4 and 2, block upper triangular
+    T[1:3, 1:3] = rand(rng, 1:4, 3, 3); T[4:7, 4:7] = rand(rng, 1:4, 4, 4); T[8:9, 8:9] = rand(rng, 1:4, 2, 2)
+    T[1:3, 4:9] = rand(rng, 0:2, 3, 6); T[4:7, 8:9] = rand(rng, 0:2, 4, 2)
+    p, q = randperm(rng, 9), randperm(rng, 9)
+    @test length(MP._fine_decomposition(T[p, q]).blocks) == 3
+    @test permanent_minors(T[p, q]) == ref_minors(T[p, q])
+    # A bidiagonal chain of 400 blocks of size 1: D[n, 1] is the product of the
+    # superdiagonal, and the matrix is triangular, so D[i, i] = 1 and D[i, j] = 0 for i < j.
+    n = 400
+    B = Matrix(1.0I, n, n); B[diagind(B, 1)] .= 0.5
+    D = permanent_minors(B)
+    @test D[n, 1] == 0.5^(n - 1)
+    @test all(D[i, i] == 1 for i in 1:n) && all(D[i, j] == 0 for j in 1:n for i in 1:(j - 1))
+    # Largest matching misses one row: only minors removing a missable row and column.
+    for _ in 1:30
+        n = rand(rng, 3:7)
+        A = rand(rng, -2:2, n, n) .* (rand(rng, n, n) .< 0.5)
+        A[rand(rng, 1:n), :] .= 0
+        @test permanent_minors(A) == ref_minors(A)
+    end
+    @test permanent_minors([1 0 0; 0 0 0; 0 0 1]) == [0 0 0; 0 1 0; 0 0 0]
+    @test permanent_minors(zeros(Int, 4, 4)) == zeros(Int, 4, 4)      # misses four rows
+    H = [1 1 0 0; 1 1 0 0; 1 1 0 0; 0 0 1 1]                           # misses one
+    @test permanent_minors(H) == ref_minors(H)
+    # Arithmetic tiers: Int64, Int128 words, word primes (real and Gaussian), BigInt.
+    for (lo, T) in ((2^4, Int), (2^15, Int128), (2^40, BigInt))
+        A = rand(rng, -lo:lo, 7, 7)
+        @test permanent_minors(T, A) == ref_minors(T.(A))
+    end
+    @test MP._required_width(exp2(MP._log2_minor_bound(rand(rng, -2^15:2^15, 7, 7))), 0) == 128
+    G = Complex.(rand(rng, -2^40:2^40, 6, 6), rand(rng, -2^40:2^40, 6, 6))
+    @test permanent_minors(Complex{BigInt}, G) == ref_minors(Complex{BigInt}.(G))
+    Q = rand(rng, -9:9, 6, 6) .// rand(rng, 1:9, 6, 6)
+    @test permanent_minors(Rational{BigInt}, Q) == ref_minors(Rational{BigInt}.(Q))
+    # Overflow is refused, naming the entry.
+    @test_throws OverflowError permanent_minors(fill(2^20, 6, 6))
+    @test permanent_minors(BigInt, fill(2^20, 6, 6)) == fill(big(2)^100 * 120, 6, 6)
+    # Small and other element types.
+    @test permanent_minors(zeros(Int, 0, 0)) == zeros(Int, 0, 0)
+    @test permanent_minors(fill(5, 1, 1)) == fill(1, 1, 1)
+    @test permanent_minors(Int8[1 2; 3 4]) == [4 3; 2 1] && eltype(permanent_minors(Int8[1 2; 3 4])) === Int
+    @test permanent_minors(rand(Bool, 5, 5)) isa Matrix{Int}
+    A = rand(rng, 0:7, 6, 6)
+    @test permanent_minors(Z8.(A)) == Z8.(ref_minors(A))
+    Ab = big.(randn(rng, 6, 6))
+    @test isapprox(permanent_minors(Ab), ref_minors(Ab); rtol = 1e-60)
+    A32 = randn(rng, Float32, 6, 6)
+    @test isapprox(permanent_minors(A32), Float32.(ref_minors(Float64.(A32))); rtol = 1e-4)
+    Cq = Complex.(rand(rng, -3:3, 4, 4) .// 2, rand(rng, -3:3, 4, 4) .// 3)
+    @test permanent_minors(Cq) == ref_minors(Cq)
+    # Columns on scales 2^±40 apart: equilibration keeps full accuracy.
+    S = randn(rng, 8, 8) .* exp2.(rand(rng, -40:40, 1, 8))
+    @test isapprox(permanent_minors(S), ref_minors(S); rtol = 1e-10)
+    @test permanent_minors(view(Float64.(H), :, :)) == ref_minors(Float64.(H))
+    # Threads change nothing (bitwise).
+    for A in (randn(rng, 18, 18), rand(rng, -3:3, 16, 16), randn(rng, ComplexF64, 15, 15))
+        @test permanent_minors(A; threads = true) == permanent_minors(A; threads = false)
+    end
+    @test_throws ArgumentError permanent_minors(ones(3, 4))
+    @test_throws ArgumentError permanent_minors(["a" "b"; "c" "d"])
+    @test_throws ArgumentError permanent_minors(ones(63, 63))
+end
+
 @testset "errors" begin
     @test_throws ArgumentError permanent([1 2; 3 4]; method = :laplace)
     @test_throws ArgumentError permanent(["a" "b"; "c" "d"])
@@ -1512,6 +1632,18 @@ end
     up, down = MP._mod_binomial_ratios(Sm)
     MP._mod_multiset_block_sum(Sm, up, down, 0, 8)                      # 3^8 terms
     @test (@allocated MP._mod_multiset_block_sum(Sm, up, down, 0, 8)) <= 16 * 1024
+    # permanent_minors kernels: no allocation at all (scratch vectors are passed in).
+    for (A, ring) in ((rand(0:1, 12, 12), MP._PlainRing()), (Int128.(rand(-3:3, 12, 12)), MP._PlainRing()),
+                      (Int64.(rand(0:9, 12, 12)), MP._ModRing(2147483629)))
+        acc = zero(A); v = zeros(eltype(A), 12); P = similar(v)
+        MP._ryser_minors_block!(acc, A, ring, 0, 1 << 12, v, P)
+        @test (@allocated MP._ryser_minors_block!(acc, A, ring, 0, 1 << 12, v, P)) == 0
+    end
+    for A in (randn(12, 12), randn(ComplexF64, 12, 12))
+        acc = zero(A); v = zeros(eltype(A), 12); P = similar(v)
+        MP._glynn_minors_block!(acc, A, 0, 1 << 11, v, P)
+        @test (@allocated MP._glynn_minors_block!(acc, A, 0, 1 << 11, v, P)) == 0
+    end
 end
 
 @testset "permanent_estimate" begin
@@ -1606,6 +1738,14 @@ end
         @test_opt target_modules = (MatrixPermanents,) logpermanent(A)
         @test_call logpermanent(A)
         @inferred logpermanent(A)
+    end
+    for A in (randn(6, 6), randn(ComplexF64, 6, 6), rand(0:1, 6, 6), [1//2 1//3; 1//5 1//7],
+              Complex.(rand(-2:2, 4, 4), 1), big.(rand(-9:9, 5, 5)), rand(-big(2)^90:big(2)^90, 4, 4),
+              rand(Int8, 3, 3), big.(randn(4, 4)), [1 0 0; 0 0 0; 0 0 1],
+              [i == j ? 1.0 : (i < j && isodd(i + j) ? 2.0 : 0.0) for i in 1:12, j in 1:12])
+        @test_opt target_modules = (MatrixPermanents,) permanent_minors(A)
+        @test_call permanent_minors(A)
+        @inferred permanent_minors(A)
     end
 end
 

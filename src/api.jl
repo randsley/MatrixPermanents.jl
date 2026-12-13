@@ -158,9 +158,10 @@ primes below ``2^{31}``).
 * **Floating point** (`Float16/32/64`, `BigFloat` and complex versions). The result type
   is the input type. `Float16`/`Float32` are accumulated in `Float64`. Ryser and Glynn
   are alternating sums whose rounding error scales with the sum of the absolute values
-  of their terms. This is small for random signed matrices, but it can exceed the
-  permanent of a large nonnegative matrix with repeated columns, the case `:auto`
-  sends to `:multiset_dp`. Columns of very different scales cause the same kind of
+  of their terms. This is small for random signed matrices without repeats, but it can
+  exceed the permanent of a large matrix with repeated columns (`ones(n, n)`, real or
+  complex), the case `:auto` sends to `:multiset_dp`, whose error is relative to
+  ``\\operatorname{per}(|A|)``. Columns of very different scales cause the same kind of
   cancellation; square matrices are therefore first scaled by powers of two (exactly)
   so that their rows, then their columns, have their largest entry in [1, 2).
 * **Other `Number` types** use only `+`, `-`, `*`, `zero` and `one` (Ryser, naive), so

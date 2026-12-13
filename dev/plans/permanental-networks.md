@@ -151,10 +151,13 @@ a 3000 × 3000 tridiagonal band) is recomputed in `BigFloat`: correct, but slow 
 there). Exact types go through `_permanent(A, method, threads, R)` with the wide result
 type. `logabs` is `Float64` for every input except `BigFloat`.
 
-Found while testing, not fixed: `permanent(ones(ComplexF64, n, n))` is wrong from about
-n = 100 (220 % at n = 100, NaN at n = 160). `:auto` sends it to the alternating
-multiset series, which cancels catastrophically; `:multiset_dp` (no cancellation) is
-used for non-negative real floats only. `logpermanent` inherits this.
+Found while testing, fixed after 2b: `permanent(ones(ComplexF64, n, n))` was wrong from
+about n = 100 (220 % at n = 100, NaN at n = 160). `:auto` sent it to the alternating
+multiset series, which cancels catastrophically; `:multiset_dp` (no cancellation) was
+used for non-negative real floats only. `_select_field` now uses `:multiset_dp` for
+every floating-point matrix (real or complex) with repeats whose states fit: its error
+is relative to per(|A|), and it was 100–10000× more accurate than the series on signed
+and complex matrices too.
 
 ### 2b. `permanent_minors`
 
@@ -189,6 +192,29 @@ matrix, from which all single-vertex and single-edge deletion scores follow.
 random integer, rational, `Float64` and `ComplexF64` matrices up to n = 10; the
 identity `Σⱼ a_ij D[i, j] = per(A)` holds for every row in exact types; thread
 counts give identical results.
+
+**Status: done (2026-12-13).** `src/minors.jl`, `permanent_minors(A; threads = true)`
+and `permanent_minors(T, A)`. Differences from the specification:
+
+- Floating point (and other `exact_halving` types) differentiates Glynn's formula,
+  not Ryser's: half the terms and the accuracy of `:glynn`. The equilibration exponent
+  of minor (i, j) is the permanent's less row i's and column j's. Exact types use
+  Ryser's, as specified; the bound on every minor is the product of all but the
+  smallest row (column) absolute sum.
+- Cross-block minors are not computed "directly": with the blocks in triangular order,
+  A = [B X; 0 C] gives D = [D_B·per(C), 0; D_C·Xᵀ·D_B, per(B)·D_C], so all minors
+  follow from the blocks' minors and permanents in O(n³) (a 500-block bidiagonal
+  matrix takes 9 ms). This runs in the same ring as the kernel (wrapping words, or each
+  prime), so the exact tiers apply to the assembly too.
+- A matrix with no perfect matching is not all zero: with one row missed by a maximum
+  matching, D[i, j] can be nonzero when some maximum matching misses both row i and
+  column j (alternating-path reach, via `_hall_witness`); those minors are computed by
+  `_permanent` one by one. With two or more missed, all minors are zero.
+- Blocks larger than `MAX_GRAY_BITS` (62) are refused with an `ArgumentError`.
+
+Also fixed: the 2a `logpermanent` section of `docs/src/algorithms.md` had been inserted
+inside "Structured matrices", orphaning the `:multiset`, `:frontier` and `:treewidth`
+subsections; it and the new minors section now follow "Floating point".
 
 ## Phase 3 — Scaling, bounds and the Bethe permanent (non-negative real matrices)
 

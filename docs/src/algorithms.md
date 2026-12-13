@@ -236,28 +236,6 @@ A directed acyclic network gives ``n`` blocks of size 1 and
 used only under `:auto`; explicit methods see the whole matrix. Rectangular matrices
 use the connected components above.
 
-## Logarithmic scale: `logpermanent`
-
-`logpermanent(A)` returns ``\log|\operatorname{per}(A)|`` and the sign (or, for
-complex matrices, the phase), for permanents beyond the range of the element type:
-``\operatorname{per}(J_n) = n!`` overflows `Float64` from ``n = 171``.
-
-For exact element types the permanent is computed exactly (in `BigInt` arithmetic
-where needed) and its logarithm taken once. For floating point the matrix is first
-split into blocks as by `permanent`, and the logarithms of the blocks are added. Each
-block is computed as ``S \cdot 2^e``: after the equilibration described under
-Floating point below, every row is scaled by a power of two so that its sum of
-absolute values lies in ``[2^{h-1}, 2^h)`` with ``h \approx 600/m``. Every term of
-Ryser's and Glynn's formulas, and every partial sum of the methods that add products
-(a sum over some rows of products of entries), is then at most about ``2^{600}`` times
-the number of terms, so nothing overflows, whatever the permanent. Scaling a row by a
-power of two scales every term exactly, so the digits are those `permanent` computes;
-only the exponent moves into ``e``. A permanent far below this row-sum bound, more than
-about 1670 bits, would underflow; that block is recomputed in `BigFloat`, whose exponent
-range is practically unbounded (a 3000 × 3000 tridiagonal matrix of ones, whose
-permanent is a Fibonacci number about ``2^{2082}`` against a bound of ``3^{3000}``,
-takes this path).
-
 ### Repeated columns or rows: `:multiset`
 
 Group the ``n`` columns into ``K`` classes of identical columns
@@ -531,9 +509,14 @@ Glynn multiset series against a 256-bit reference is:
 | Glynn multiset series | 1e-13 | 1e-10 | 8e-6 | 2e-2 | 5e1 | 4e20 |
 | `:multiset_dp` | 7e-15 | 2e-15 | 1e-14 | 9e-15 | 1e-14 | 2e-13 |
 
-`:auto` therefore uses the cancellation-free `:multiset_dp` for nonnegative real
-floating-point matrices with repeated columns or rows (when its states fit). Nonnegative
-matrices without repetitions stay on dense Glynn.
+`:auto` therefore uses the cancellation-free `:multiset_dp` for floating-point matrices
+with repeated columns or rows, real or complex, when its states fit. Its rounding error
+is relative to ``\operatorname{per}(|A|)``, which equals ``|\operatorname{per}(A)|`` for
+nonnegative matrices; for signed and complex ones it was still 100 to 10000 times
+smaller than that of the multiset series in every case measured (random matrices with
+3 to 6 column classes, ``n`` up to 30), and the series fails outright on the complex
+all-ones matrix (220 % off at ``n = 100``, `NaN` at ``n = 160``). Matrices without
+repetitions stay on dense Glynn.
 
 **Columns of different scales.** The largest terms of Ryser's and Glynn's sums are
 dominated by the largest columns, so a matrix whose columns differ in scale loses digits
@@ -556,6 +539,65 @@ the rounding: a column factor would weight the assignments that use that column.
 large rectangular matrices with columns of very different scales, compare against
 `BigFloat` (e.g. `permanent(big.(A))` under a larger `setprecision`), or use exact
 rationals.
+
+## Logarithmic scale: `logpermanent`
+
+`logpermanent(A)` returns ``\log|\operatorname{per}(A)|`` and the sign (or, for
+complex matrices, the phase), for permanents beyond the range of the element type:
+``\operatorname{per}(J_n) = n!`` overflows `Float64` from ``n = 171``.
+
+For exact element types the permanent is computed exactly (in `BigInt` arithmetic
+where needed) and its logarithm taken once. For floating point the matrix is first
+split into blocks as by `permanent`, and the logarithms of the blocks are added. Each
+block is computed as ``S \cdot 2^e``: after the equilibration described under
+Floating point above, every row is scaled by a power of two so that its sum of
+absolute values lies in ``[2^{h-1}, 2^h)`` with ``h \approx 600/m``. Every term of
+Ryser's and Glynn's formulas, and every partial sum of the methods that add products
+(a sum over some rows of products of entries), is then at most about ``2^{600}`` times
+the number of terms, so nothing overflows, whatever the permanent. Scaling a row by a
+power of two scales every term exactly, so the digits are those `permanent` computes;
+only the exponent moves into ``e``. A permanent far below this row-sum bound, more than
+about 1670 bits, would underflow; that block is recomputed in `BigFloat`, whose exponent
+range is practically unbounded (a 3000 × 3000 tridiagonal matrix of ones, whose
+permanent is a Fibonacci number about ``2^{2082}`` against a bound of ``3^{3000}``,
+takes this path).
+
+## All minors: `permanent_minors`
+
+`permanent_minors(A)` returns the matrix ``D`` of permanental minors,
+``D_{ij} = \operatorname{per}(A \setminus \{\text{row } i, \text{column } j\})``. The
+permanent is linear in each entry, so ``D_{ij} = \partial \operatorname{per}(A) /
+\partial a_{ij}``, and differentiating Ryser's formula gives
+
+```math
+D_{ij} = (-1)^n \sum_{S \ni j} (-1)^{|S|} \prod_{k \ne i} \sum_{l \in S} a_{kl},
+```
+
+and Glynn's likewise, with the factor ``\delta_j`` in each term. For each subset the
+``n`` products ``\prod_{k\ne i}`` come from prefix and suffix products, without
+division (so zero row sums and every ring are fine), and each is added to the columns
+``j`` concerned: ``O(n^2 2^n)`` in all, about ``n`` times the cost of one permanent.
+Floating point uses Glynn's form on the power-of-two equilibrated matrix (for a minor,
+the scale factor is that of the permanent less row ``i``'s and column ``j``'s); exact
+types use Ryser's, in wrapping `Int64` or `Int128` when a bound on every minor (the
+product of all but the smallest row sum of ``|A|``, and the same for columns) allows,
+otherwise modulo word primes followed by Chinese remaindering. The subsets are summed
+in blocks of fixed boundaries, so the result does not depend on the number of threads.
+
+A matrix with zero entries is split into its fine Dulmage–Mendelsohn blocks, ordered so
+that the matrix is block upper triangular, ``A = \begin{pmatrix} B & X \\ 0 & C
+\end{pmatrix}``. A minor that removes row ``i`` and column ``j`` of ``B`` is
+``D^B_{ij} \operatorname{per}(C)``, one inside ``C`` is
+``\operatorname{per}(B)\, D^C_{ij}``, one with ``i`` in ``B`` and ``j`` in ``C`` is zero
+(the rows of ``C`` have only the columns of ``C`` but one left), and one with ``i`` in
+``C`` and ``j`` in ``B`` is ``(D^C X^{\mathsf T} D^B)_{ij}``: the column ``l`` of ``C``
+left over by ``C``'s rows is matched to a row ``k`` of ``B`` through ``x_{kl}``.
+Prepending one block at a time, the exponential work is done on the blocks only, and
+assembling them costs ``O(n^3)``. If a maximum matching misses one row, a minor can be
+nonzero only when some maximum matching misses both its row and its column (these
+are the rows and columns reached by alternating paths from the unmatched ones); those
+are computed by `permanent` one by one. If it misses two or more rows, every minor is
+zero.
 
 ## Threads and determinism
 
@@ -592,7 +634,7 @@ cost so far, no tree is planned, and if `:treewidth` wins, its plan is handed to
 run. Matrices with more than half their entries nonzero are skipped, as for `:frontier`.
 The tree constants were measured on a Windows x86-64 machine and scaled by the
 frontier DP's measured costs there, so that both use the M1 units.
-For nonnegative real floating point with repeated columns or rows, `:multiset_dp`
+For floating point (real or complex) with repeated columns or rows, `:multiset_dp`
 (`MULTISET_DP_COST` per state and class) replaces `:multiset` for accuracy whenever
 it has at most `MULTISET_DP_AUTO_STATES` states.
 Before any of this, `:auto` splits the matrix into blocks, if it has a zero entry
