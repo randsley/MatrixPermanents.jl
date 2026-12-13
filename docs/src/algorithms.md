@@ -790,10 +790,12 @@ Inclusion–exclusion over ``Z`` leaves exactly the families of closed alternati
 (and, with loops, open walks between two loops) that use every pair once, which are
 the perfect matchings. The loop term is the weight of the open walks
 ``x \to X(x) \to y_1 \to X(y_1) \to \dots``, a step ``X(y) \to y'`` weighing
-``(XA_Z)_{y y'}``. As extracted from the preprint, eq. (3.26) prints it as
-``v(XB)^{k-1}v^{\mathsf T}``, which gives ``\operatorname{lhaf}`` of
-``\operatorname{diag}(2, 1)`` as 2.5 instead of 2. The form above agrees with
-brute-force enumeration in the tests.
+``(XA_Z)_{y y'}``. Eq. (3.26) as printed in arXiv:1805.12498v3 has
+``v(XB)^{k-1}v^{\mathsf T}`` instead, which gives ``\operatorname{lhaf}`` of
+``\operatorname{diag}(2, 1)`` as 2.5 instead of 2. The two agree on the all-ones
+matrices of the paper's benchmarks, so those cannot show the difference. The form
+above agrees with brute-force enumeration in the tests and with the loop term of
+Bulmer et al. (2021, eq. B3) and The Walrus.
 
 The paper takes the traces from a Schur decomposition, in ``O(n^3)`` per subset. That
 step is not exact, and it would need LAPACK, so here they come from powers of ``B`` up

@@ -425,10 +425,12 @@ tests still pass through the compatibility properties.
 > below 0.33) run per fine block on the Sinkhorn-scaled block. `:auto` uses it for
 > non-negative blocks that are neither exact nor dominant. Every estimate carries the
 > certified bracket and is checked against it (`status`). Not done (optional): the
-> Bethe-BP proposals of Chen & Liu and the Narang–Perkins correction. Hafnians use the
-> Björklund–Gupt–Quesada power-trace formula with traces from matrix powers. The loop
-> term as extracted from eq. (3.26) is wrong for diag(2, 1); the implemented form is
-> derived from the paper's walk definition and checked by brute force.
+> Bethe-BP proposals of Chen & Liu and the Narang–Perkins correction, planned in
+> "Phase 5 follow-ups" below. Hafnians use the Björklund–Gupt–Quesada power-trace
+> formula with traces from matrix powers. The loop term of eq. (3.26) as printed in
+> arXiv v3 is wrong (diag(2, 1) gives 2.5, not 2). The implemented term is derived
+> from the paper's walk definition, checked by brute force, and agrees with The Walrus
+> and Bulmer et al. (2021): see dev/notes/bgq-loop-hafnian.md.
 
 - `permanent_estimate(A; method = :sis)` for non-negative real matrices: Rasmussen's
   estimator with two-sided minimum-degree vertex ordering, proposals from Sinkhorn
@@ -448,6 +450,142 @@ tests still pass through the compatibility properties.
 - `hafnian(A)` and `loop_hafnian(A)` for symmetric matrices, exact, for the
   undirected matching partition function. They belong here: they are numerical
   kernels, and PermanentalNetworks.jl (Phase 2) calls `MatrixPermanents.loop_hafnian`.
+
+## Phase 5 follow-ups — the two optional items (do not start unless asked)
+
+Both are from preprints read on 2026-12-14. Neither changes a default until its
+acceptance test is met. Order: 5e first (small, deterministic, and it can only tighten
+a certified bound), then 5d.
+
+### 5d. Belief-propagation proposals for SIS (Chen & Liu)
+
+Z. Chen and G. Liu, *Unbiased permanent estimation via wavefront belief
+propagation*, arXiv:2612.17129v1 (10 Dec 2026; preprint). The paper declares AI help
+with implementation, drafting and debugging. Statements below were read in the paper
+text. Their benchmarks report 3.9× lower cost than Elbek et al. (our `:sis`) on 25
+SuiteSparse cores and 11× on 32 held-out matrices.
+
+**Method.** Replace the Sinkhorn-and-Local-repair proposal of `:sis` by fractional
+cavity BP, carried along each trajectory and repaired locally.
+
+- Messages `(a_e, b_e)` per edge on the Sinkhorn-balanced block B. Fixed point,
+  eq. (4): `a_ij = f_ij / Σ_{k≠j} B_ik b_ik f_ik` and
+  `b_ij = f_ij / Σ_{ℓ≠i} B_ℓj a_ℓj f_ℓj`, where `t_e = 1 + B_e a_e b_e` and
+  `f_e = t_e^{−(1−γ_e)/2}`. The beliefs are `β_e = B_e a_e b_e / t_e`. Theorem 3.2:
+  positive fixed points are exactly the interior minimisers of the Bregman-centred
+  fractional Bethe free energy, eq. (2), which is convex.
+- Edge weights γ_e, eq. (5), from a four-cycle score. `G4(e)` is the return
+  probability of a 4-step non-backtracking walk starting along e. Its kernel is
+  `P_(i→j),(j→k) = B_kj / Σ_{ℓ≠i} B_ℓj`, and the column analogue. It is computed once
+  at the root from 2-hop wedges. With `h_e = min(1, √G4(e))`: γ_e = 1/2 if
+  h_e ≥ 0.75, 3/4 if 0.25 ≤ h_e < 0.75, and 1 otherwise.
+- Root: iterate (4) with log-domain damping 1/2 to residual 1e-5. The sweep cap is
+  in Appendix B.1 (read it before implementing; 800 sweeps in their Table 8).
+- Each step:
+  - Pivot: the lowest-index vertex of minimum degree, as now.
+  - Proposal, eq. (1): `q = (1−ε) p̂ + ε B_e / Σ B_e'`, with ε = 0.005. Here p̂ is
+    normalised from the cavity scores `B_e b_e f_e` at a row pivot (`B_e a_e f_e` at
+    a column pivot).
+  - The ε-mixture makes the estimator unbiased whether or not BP converges
+    (Proposition 3.1). Keep it unconditionally.
+- Repair, Algorithm 2 (Appendix B):
+  - Delete the chosen pair.
+  - Run DM when `d ≥ 2` and `q(u) < 0.33`. This is our existing trigger and
+    `_sis_filter!`.
+  - Relax the boundary vertices from a FIFO queue, with a stamp for duplicates.
+    Push a neighbour when its message moves by more than τ = 0.05 relative.
+  - Stop after `B_t = max(32, 4|E_t|)` relaxed edges.
+  - Clip messages to `[e^−35, e^35]`. For γ_e < 1, the update is
+    `√(a_old f_e / D_e)`.
+- Optional parts of their method, not needed for unbiasedness:
+  - an exact subset-DP tail for the last K = 12 vertices, which needs an exact
+    sampler: `2^K K` work per trajectory;
+  - degree-1 and degree-2 contractions at the root.
+  Start without them, with K = 0.
+
+**Interface.** `permanent_estimate(A; method = :sis, proposal = :sinkhorn)`, with
+`proposal = :bp` for this method. `:auto` keeps `:sinkhorn` unless the acceptance
+test below says otherwise. `nsamples`, `seed`, `marginals`, the blocks and the
+thread-count invariance work exactly as for `:sis`. Each trajectory starts from a
+copy of the root messages: O(nnz) memory per task, not per trajectory.
+
+**Tests.**
+- The paper's weighted C6 example, Fig. 2a: matching products U = 2 and V = 10.
+  The exact first-step probability is 0.83; they report 0.90 for γ = 3/4 and 0.43
+  for 2-hop scaling. Pin our first-step proposal against these.
+- Unbiasedness and coverage on the `:sis` families.
+- Thread invariance; an allocation test for the repair loop; JET.
+- The fixed point (4) agrees with `bethe_permanent`'s beliefs when every γ_e = 1.
+
+**Acceptance.** Measure ESS per second against `:sinkhorn` on:
+- weighted banded matrices (n = 100 to 300, including the slow connected banded
+  n = 300 case from Phase 5);
+- weighted cycles;
+- 3-regular graphs;
+- a 16 × 16 weighted grid. The paper reports a failure there: heavy tails that a
+  uniform γ = 3/4 avoids.
+
+Make `:bp` the `:auto` choice only for the families where it wins, and document the
+grid failure.
+
+### 5e. Narang–Perkins correction to the Bethe lower bound
+
+I. Narang and W. Perkins, *Structural corrections to the Bethe approximation of the
+permanent*, arXiv:2608.31061v1 (31 Aug 2026; preprint). The paper declares AI help
+with checking proofs and with one lemma. An independent result is N. Anari, *Beyond
+the Bethe approximation of the permanent*, arXiv:2608.28031: read it first.
+
+**What it gives here: a better certified lower bound.** Their Algorithm 2 is as
+follows. Take a vertex-disjoint family C of 2 × 2 blocks
+`Q = ({ℓ₁, ℓ₂}, {r₁, r₂})` whose four entries are all positive. For each block:
+- the orientation weights are `U = A_ℓ₁r₁ A_ℓ₂r₂` and `V = A_ℓ₁r₂ A_ℓ₂r₁`;
+- the correction factor is `s = 1 + min(U, V)/max(U, V)`;
+- delete one edge of the lighter orientation, the one with the smaller Bethe
+  belief;
+- divide the entries from ℓ₁ and ℓ₂ to columns outside `{r₁, r₂}` by s.
+
+Call the result H. Then `(Π s_Q) per(H) ≤ per(A)`, by eq. (3.2) and the flip-orbit
+argument, and `Bethe(H) ≤ per(H)`. So
+
+```
+log per(A) ≥ Σ log s_Q + loglower(H)
+```
+
+for **any** such family: the proof of (3.2) does not use admissibility. The bound
+is therefore certified whatever λ and τ are. It is exact for disjoint unions of 4-cycles,
+where the plain Bethe ratio is 2 per block.
+
+**What it does not give.** Theorems 1.6–1.7 give a `(√2 − ε)ⁿ` approximation, but
+ε, λ and τ are absolute constants the paper does not compute. Do not tighten the
+Bethe upper bound with it.
+
+**Implementation.**
+1. Run `_bethe` on A to get the beliefs P*.
+2. Candidate blocks: for each row, take its two columns of largest belief. Two rows
+   whose top-2 column pairs are the same form a candidate. This gives O(n)
+   candidates, against the paper's O(n⁴) search.
+3. Score each candidate by `g = log s` and by its leakage (Definition 1.5: the
+   belief mass leaving the block's two rows and two columns). For λ in
+   (0.05, 0.1, 0.25, 0.5), keep the candidates with leakage at most λ. Choose
+   greedily by g, vertex-disjoint, as in eq. (1.8).
+4. For each λ: build H, run `_bethe` on H, and form the bound above. Keep the best
+   over λ and the plain Bethe bound. Every candidate bound is valid, so taking the
+   maximum is valid.
+5. Use it in `permanent_bounds` (lower bound, under `bethe = true`) and add it to
+   `BethePermanent` as a separate field. `logvalue` stays the plain Bethe value. It
+   also tightens the certified bracket that `:sis`, `:walk` and `:auto` estimates
+   are checked against.
+
+**Tests.**
+- A disjoint union of weighted 4-cycles: the bound equals the exact value.
+- Their Fig. 1 gadget chain (weighted 2 × 2 gadgets on a long cycle): a large gain
+  over plain Bethe.
+- Random families from the Phase 3 acceptance set: the lower bound never exceeds
+  the exact value and is never below the old bound.
+- Thread invariance: everything stays sequential.
+
+**Acceptance.** The bound is certified on every test. It improves the lower bound
+on 4-cycle-rich matrices, and costs at most about 5 Bethe solves.
 
 ## Phase 6 — Later (do not start unless asked)
 

@@ -10,9 +10,10 @@
 # counts the open alternating walks of §3.1: a loop at x, then k pair edges alternating
 # with k - 1 edges of A, x → X(x) → y₁ → X(y₁) → … → X(y_{k-1}), then a loop there; a
 # step X(y) → y' weighs (X A_Z)_{y,y'}, so the walks weigh v B^(k-1) X vᵀ, each counted
-# in both directions. As extracted from the paper, eq. (3.26) reads v (XB)^(k-1) vᵀ,
-# which gives lhaf([2 0; 0 1]) = 2.5 instead of 2; the form used here agrees with
-# brute-force enumeration (test suite).
+# in both directions. Eq. (3.26) as printed in arXiv v3 has v (XB)^(k-1) vᵀ, which
+# gives lhaf([2 0; 0 1]) = 2.5 instead of 2. The form used here agrees with brute-force
+# enumeration (test suite), The Walrus and Bulmer et al. (arXiv:2108.01622, eq. B3);
+# see dev/notes/bgq-loop-hafnian.md.
 # The paper computes the traces from a Schur decomposition, which is not exact; here they
 # come from matrix powers (O(N m³) for |Z| = m/2), so the cost is O(n⁴ 2^(n/2)).
 #
