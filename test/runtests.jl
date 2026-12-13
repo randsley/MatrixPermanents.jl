@@ -456,6 +456,138 @@ end
         R = [1 1 0 0 0; 0 0 1 1 0]
         @test permanent(R) == 4
     end
+    @testset "fine Dulmage–Mendelsohn decomposition" begin
+        rngd = Xoshiro(1958)
+        # On some perfect matching of the nonzeros: per of the pattern without row i
+        # and column j is positive (brute force).
+        striu(k) = [i < j ? 1 : 0 for i in 1:k, j in 1:k]
+        on_matching(P, i, j) = ref_perm(big.(P[setdiff(axes(P, 1), i), setdiff(axes(P, 2), j)])) > 0
+        # Planted block-triangular structure under random row and column permutations:
+        # dense diagonal blocks (fully indecomposable), sparse entries above them.
+        for trial in 1:40
+            sizes = rand(rngd, 1:4, rand(rngd, 2:5))
+            n = sum(sizes)
+            A = zeros(Int, n, n)
+            stops = cumsum(sizes)
+            starts = stops .- sizes .+ 1
+            for (a, b) in zip(starts, stops)
+                A[a:b, a:b] = rand(rngd, [-3:-1; 1:3], b - a + 1, b - a + 1)
+                A[a:b, (b + 1):n] = [rand(rngd) < 0.3 ? rand(rngd, 1:5) : 0 for _ in a:b, _ in (b + 1):n]
+            end
+            q = randperm(rngd, n); r = randperm(rngd, n)
+            B = A[q, r]
+            dm = MP._fine_decomposition(B)
+            @test dm.matched
+            @test sort([length(rows) for (rows, _) in dm.blocks]) == sort(sizes)
+            @test dm.removed == count(!iszero, A) - sum(abs2, sizes)
+            expected = prod(permanent(BigInt, A[a:b, a:b]) for (a, b) in zip(starts, stops))
+            @test permanent(BigInt, B) == expected
+            @test permanent(BigInt, B; method = :ryser) == expected
+            @test permanent(Float64.(B)) ≈ expected rtol = 1e-12
+            n <= 8 && @test ref_perm(big.(B)) == expected
+            p = MP.plan(B)
+            @test p.method === :blocks && p.decomposition.block_sizes == [length(rows) for (rows, _) in dm.blocks]
+            @test p.decomposition.removed == dm.removed
+            # Removed entries are exactly those on no perfect matching (n ≤ 8).
+            if n <= 8
+                inblock = falses(n, n)
+                for (rows, cols) in dm.blocks
+                    inblock[rows, cols] .= true
+                end
+                P = Int.(.!iszero.(B))
+                for i in 1:n, j in 1:n
+                    iszero(B[i, j]) && continue
+                    @test inblock[i, j] == on_matching(P, i, j)
+                end
+            end
+        end
+        # Random sparse patterns, n ≤ 8: zero detection, removal and value against brute force.
+        for trial in 1:150
+            n = rand(rngd, 2:8)
+            B = [rand(rngd) < 0.35 ? rand(rngd, -4:4) : 0 for _ in 1:n, _ in 1:n]
+            P = Int.(.!iszero.(B))
+            haspm = ref_perm(big.(P)) > 0
+            dm = MP._fine_decomposition(B)
+            @test dm.matched == haspm
+            @test (MP._perfect_matching(B) !== nothing) == haspm
+            if haspm
+                M = MP._perfect_matching(B)
+                @test isperm(M) && all(i -> !iszero(B[i, M[i]]), 1:n)
+                @test dm.removed == count(ij -> !iszero(B[ij]) && !on_matching(P, ij[1], ij[2]),
+                                          CartesianIndices(B))
+            else
+                # The Hall witness: rows whose nonzeros lie in one column fewer.
+                hr, hc = dm.hall_rows, dm.hall_cols
+                @test length(hc) == length(hr) - 1
+                @test all(iszero, B[hr, setdiff(1:n, hc)])
+            end
+            @test permanent(B) == ref_perm(big.(B))
+            @test permanent(B // 3) == ref_perm(big.(B) .// 3)
+            @test permanent(Float64.(B)) ≈ ref_perm(big.(B)) atol = 1e-9
+        end
+        # A directed acyclic graph: per(I + λA) = 1 for every λ, n blocks of size 1.
+        n = 40
+        Adag = [i < j && rand(rngd) < 0.3 ? rand(rngd, 1:9) : 0 for i in 1:n, j in 1:n]
+        q = randperm(rngd, n)
+        Adag = Adag[q, q]                                   # relabel the vertices
+        Id = [i == j ? 1 : 0 for i in 1:n, j in 1:n]
+        for λ in (1, 3, -7)
+            @test permanent(Id + λ * Adag) === 1
+            @test permanent(BigInt, Id + λ * Adag) == 1
+            @test permanent((Id + λ * Adag) // 2) === 1 // 2^n
+        end
+        for λ in (0.5, 3.0, -2.0, 1e10, 1e300)
+            @test permanent(Id + λ * Adag) === 1.0
+            @test permanent(complex.(Id + λ * Adag)) === 1.0 + 0.0im
+        end
+        for k in 2:8                                        # small floats too
+            @test permanent(Id[1:k, 1:k] + 3.7 * striu(k)) === 1.0
+        end
+        p = MP.plan(Id + 2.0 * Adag)
+        @test p.method === :blocks && p.decomposition.block_sizes == ones(Int, n)
+        @test p.decomposition.perfect_matching && p.decomposition.removed == count(!iszero, Adag)
+        @test occursin("40 blocks of sizes 1 (×40)", sprint(show, MIME"text/plain"(), p))
+        # A long path: deep enough to overflow a recursive search.
+        n = 3000
+        path = zeros(Bool, n, n)
+        for i in 1:n
+            path[i, i] = true
+            i < n && (path[i, i + 1] = true)
+        end
+        @test permanent(path) === 1
+        @test permanent(path') === 1
+        # Hall's condition violated with no zero row or column: rows 1:4 meet only
+        # columns 1:3. The permanent is zero without any kernel, and plan says why.
+        H = rand(rngd, 1:5, 10, 10)
+        H[1:4, 4:10] .= 0
+        @test MP._perfect_matching(H) === nothing
+        @test permanent(H) === 0
+        @test permanent(Float64.(H)) === 0.0
+        @test permanent(BigInt, H) == 0
+        p = MP.plan(H)
+        @test p.method === :none && p.decomposition.perfect_matching == false
+        @test occursin("rows 1, 2, 3, 4 have their nonzeros in only 3 columns 1, 2, 3", p.note)
+        @test occursin("no perfect matching", sprint(show, MIME"text/plain"(), p))
+        @test occursin("row 2 is zero", MP.plan([1 1; 0 0]).note)
+        # Large factors with a zero elsewhere: no overflow, and no kernel at 30 × 30.
+        Z = ones(Int, 30, 30); Z[1:5, 5:30] .= 0
+        @test permanent(Z) === 0
+        # Semirings: only the pattern (`iszero`) is used.
+        maxplus(A) = [iszero(a) ? zero(MaxPlus) : MaxPlus(Float64(a)) for a in A]
+        Ab = zeros(Int, 8, 8)
+        Ab[1:3, 1:3] = rand(rngd, 1:9, 3, 3); Ab[4:8, 4:8] = rand(rngd, 1:9, 5, 5)
+        Ab[1:3, 4:8] = rand(rngd, 0:9, 3, 5)
+        q = randperm(rngd, 8)
+        Mp = maxplus(Ab[q, reverse(q)])
+        @test permanent(Mp) == permanent(Mp; method = :naive)
+        @test [length(r) for (r, _) in MP._fine_decomposition(Mp).blocks] |> sort == [3, 5]
+        D = maxplus(Id[1:12, 1:12] + striu(12))
+        @test permanent(D) == MaxPlus(12.0)
+        @test MP.plan(D).method === :blocks
+        # Explicit methods keep their behaviour (no decomposition).
+        @test MP.plan(Id + 2 * Adag; method = :frontier).method === :frontier
+        @test MP.plan(Id + 2 * Adag; method = :frontier).decomposition === nothing
+    end
     @testset "tree decompositions (planning for :treewidth)" begin
         shuffle(A) = A[randperm(rng, size(A, 1)), randperm(rng, size(A, 2))]
         heuristics = (:min_degree, :min_fill)
@@ -1035,8 +1167,10 @@ end
 
 @testset "thread-count invariance" begin
     rng = MersenneTwister(3)
+    # The last: block triangular (fine Dulmage–Mendelsohn blocks of 18 and 17).
+    Dm = randn(MersenneTwister(4), 35, 35); Dm[19:35, 1:18] .= 0
     for A in (rand(rng, 0:1, 20, 20), randn(rng, 20, 20), randn(rng, ComplexF64, 19, 19),
-              rand(rng, -3:3, 12, 18), big.(rand(rng, -9:9, 15, 15)))
+              rand(rng, -3:3, 12, 18), big.(rand(rng, -9:9, 15, 15)), Dm)
         @test permanent(A; threads = true) == permanent(A; threads = false)
         if eltype(A) <: AbstractFloat
             @test permanent(A; threads = true) === permanent(A; threads = false)   # bitwise
@@ -1361,6 +1495,8 @@ end
               Complex.(rand(-2:2, 4, 4), 1), randn(Float32, 3, 5), rand(-big(2)^300:big(2)^300, 5, 5),
               [abs(i - j) <= 1 ? 1.0 : 0.0 for i in 1:30, j in 1:30], ones(Int, 18, 18),
               [i == j || (i <= 3 && j <= 3) ? 1 : 0 for i in 1:8, j in 1:8],
+              [i == j ? 1.0 : (i < j && isodd(i + j) ? 2.0 : 0.0) for i in 1:12, j in 1:12],
+              [1 1 0 0; 1 1 0 0; 1 1 0 0; 1 1 1 1],
               big.(rand(Xoshiro(1), -2^40:2^40, 20, 10))[:, repeat(1:10, inner = 2)])
         @test_opt target_modules = (MatrixPermanents,) permanent(A)
         @test_call permanent(A)

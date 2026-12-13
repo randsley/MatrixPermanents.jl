@@ -71,7 +71,14 @@ Ryser (they use only ring operations):
 * **Block decomposition** (`:auto`). If the bipartite graph of nonzero entries splits
   into connected components, the permanent is the product of the components'
   permanents (zero if a component has more rows than columns). Each component is then
-  computed by `:auto` on its own.
+  computed by `:auto` on its own. Square matrices are split further, into the fully
+  indecomposable blocks of the fine Dulmage–Mendelsohn decomposition: a perfect
+  matching of the nonzeros (Hopcroft–Karp; if there is none the permanent is exactly
+  zero, and no kernel runs), then the strongly connected components of the digraph it
+  induces on the rows. The matrix is block triangular in these blocks, so the
+  permanent is the product of theirs, and entries outside them, which lie on no
+  perfect matching, drop out. For ``I + \\lambda A`` with ``A`` a directed network, this
+  splits the network into its strongly connected parts.
 * **Repeated columns or rows** (`:multiset`). If the columns fall into ``K`` classes of
   identical columns with multiplicities ``\\mu_k``, the subsets in Ryser's formula that
   pick the same number ``s_k`` from each class contribute equally, so
@@ -343,8 +350,11 @@ function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = tr
     # Small dense float matrices: `_glynn_small` reads A without modifying it, so the
     # defensive copy (a large share of the time at these sizes) is skipped. The result
     # is the same as through `_permanent`, which uses the same kernel.
+    # Under `:auto` a matrix with a zero entry first goes through the structural
+    # decomposition in `_permanent` (which uses the same kernel if it does not split).
     if A isa Matrix{<:Union{Float64, ComplexF64}} && (method === :auto || method === :glynn) &&
-       size(A, 1) == size(A, 2) && SMALL_GLYNN_MIN_N <= size(A, 1) <= SMALL_GLYNN_MAX_N
+       size(A, 1) == size(A, 2) && SMALL_GLYNN_MIN_N <= size(A, 1) <= SMALL_GLYNN_MAX_N &&
+       (method === :glynn || !any(iszero, A))
         return _glynn_small_equilibrated(A)
     end
     return _permanent(_dense_wide(A), method, threads)
@@ -458,11 +468,23 @@ _result_type(::Type{T}) where {T <: Number} = T
 function _permanent(A::Matrix{T}, method::Symbol, threads::Bool) where {T <: Number}
     R = _result_type(T)
     isempty(A) && return one(R)
-    # Without a zero entry the bipartite graph of A is complete, hence connected, so
-    # the component search (which allocates) is skipped for dense matrices.
-    if method === :auto && size(A, 1) >= 4 && any(iszero, A)
-        comps = _components(A)
-        length(comps) > 1 && return _permanent_blocks(A, comps, R, threads)
+    # Without a zero entry the bipartite graph of A is complete, hence connected and
+    # fully indecomposable, so the structural search (which allocates) is skipped for
+    # dense matrices.
+    if method === :auto && any(iszero, A)
+        m, n = size(A)
+        if m == n && n >= 2
+            # Square: the fine Dulmage–Mendelsohn decomposition (`dulmage.jl`). No
+            # perfect matching means a zero permanent, with no kernel run.
+            dm = _fine_decomposition(A)
+            dm.matched || return zero(R)
+            length(dm.blocks) > 1 && return _permanent_blocks(A, dm.blocks, R, threads)
+            A isa Matrix{<:Union{Float64, ComplexF64}} &&
+                SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && return _glynn_small_equilibrated(A)
+        elseif m >= 4
+            comps = _components(A)
+            length(comps) > 1 && return _permanent_blocks(A, comps, R, threads)
+        end
     end
     return _dispatch(A, R, method, threads)
 end
@@ -470,7 +492,8 @@ end
 # Block decomposition. Every injective map from rows to columns maps the rows of each
 # connected component of the nonzero pattern into the columns of the same component, so
 # per(A) is the product of the components' permanents, and it is zero if some component
-# has more rows than columns. The factors are computed in a wide type (BigInt for
+# has more rows than columns. The diagonal blocks of the fine Dulmage–Mendelsohn
+# decomposition of a square matrix factorise per(A) in the same way. The factors are computed in a wide type (BigInt for
 # integers), so a large factor of a zero or small product cannot overflow; the product
 # is range-checked once.
 function _permanent_blocks(A::Matrix, comps, ::Type{R}, threads::Bool) where {R}

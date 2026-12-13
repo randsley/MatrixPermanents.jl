@@ -23,6 +23,7 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | use a particular method | `permanent(A; method = :ryser)`, see [`permanent`](@ref) for the list |
 | check an integer result independently | compare with `permanent(A; method = :dft)` |
 | see which method `:auto` picks, and why | `MatrixPermanents.plan(A)` |
+| see how a sparse square matrix factorises, or why its permanent is zero | `MatrixPermanents.plan(A).decomposition` (perfect matching, block sizes, entries on no perfect matching) and `.note` |
 | estimate how long a call will take | `MatrixPermanents.plan(A).cost * 7.5e-11` seconds, roughly |
 | run on one thread (e.g. inside your own `Threads.@threads` loop) | `permanent(A; threads = false)` |
 | run on a GPU | `using CUDA` (or `Metal`), then `permanent(A; backend = CUDABackend())` |

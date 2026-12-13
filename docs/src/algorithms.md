@@ -198,6 +198,44 @@ every component are never used). `:auto` finds the components by union–find. I
 computes each factor separately, in `BigInt` for integer inputs, so a huge factor
 cannot overflow when another factor is zero, and range-checks the product once.
 
+### Fine Dulmage–Mendelsohn decomposition (square matrices)
+
+Connected components miss a common case. For ``I + \lambda A``, with ``A`` the
+adjacency matrix of a directed network, one edge between two strongly connected parts
+of the network keeps the bipartite graph connected, so the whole matrix would be one
+component. Its permanent still factorises.
+
+For a square matrix with a zero entry, `:auto` first looks for a perfect matching
+``M`` of the bipartite graph of nonzeros, by the algorithm of
+[HopcroftKarp1973](@citet) in ``O(\mathrm{nnz}\sqrt{n})``. If there is none,
+every term of the permanent has a zero factor, and the result is zero, exactly and
+without running any kernel; `plan` names a set of rows that violates Hall's condition
+(the rows reached from an unmatched row by alternating paths, whose nonzeros lie in one
+column fewer).
+
+With ``M``, form the digraph on the rows with an arc ``i \to i'`` whenever
+``a_{i,M(i')} \neq 0``, ``i \ne i'``. An entry ``a_{i,M(i')}`` lies on some
+perfect matching if and only if ``i`` and ``i'`` are in the same strongly connected
+component [DulmageMendelsohn1958](@cite): a directed cycle through the arc exchanges
+``M`` for another perfect matching that uses the entry, and an arc between components
+lies on no cycle. Ordered topologically, the components ``R_k`` make the matrix block
+triangular, so
+
+```math
+\operatorname{per}(A) = \prod_k \operatorname{per}\bigl(A[R_k, M(R_k)]\bigr),
+```
+
+and the entries outside the diagonal blocks, which lie on no perfect matching, drop
+out. Each block is fully indecomposable and gets its own method choice, as a connected
+component does. The components come from Tarjan's algorithm [Tarjan1972](@cite), run
+with an explicit stack, so a long chain of components cannot overflow the call stack.
+Both steps use only `iszero`, so they apply to every element type, semirings included.
+
+A directed acyclic network gives ``n`` blocks of size 1 and
+``\operatorname{per}(I + \lambda A) = 1`` for every ``\lambda``. The decomposition is
+used only under `:auto`; explicit methods see the whole matrix. Rectangular matrices
+use the connected components above.
+
 ### Repeated columns or rows: `:multiset`
 
 Group the ``n`` columns into ``K`` classes of identical columns

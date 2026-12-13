@@ -4,6 +4,26 @@
 
 ### New
 
+* **Fine Dulmage–Mendelsohn decomposition under `:auto`.** A square matrix with a
+  zero entry is now split into the fully indecomposable diagonal blocks of its fine
+  Dulmage–Mendelsohn decomposition (a Hopcroft–Karp perfect matching of the nonzeros,
+  then the strongly connected components, by an iterative Tarjan, of the digraph it
+  induces on the rows), not only into connected components. The permanent is the
+  product of the blocks' permanents, each block with its own method choice, and entries
+  that lie on no perfect matching drop out. For ``I + λA`` with `A` a directed network
+  the cost becomes that of its largest strongly connected part (a directed acyclic
+  network gives ``n`` blocks of size 1 and exactly 1). A matrix whose nonzeros contain
+  no perfect matching gives exactly zero without running any kernel, also when no row
+  or column is zero. Only the pattern (`iszero`) is used, so this works for every
+  element type, semirings included. Explicit methods and rectangular matrices are
+  unchanged.
+* **`MatrixPermanents.plan`** reports this in a new `decomposition` field (whether a
+  perfect matching exists, the block sizes, the number of entries on no perfect
+  matching), and, for a zero permanent, names rows that violate Hall's condition.
+  The plans of the blocks of a decomposition now describe what is run for them (the
+  general kernels; previously small floating-point blocks were reported as using the
+  small-matrix Glynn kernel, which they did not).
+
 * **`permanent_estimate(A)`**: a randomised estimate of the permanent (Gurvits'
   estimator, Glynn's formula sampled) for square matrices too large for `permanent`.
   It returns the estimate, the sample standard error, and a half-width that holds with
@@ -12,6 +32,15 @@
   depend only on the matrix, `nsamples` and `seed`: the same on any number of threads
   and any Julia version (built-in xoshiro256++ generator, so the package still has no
   dependencies).
+
+### Changed results
+
+* Exact element types (integers, rationals, Gaussian integers, other rings): results
+  are identical. Floating-point square matrices with zero entries that now split into
+  more blocks, or that have no perfect matching, are computed as a product of smaller
+  permanents (or as an exact zero), so their values may differ from v0.2.0 within
+  rounding. Small (n ≤ 8) `Float64`/`ComplexF64` matrices that contain zeros but do not
+  split keep the single-allocation Glynn kernel and their exact previous values.
 
 ### Documentation
 

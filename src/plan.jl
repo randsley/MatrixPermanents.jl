@@ -32,7 +32,15 @@ What [`MatrixPermanents.plan`](@ref) found for a matrix. Fields:
   decomposition `:treewidth` would use (an upper bound on the treewidth of the
   bipartite graph of nonzeros). Each is `nothing` where not computed or beyond the
   methods' 64-column and 64-vertex limits.
-* `blocks`: for `method === :blocks`, the plans of the connected components.
+* `decomposition`: for a square matrix with a zero entry under `method = :auto`, the
+  fine Dulmage–Mendelsohn decomposition `permanent` uses:
+  `perfect_matching` (whether the nonzeros contain one; if not, the permanent is 0 and
+  `note` names rows that violate Hall's condition), `block_sizes` (the sizes of the
+  fully indecomposable diagonal blocks, in the order of `blocks`; one block means the
+  matrix does not split) and `removed` (nonzeros outside the blocks, which lie on no
+  perfect matching and do not contribute). `nothing` where not computed.
+* `blocks`: for `method === :blocks`, the plans of the blocks: the diagonal blocks of
+  the fine decomposition for a square matrix, the connected components otherwise.
 * `note`: an explanation, where one is useful.
 """
 struct PermanentPlan
@@ -48,6 +56,8 @@ struct PermanentPlan
                           Tuple{Int, Int, Int, Union{Int, Nothing}, Union{Int, Nothing}}}
     blocks::Vector{PermanentPlan}
     note::String
+    decomposition::Union{Nothing, NamedTuple{(:perfect_matching, :block_sizes, :removed),
+                                             Tuple{Bool, Vector{Int}, Int}}}
 end
 
 """
@@ -82,6 +92,22 @@ julia> MatrixPermanents.plan(ones(Int, 21, 21)).method        # all columns equa
 julia> MatrixPermanents.plan(rand(20, 20)).method
 :glynn
 ```
+
+A square matrix with zeros is split into its fully indecomposable blocks; here
+``I + 2A`` for the directed path 1 → 2 → 3, which has no cycle:
+
+```jldoctest
+julia> A = [1 2 0; 0 1 2; 0 0 1];
+
+julia> MatrixPermanents.plan(A).decomposition
+(perfect_matching = true, block_sizes = [1, 1, 1], removed = 2)
+
+julia> permanent(A)
+1
+
+julia> MatrixPermanents.plan([1 1 0; 1 0 0; 1 0 0]).note
+"no perfect matching: the permanent is 0 (Hall's condition fails: rows 2, 3 have their nonzeros in only 1 column 1)"
+```
 """
 function plan(A::AbstractMatrix; method::Symbol = :auto)
     _check_method(method)
@@ -96,15 +122,45 @@ const _NO_PAIRS = Pair{Symbol, Float64}[]
 
 # The fields every plan of `A` shares; `method`, `arithmetic`, `cost`, `compared`,
 # `blocks` and `note` vary.
-_make_plan(A, sz, S, tr, method, arith, cost, compared, blocks, note) =
+_make_plan(A, sz, S, tr, method, arith, cost, compared, blocks, note, dec = nothing) =
     PermanentPlan(sz, S, _result_type(eltype(A)), tr, method, arith, cost, compared,
-                  _plan_structure(A), blocks, note)
+                  _plan_structure(A), blocks, note, dec)
 
-# As `_permanent`: empty matrices, then the block decomposition of `:auto`.
+# As `_permanent`: empty matrices, then the structural decomposition of `:auto` (fine
+# Dulmage–Mendelsohn for square matrices, connected components otherwise).
 function _plan(A::Matrix, method::Symbol, sz = size(A), S = eltype(A), tr = false)
     isempty(A) && return _make_plan(A, sz, S, tr, :none, "", 0.0, _NO_PAIRS, PermanentPlan[],
                                     "empty matrix: the permanent is 1")
-    if method === :auto && size(A, 1) >= 4 && any(iszero, A)
+    if method === :auto && size(A, 1) == size(A, 2) >= 2 && any(iszero, A)
+        dm = _fine_decomposition(A)
+        if !dm.matched
+            dec = (perfect_matching = false, block_sizes = Int[], removed = 0)
+            r, c = dm.hall_rows, dm.hall_cols
+            return _make_plan(A, sz, S, tr, :none, "", 0.0, _NO_PAIRS, PermanentPlan[],
+                              "no perfect matching: the permanent is 0 (Hall's condition " *
+                              "fails: " * (length(r) == 1 ? "row " : "rows ") * _index_list(r) *
+                              (isempty(c) ? " is zero)" :
+                               " have their nonzeros in only $(length(c)) column" *
+                               (length(c) == 1 ? " " : "s ") * _index_list(c) * ")"), dec)
+        end
+        dec = (perfect_matching = true, block_sizes = [length(r) for (r, _) in dm.blocks],
+               removed = dm.removed)
+        if length(dm.blocks) > 1
+            blocks = [_plan_block(A[r, c]) for (r, c) in dm.blocks]
+            cost = sum(b.cost for b in blocks)
+            k = length(blocks)
+            note = "$k fully indecomposable blocks (fine Dulmage–Mendelsohn); the " *
+                   "permanent is the product of theirs" *
+                   (dm.removed == 0 ? "" :
+                    "; $(dm.removed) nonzero$(dm.removed == 1 ? " lies" : "s lie") on no " *
+                    "perfect matching and drop$(dm.removed == 1 ? "s" : "") out")
+            return _make_plan(A, sz, S, tr, :blocks, "", cost, _NO_PAIRS, blocks, note, dec)
+        end
+        p = _plan_dispatch(A, method, sz, S, tr)
+        return PermanentPlan(p.size, p.element_type, p.result_type, p.transposed, p.method,
+                             p.arithmetic, p.cost, p.compared, p.structure, p.blocks, p.note, dec)
+    end
+    if method === :auto && size(A, 1) >= 4 && size(A, 1) != size(A, 2) && any(iszero, A)
         comps = _components(A)
         if length(comps) > 1
             if any(rc -> length(rc[1]) > length(rc[2]), comps)
@@ -112,7 +168,7 @@ function _plan(A::Matrix, method::Symbol, sz = size(A), S = eltype(A), tr = fals
                                   "a connected component has more rows than columns: " *
                                   "the permanent is 0")
             end
-            blocks = [_plan(A[r, c], :auto) for (r, c) in comps]
+            blocks = [_plan_block(A[r, c]) for (r, c) in comps]
             cost = sum(b.cost for b in blocks)
             return _make_plan(A, sz, S, tr, :blocks, "", cost, _NO_PAIRS, blocks,
                               "$(length(blocks)) connected components; the permanent is " *
@@ -122,14 +178,18 @@ function _plan(A::Matrix, method::Symbol, sz = size(A), S = eltype(A), tr = fals
     return _plan_dispatch(A, method, sz, S, tr)
 end
 
-_plan_dispatch(A::Matrix{<:Union{Integer, Complex{<:Integer}}}, method, sz, S, tr) =
+# A block of a decomposition, which `_permanent_blocks` computes by `_dispatch` with
+# `:auto`: no further decomposition and no small-matrix Glynn kernel.
+_plan_block(A::Matrix) = _plan_dispatch(A, :auto, size(A), eltype(A), false, false)
+
+_plan_dispatch(A::Matrix{<:Union{Integer, Complex{<:Integer}}}, method, sz, S, tr, small = true) =
     _plan_exact(A, A, method, sz, S, tr, "")
-function _plan_dispatch(A::Matrix{<:Rational}, method, sz, S, tr)
+function _plan_dispatch(A::Matrix{<:Rational}, method, sz, S, tr, small = true)
     Z, _ = _rational_to_integer(A)
     return _plan_exact(Z, A, method, sz, S, tr,
                        "rows scaled to integers by the lcm of their denominators")
 end
-_plan_dispatch(A::Matrix, method, sz, S, tr) = _plan_field(A, method, sz, S, tr)
+_plan_dispatch(A::Matrix, method, sz, S, tr, small = true) = _plan_field(A, method, sz, S, tr, small)
 
 # As `_permanent_exact` on the CPU, for the integer matrix Z (A itself, or a rational A
 # scaled to integers).
@@ -161,12 +221,12 @@ function _plan_exact(Z::Matrix{T}, A::Matrix, method::Symbol, sz, S, tr, note) w
 end
 
 # As `_permanent_field`.
-function _plan_field(A::Matrix{T}, method::Symbol, sz, S, tr) where {T}
+function _plan_field(A::Matrix{T}, method::Symbol, sz, S, tr, small::Bool = true) where {T}
     m, n = size(A)
     C = _compute_type(T)
     halving = _halving_usable(C, m, n)
     Ac = C === T ? A : convert(Matrix{C}, A)
-    if (method === :auto || method === :glynn) && m == n &&
+    if small && (method === :auto || method === :glynn) && m == n &&
        SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}
         return _make_plan(A, sz, S, tr, :glynn, string(C), _base_cost(:glynn, m, n, true),
                           _NO_PAIRS, PermanentPlan[],
@@ -298,10 +358,36 @@ function _plan_lines!(lines::Vector{String}, p::PermanentPlan, indent::String, h
         s.treewidth === nothing || push!(parts, "treewidth ≤ $(s.treewidth)")
         field("structure", join(parts, ", "))
     end
+    d = p.decomposition
+    if d !== nothing
+        field("structural", !d.perfect_matching ? "no perfect matching" :
+              string("perfect matching found; ", length(d.block_sizes),
+                     length(d.block_sizes) == 1 ? " block" : " blocks",
+                     length(d.block_sizes) == 1 ? "" :
+                     string(" of sizes ", _block_size_summary(d.block_sizes)),
+                     "; ", d.removed, d.removed == 1 ? " entry" : " entries",
+                     " on no perfect matching"))
+    end
     for (k, b) in enumerate(p.blocks)
         _plan_lines!(lines, b, indent * "  ", "block $k: ")
     end
     return lines
+end
+
+# Block sizes, run-length compressed when long: "3, 1, 1" or "1 (×40), 5, 2 (×3)".
+function _block_size_summary(v::Vector{Int})
+    length(v) <= 8 && return join(v, ", ")
+    parts = String[]
+    k = 1
+    while k <= length(v)
+        l = k
+        while l < length(v) && v[l + 1] == v[k]
+            l += 1
+        end
+        push!(parts, l == k ? string(v[k]) : string(v[k], " (×", l - k + 1, ")"))
+        k = l + 1
+    end
+    return join(parts, ", ")
 end
 
 Base.show(io::IO, ::MIME"text/plain", p::PermanentPlan) =
