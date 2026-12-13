@@ -236,6 +236,28 @@ A directed acyclic network gives ``n`` blocks of size 1 and
 used only under `:auto`; explicit methods see the whole matrix. Rectangular matrices
 use the connected components above.
 
+## Logarithmic scale: `logpermanent`
+
+`logpermanent(A)` returns ``\log|\operatorname{per}(A)|`` and the sign (or, for
+complex matrices, the phase), for permanents beyond the range of the element type:
+``\operatorname{per}(J_n) = n!`` overflows `Float64` from ``n = 171``.
+
+For exact element types the permanent is computed exactly (in `BigInt` arithmetic
+where needed) and its logarithm taken once. For floating point the matrix is first
+split into blocks as by `permanent`, and the logarithms of the blocks are added. Each
+block is computed as ``S \cdot 2^e``: after the equilibration described under
+Floating point below, every row is scaled by a power of two so that its sum of
+absolute values lies in ``[2^{h-1}, 2^h)`` with ``h \approx 600/m``. Every term of
+Ryser's and Glynn's formulas, and every partial sum of the methods that add products
+(a sum over some rows of products of entries), is then at most about ``2^{600}`` times
+the number of terms, so nothing overflows, whatever the permanent. Scaling a row by a
+power of two scales every term exactly, so the digits are those `permanent` computes;
+only the exponent moves into ``e``. A permanent far below this row-sum bound, more than
+about 1670 bits, would underflow; that block is recomputed in `BigFloat`, whose exponent
+range is practically unbounded (a 3000 × 3000 tridiagonal matrix of ones, whose
+permanent is a Fibonacci number about ``2^{2082}`` against a bound of ``3^{3000}``,
+takes this path).
+
 ### Repeated columns or rows: `:multiset`
 
 Group the ``n`` columns into ``K`` classes of identical columns
@@ -457,13 +479,14 @@ unchanged. The number of primes is the minimum the bound requires. It is not pad
 to a multiple of 4, since that padding only helps the CPU's SIMD loops.
 
 The structure-aware methods carry over where the GPU helps. Under `:auto` the matrix
-is first split into connected components, and components with at most 16 columns are
+is first split into blocks as on the CPU (fine Dulmage–Mendelsohn blocks, or connected
+components for a rectangular matrix), and blocks with at most 16 columns are
 computed on the CPU, since one device launch would cost more. The `:multiset` series
 runs in the same lanes in its Ryser form, which is division-free. A work-item decodes
 the counts of the largest column classes from its block number and walks the
 remaining classes in the mixed-radix Gray code (Algorithm H, with its focus pointers
 in private memory). It carries the binomial product in a register, updated by the same
-modular ratio tables as the CPU kernel. `:auto` picks dense Glynn or the multiset series per component by
+modular ratio tables as the CPU kernel. `:auto` picks dense Glynn or the multiset series per block by
 the cost model. The `:frontier` dynamic programme stays on the CPU. Its state sets are
 data-dependent and usually small, a poor match for a GPU (see
 `dev/notes/gpu-structured.md`).
@@ -572,10 +595,11 @@ frontier DP's measured costs there, so that both use the M1 units.
 For nonnegative real floating point with repeated columns or rows, `:multiset_dp`
 (`MULTISET_DP_COST` per state and class) replaces `:multiset` for accuracy whenever
 it has at most `MULTISET_DP_AUTO_STATES` states.
-Before any of this, `:auto` splits the matrix into its connected components, if it has
-a zero entry (without one, the bipartite graph is complete and connected). Square
-`Float64` and `ComplexF64` matrices with at most `SMALL_GLYNN_MAX_N` rows bypass the
-cost model: Glynn's formula is evaluated directly, with one allocation and without
+Before any of this, `:auto` splits the matrix into blocks, if it has a zero entry
+(without one, the bipartite graph is complete, connected and fully indecomposable):
+the fine Dulmage–Mendelsohn blocks of a square matrix, the connected components of a
+rectangular one. Square `Float64` and `ComplexF64` matrices with at most
+`SMALL_GLYNN_MAX_N` rows that do not split bypass the cost model: Glynn's formula is evaluated directly, with one allocation and without
 copying the input, because at these sizes the setup of the general kernel costs more
 than the series. This makes many small calls, as in boson-sampling simulations, cheap.
 The constants live in `src/thresholds.jl`. They were

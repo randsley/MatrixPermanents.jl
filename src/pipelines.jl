@@ -620,19 +620,66 @@ _backend_float64(backend) = true
 function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool) where {T, R}
     m, n = size(A)
     C = _compute_type(T)
-    halving = _halving_usable(C, m, n)
-    Ac = C === T ? A : convert(Matrix{C}, A)
     if (method === :auto || method === :glynn) && m == n &&
        SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}
-        return convert(R, _glynn_small_equilibrated(Ac))
+        return convert(R, _glynn_small_equilibrated(C === T ? A : convert(Matrix{C}, A)))
     end
+    S, e = _field_parts(A, method, threads, false)
+    return convert(R, iszero(e) ? S : _ldexp(S, e))
+end
+
+# The permanent of a field matrix as `(S, e)` with per(A) = S·2^e, S in the compute
+# type. With `ranged`, the rows are also scaled by powers of two (`_range_scale`) so
+# that no partial sum can overflow, whatever per(A) is; `logpermanent` uses this.
+function _field_parts(A::Matrix{T}, method::Symbol, threads::Bool, ranged::Bool) where {T}
+    m, n = size(A)
+    C = _compute_type(T)
+    halving = _halving_usable(C, m, n)
+    Ac = C === T ? A : convert(Matrix{C}, A)
     dec = _Decision()
     alg = _select_field(method, Ac, halving, T, dec)
-    if m == n && _equilibrable(C) && alg in (:glynn, :ryser, :multiset)
-        B, e = _equilibrate(Ac)
-        return convert(R, _ldexp(_run_field(B, alg, halving, threads, dec.plan), e))
+    B, e = m == n && _equilibrable(C) && alg in (:glynn, :ryser, :multiset) ? _equilibrate(Ac) : (Ac, 0)
+    if ranged && _equilibrable(C)
+        B, k = _range_scale(B)
+        e += k
     end
-    return convert(R, _run_field(Ac, alg, halving, threads, dec.plan))
+    return _run_field(B, alg, halving, threads, dec.plan), e
+end
+
+# Rows scaled by powers of two, `(B, k)` with per(A) = 2^k·per(B), so that each row's
+# sum of absolute values lies in [2^(h-1), 2^h) with h ≈ RANGE_HEADROOM_BITS / m. Every
+# Gray-code term, and every partial sum of the methods that add products (a sum over
+# some rows of products of entries), is then at most 2^(h·m) ≤ 2^RANGE_HEADROOM_BITS
+# times the number of terms, far from overflow. Scaling a row by a power of two scales
+# every term of every method exactly, so the digits of the result do not change. A
+# zero row, or one with an entry that is not finite, is left as it is.
+function _range_scale(A::Matrix{T}) where {T}
+    m, n = size(A)
+    # Rectangular Glynn weights its terms by (n - 2c)^(n-m) ≤ n^(n-m) before dividing
+    # by (n-m)!: keep that much more room (the Gray methods have n ≤ 64).
+    h = fld(RANGE_HEADROOM_BITS - (n <= 64 ? ceil(Int, (n - m) * log2(n)) : 0), m)
+    t = zeros(Int, m)
+    @inbounds for i in 1:m
+        emax = typemin(Int)
+        finite = true
+        for j in 1:n
+            x = A[i, j]
+            isfinite(x) || (finite = false)
+            iszero(x) || (emax = max(emax, exponent(_absmax(x))))
+        end
+        (finite && emax != typemin(Int)) || continue
+        s = zero(real(T))
+        for j in 1:n
+            s += abs(_ldexp(A[i, j], -emax))         # ≤ √2·2 per entry: no overflow
+        end
+        t[i] = emax + exponent(s) + 1 - h            # row sum · 2^-t[i] ∈ [2^(h-1), 2^h)
+    end
+    all(iszero, t) && return A, 0
+    B = similar(A)
+    @inbounds for j in 1:n, i in 1:m
+        B[i, j] = _ldexp(A[i, j], -t[i])
+    end
+    return B, sum(t)
 end
 
 """

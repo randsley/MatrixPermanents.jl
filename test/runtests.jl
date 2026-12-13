@@ -852,6 +852,17 @@ end
     end
     @test permanent(zeros(Int, 3, 3); backend = be) === 0
     @test permanent(zeros(Int, 0, 0); backend = be) === 1
+    # Fine Dulmage–Mendelsohn blocks under :auto, as on the CPU: a block-triangular
+    # matrix (blocks of 20 on the device and 5 on the CPU) under row and column
+    # permutations, and a Hall violation with no zero row or column.
+    Bt = zeros(Int, 25, 25); Bt[1:20, 1:20] = rand(rng, 1:3, 20, 20)
+    Bt[21:25, 21:25] = rand(rng, 1:3, 5, 5); Bt[1:20, 21:25] = rand(rng, 0:3, 20, 5)
+    q = randperm(rng, 25); r = randperm(rng, 25)
+    @test permanent(Int128, Bt[q, r]; backend = be) ==
+          permanent(Int128, Bt[1:20, 1:20]) * permanent(Int128, Bt[21:25, 21:25])
+    Hb = rand(rng, 1:3, 18, 18); Hb[1:4, 4:18] .= 0
+    @test permanent(Hb; backend = be) === 0
+    @test permanent(Float64.(Bt[q, r]); backend = be) ≈ permanent(Float64.(Bt[q, r])) rtol = 1e-10
     @test_throws OverflowError permanent(ones(Int, 21, 21); backend = be)
     @test permanent(BigInt, ones(Int, 21, 21); backend = be) == factorial(big(21))
     # Floating point on a backend with Float64: real, complex, rectangular, Float32 input,
@@ -1374,6 +1385,93 @@ end
     end
 end
 
+@testset "logpermanent" begin
+    rng = Xoshiro(2026)
+    # log 200! (per(J₂₀₀) overflows Float64), and other all-ones matrices.
+    l, sg = logpermanent(ones(200, 200))
+    @test isapprox(l, sum(log, 1:200); rtol = 1e-12) && sg === 1.0
+    @test permanent(ones(200, 200)) == Inf
+    l, sg = logpermanent(ones(Int, 30, 30))                  # Int would overflow
+    @test l ≈ log(factorial(big(30))) rtol = 1e-14
+    @test_throws OverflowError permanent(ones(Int, 30, 30))
+    l, z = logpermanent(fill((1 + 1im) * 1e200, 4, 4))      # 24·(1+i)⁴·10⁸⁰⁰ = -96·10⁸⁰⁰
+    @test l ≈ log(96) + 800 * log(10) rtol = 1e-14
+    @test z ≈ -1 && z isa ComplexF64
+    @test logpermanent(fill(1e300, 5, 5))[1] ≈ 5 * log(1e300) + log(120) rtol = 1e-14
+    @test logpermanent(fill(1e-300, 6, 6))[1] ≈ 6 * log(1e-300) + log(720) rtol = 1e-14
+    # Agreement with log|permanent| where that is finite, sign and phase included.
+    for n in 1:14, T in (Float64, ComplexF64, Float32)
+        A = randn(rng, T, n, n)
+        p = permanent(A)
+        l, sg = logpermanent(A)
+        @test l isa Float64 && sg isa (T <: Complex ? ComplexF64 : Float64)
+        tol = T === Float32 ? 1e-6 : 1e-11                  # permanent rounds to Float32
+        @test l ≈ log(abs(p)) atol = tol * max(1, abs(log(abs(p))))
+        @test sg ≈ p / abs(p) rtol = T === Float32 ? 1e-5 : 1e-10
+        @test logpermanent(A; method = :ryser)[1] ≈ l atol = 1e-9
+    end
+    for A in (rand(rng, -9:9, 9, 9), rand(rng, -9:9, 5, 8), big.(rand(rng, -9:9, 7, 7)),
+              rand(rng, -9:9, 6, 6) .// rand(rng, 1:9, 6, 6), Complex.(rand(rng, -3:3, 6, 6), rand(rng, -3:3, 6, 6)),
+              Complex{Rational{Int}}.(rand(rng, -3:3, 5, 5) .// 2, rand(rng, -3:3, 5, 5) .// 3))
+        p = permanent(A)
+        l, sg = logpermanent(A)
+        @test l isa Float64
+        if iszero(p)
+            @test (l, sg) == (-Inf, 0)
+        else
+            @test l ≈ Float64(log(abs(big(p)))) rtol = 1e-14
+            @test sg ≈ (p isa Complex ? ComplexF64(p) / abs(ComplexF64(p)) : sign(p))
+        end
+    end
+    @test logpermanent([1 2; 3 4]) === (log(10.0), 1.0)
+    @test logpermanent([1 -2; 3 4]) === (log(2.0), -1.0)
+    @test logpermanent([1 1; 1 -1]) === (-Inf, 0.0)
+    @test logpermanent([1 1im; 1im 1]) === (-Inf, 0.0 + 0.0im)
+    @test logpermanent(zeros(0, 0)) === (0.0, 1.0)
+    @test logpermanent(zeros(Int, 0, 3)) === (0.0, 1.0)
+    @test logpermanent(Int8[1 2; 3 4]) === (log(10.0), 1.0)
+    @test logpermanent(Float64, [1 2; 3 4]) === logpermanent([1.0 2; 3 4])
+    lb = logpermanent(big.([1.0 2; 3 4]))
+    @test lb[1] isa BigFloat && lb[1] ≈ log(big(10))
+    # Big exact values: exact first, then the logarithm.
+    E = big.(rand(rng, 2^40:2^41, 12, 12))
+    @test logpermanent(E)[1] ≈ Float64(log(permanent(E))) rtol = 1e-15
+    # Blocks: the logarithm of a product is the sum of the blocks' logarithms.
+    B1 = randn(rng, 10, 10); B2 = randn(rng, 12, 12); B3 = fill(1e200, 6, 6)
+    D = zeros(28, 28); D[1:10, 1:10] = B1; D[11:22, 11:22] = B2; D[23:28, 23:28] = B3
+    D[1:10, 11:28] = randn(rng, 10, 18)                     # block triangular
+    q = randperm(rng, 28); r = randperm(rng, 28)
+    parts = [logpermanent(B) for B in (B1, B2, B3)]
+    l, sg = logpermanent(D[q, r])
+    @test l ≈ sum(first, parts) rtol = 1e-12
+    @test isfinite(l) && !isfinite(permanent(D))             # 1e200^6 · 6! overflows
+    # The sign of a permuted block-triangular matrix: per is invariant under row and
+    # column permutations (no sign change, unlike the determinant).
+    @test sg == prod(last, parts)
+    # No perfect matching, and a component with more rows than columns.
+    H = randn(rng, 10, 10); H[1:4, 4:10] .= 0
+    @test logpermanent(H) === (-Inf, 0.0)
+    R = zeros(6, 9); R[1:3, 1:2] = randn(rng, 3, 2); R[4:6, 3:9] = randn(rng, 3, 7)
+    @test logpermanent(R) === (-Inf, 0.0)
+    # Underflow of the range-scaled value: recomputed in BigFloat. Only the naive
+    # expansion sees the whole matrix (the decomposition and the equilibration of the
+    # other paths would split it or rescale its columns).
+    t = 1e-200
+    U = [(j == 1 ? 1.0 : 0.0) + (i == j ? t : 0.0) for i in 1:8, j in 1:8]
+    l, sg = logpermanent(U; method = :naive)
+    @test l ≈ log1p(t) + 7 * log(t) rtol = 1e-14
+    @test sg === 1.0
+    @test logpermanent(U)[1] ≈ l rtol = 1e-14
+    @test permanent(U; method = :naive) == 0.0               # underflows in Float64
+    # Threads change nothing.
+    for A in (randn(rng, 20, 20), randn(rng, ComplexF64, 18, 18), D[q, r])
+        @test logpermanent(A; threads = true) === logpermanent(A; threads = false)
+    end
+    # Element types without a logarithm.
+    @test_throws ArgumentError logpermanent(Z8.([1 2; 3 4]))
+    @test_throws ArgumentError logpermanent([1 2; 3 4]; method = :laplace)
+end
+
 @testset "errors" begin
     @test_throws ArgumentError permanent([1 2; 3 4]; method = :laplace)
     @test_throws ArgumentError permanent(["a" "b"; "c" "d"])
@@ -1501,6 +1599,13 @@ end
         @test_opt target_modules = (MatrixPermanents,) permanent(A)
         @test_call permanent(A)
         @inferred permanent(A)
+    end
+    for A in (randn(6, 6), randn(ComplexF64, 6, 6), rand(0:1, 6, 6), [1//2 1//3; 1//5 1//7],
+              Complex.(rand(-2:2, 4, 4), 1), randn(Float32, 3, 5), big.(randn(4, 4)),
+              [i == j ? 1.0 : (i < j && isodd(i + j) ? 2.0 : 0.0) for i in 1:12, j in 1:12])
+        @test_opt target_modules = (MatrixPermanents,) logpermanent(A)
+        @test_call logpermanent(A)
+        @inferred logpermanent(A)
     end
 end
 

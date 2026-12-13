@@ -24,6 +24,7 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | check an integer result independently | compare with `permanent(A; method = :dft)` |
 | see which method `:auto` picks, and why | `MatrixPermanents.plan(A)` |
 | see how a sparse square matrix factorises, or why its permanent is zero | `MatrixPermanents.plan(A).decomposition` (perfect matching, block sizes, entries on no perfect matching) and `.note` |
+| get a permanent too large for its type, on a log scale | `logpermanent(A)`: the log of the absolute value and the sign (the phase for complex `A`) |
 | estimate how long a call will take | `MatrixPermanents.plan(A).cost * 7.5e-11` seconds, roughly |
 | run on one thread (e.g. inside your own `Threads.@threads` loop) | `permanent(A; threads = false)` |
 | run on a GPU | `using CUDA` (or `Metal`), then `permanent(A; backend = CUDABackend())` |
@@ -50,6 +51,7 @@ julia> p.method, p.arithmetic, p.result_type
 
 ```@docs
 permanent
+logpermanent
 permanent_estimate
 MatrixPermanents.plan
 MatrixPermanents.PermanentPlan

@@ -114,7 +114,9 @@ Notes for later phases:
   (perfect_matching, block_sizes, removed)`, `nothing` where not computed; for a zero
   permanent, `note` names the rows that violate Hall's condition. Block plans now come
   from `_plan_block`, which follows `_dispatch` (no small Glynn kernel).
-- The accelerator path (`backend = …`) still splits into connected components only.
+- The accelerator path (`backend = …`) splits into the same blocks since Phase 2a.
+- Internal docstrings must be listed in `docs/src/internals.md`, or the docs build
+  fails (`missing_docs`); Phase 1 missed this, fixed with Phase 2a.
 
 ## Phase 2 — Log-scale results and all minors
 
@@ -138,6 +140,21 @@ n = 171, and PermanentalNetworks works with `log Zλ`.
 **Acceptance.** `logpermanent(ones(200, 200))` equals `sum(log, 1:200)` (log 200!) within
 1e-12 relative; real and complex agreement with `log(abs(permanent(A)))` where the
 latter is finite; block products agree with sums of block logs.
+
+**Status: done (2026-12-13).** `src/logscale.jl`. Equilibration alone cannot prevent
+overflow (per(Jₙ) is n! after it), so `_field_parts(A, method, threads, ranged = true)`
+also scales each row by a power of two (`_range_scale`) so that its absolute sum lies
+in [2^(h−1), 2^h), h ≈ `RANGE_HEADROOM_BITS` / m (600 bits in all): no term or partial
+sum can overflow, and the digits are those `permanent` computes. A block whose scaled
+value underflows (a permanent more than about 1670 bits below the row-sum bound, e.g.
+a 3000 × 3000 tridiagonal band) is recomputed in `BigFloat`: correct, but slow (13 s
+there). Exact types go through `_permanent(A, method, threads, R)` with the wide result
+type. `logabs` is `Float64` for every input except `BigFloat`.
+
+Found while testing, not fixed: `permanent(ones(ComplexF64, n, n))` is wrong from about
+n = 100 (220 % at n = 100, NaN at n = 160). `:auto` sends it to the alternating
+multiset series, which cancels catastrophically; `:multiset_dp` (no cancellation) is
+used for non-negative real floats only. `logpermanent` inherits this.
 
 ### 2b. `permanent_minors`
 

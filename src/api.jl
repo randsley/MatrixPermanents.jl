@@ -189,9 +189,10 @@ is the multi-modular kernel above: Glynn (`:auto`, `:glynn`) or Ryser (`:ryser`)
 31-bit primes in 32-bit Montgomery arithmetic, one work-item per prime and block of
 Gray-code indices. The residues are recombined on the CPU. The result is therefore
 exact and identical to the CPU result, for integer, Gaussian-integer and rational
-matrices. With `method = :auto` the matrix is first split into connected components
-(components with at most 16 columns are computed on the CPU, the others on the device),
-and each device component uses dense Glynn or the `:multiset` series, whichever the
+matrices. With `method = :auto` the matrix is first split into blocks, as on the CPU
+(fine Dulmage–Mendelsohn blocks for a square matrix, connected components otherwise;
+blocks with at most 16 columns are computed on the CPU, the others on the device),
+and each device block uses dense Glynn or the `:multiset` series, whichever the
 cost model prefers; `method = :multiset` can also be requested. `:frontier`, `:treewidth` and
 `:naive` run on the CPU only.
 
@@ -199,7 +200,7 @@ Floating-point matrices (`Float16`/`32`/`64`, real or complex) run on backends t
 support `Float64` (CUDA, ROCm, `KernelAbstractions.CPU()`; not Metal, which refuses them
 with an `ArgumentError`). They are computed in `Float64`/`ComplexF64` with dense Glynn
 (`:auto`, `:glynn`) or `:ryser` (Nijenhuis–Wilf when square, as on the CPU); the
-structure-aware float methods stay on the CPU, apart from the split into components
+structure-aware float methods stay on the CPU, apart from the split into blocks
 under `:auto`. Each work-item sums one block of the Gray code, and the block sums are
 added on the CPU in block order, so the result is reproducible for a given matrix size.
 It differs from the CPU result by rounding only (about 1e-10 relative at n = 28 for
@@ -360,8 +361,8 @@ function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = tr
     return _permanent(_dense_wide(A), method, threads)
 end
 
-# Accelerator path: exact element types only. `:auto` first splits the matrix into
-# connected components (as on the CPU); components small enough that a device launch
+# Accelerator path. `:auto` first splits the matrix into blocks (fine
+# Dulmage–Mendelsohn blocks or connected components, as on the CPU); blocks small enough that a device launch
 # would cost more than the whole computation (n ≤ BACKEND_CPU_MAX_N) run on the CPU,
 # the others on the device with Glynn or the multiset series. Every path is exact, so
 # the result does not depend on where a component runs.
@@ -386,23 +387,34 @@ function _permanent_backend(A::Matrix{T}, method::Symbol, backend) where {T <: N
                             "type $T is computed on the CPU (omit `backend`)"))
     end
     # Without a zero entry the bipartite graph of A is complete, hence connected, so
-    # the component search (which allocates) is skipped for dense matrices.
-    if method === :auto && size(A, 1) >= 4 && any(iszero, A)
-        comps = _components(A)
-        if length(comps) > 1
-            any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
-            W = _wide_result(R)
-            p = one(W)
-            for (r, c) in comps
-                sub = A[r, c]
-                p *= length(c) <= BACKEND_CPU_MAX_N ? _dispatch(sub, W, :auto, true) :
-                                                      _backend_dispatch(sub, W, :auto, backend)
-                iszero(p) && return zero(R)
-            end
-            return W === R ? p : _checked_result(R, p)
+    # the structural search (which allocates) is skipped for dense matrices. As on the
+    # CPU: the fine Dulmage–Mendelsohn blocks for square matrices, connected components
+    # otherwise.
+    if method === :auto && any(iszero, A)
+        m, n = size(A)
+        if m == n && n >= 2
+            dm = _fine_decomposition(A)
+            dm.matched || return zero(R)
+            length(dm.blocks) > 1 && return _backend_blocks(A, dm.blocks, R, backend)
+        elseif m >= 4
+            comps = _components(A)
+            length(comps) > 1 && return _backend_blocks(A, comps, R, backend)
         end
     end
     return _backend_dispatch(A, R, method, backend)
+end
+
+function _backend_blocks(A::Matrix, comps, ::Type{R}, backend) where {R}
+    any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
+    W = _wide_result(R)
+    p = one(W)
+    for (r, c) in comps
+        sub = A[r, c]
+        p *= length(c) <= BACKEND_CPU_MAX_N ? _dispatch(sub, W, :auto, true) :
+                                              _backend_dispatch(sub, W, :auto, backend)
+        iszero(p) && return zero(R)
+    end
+    return W === R ? p : _checked_result(R, p)
 end
 
 _backend_dispatch(A::Matrix{<:Union{Integer, Complex{<:Integer}}}, ::Type{R}, method, backend) where {R} =
@@ -465,8 +477,10 @@ _result_type(::Type{Complex{T}}) where {T <: Integer} = Complex{promote_type(T, 
 _result_type(::Type{Rational{T}}) where {T} = Rational{promote_type(T, Int)}
 _result_type(::Type{T}) where {T <: Number} = T
 
-function _permanent(A::Matrix{T}, method::Symbol, threads::Bool) where {T <: Number}
-    R = _result_type(T)
+# `R`: the result type; `logpermanent` passes a wide one (BigInt for integers), which
+# skips the range check.
+function _permanent(A::Matrix{T}, method::Symbol, threads::Bool,
+                    ::Type{R} = _result_type(T)) where {T <: Number, R}
     isempty(A) && return one(R)
     # Without a zero entry the bipartite graph of A is complete, hence connected and
     # fully indecomposable, so the structural search (which allocates) is skipped for

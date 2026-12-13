@@ -4,6 +4,16 @@
 
 ### New
 
+* **`logpermanent(A)`** returns `(log|per(A)|, sign)` for real matrices and the phase
+  `per(A)/|per(A)|` for complex ones, `(-Inf, 0)` for a zero permanent. Floating-point
+  matrices are split into blocks as by `permanent` and the blocks' logarithms added;
+  each block has its rows scaled by powers of two so that nothing can overflow (the
+  digits are those `permanent` computes), with a `BigFloat` recomputation for a block
+  that would underflow. Exact types are computed exactly, then the logarithm is taken.
+  `logpermanent(ones(200, 200))` is `log(200!)`, where `permanent` returns `Inf`.
+* **Accelerator backends** split square matrices into the fine Dulmage–Mendelsohn
+  blocks under `:auto`, as the CPU does, instead of connected components only.
+
 * **Fine Dulmage–Mendelsohn decomposition under `:auto`.** A square matrix with a
   zero entry is now split into the fully indecomposable diagonal blocks of its fine
   Dulmage–Mendelsohn decomposition (a Hopcroft–Karp perfect matching of the nonzeros,

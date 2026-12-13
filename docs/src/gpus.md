@@ -68,8 +68,9 @@ abs(permanent(A; backend = be) - permanent(A)) / abs(permanent(A))
 6.2e-12
 ```
 
-**Structure.** With `method = :auto` the matrix is first split into its blocks
-(connected components); blocks with at most 16 columns are computed on the CPU, where
+**Structure.** With `method = :auto` the matrix is first split into its blocks, as on
+the CPU (the fine Dulmage–Mendelsohn blocks of a square matrix, connected components
+of a rectangular one); blocks with at most 16 columns are computed on the CPU, where
 a device launch would cost more than the work. Each remaining block runs dense Glynn
 or, for repeated columns, the multiset series, whichever the cost model prefers.
 `:frontier`, `:treewidth` and `:naive` run on the CPU only, and say so:

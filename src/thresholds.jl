@@ -72,6 +72,13 @@ const SMALL_GLYNN_MAX_N = 8
 # 1.1e-5 (equilibrated: 3–9e-13 throughout).
 const EQUILIBRATE_MIN_SPREAD = 2
 
+# `logpermanent` scales the rows of a floating-point matrix (`_range_scale`) so that
+# their absolute sums multiply to at most about 2^RANGE_HEADROOM_BITS: no term or
+# partial sum can overflow Float64 (2^1024), even with 2^62 terms, while a permanent
+# far below the row-sum bound still has about 1670 bits of range (down to 2^-1074)
+# before it underflows; beyond that, `logpermanent` recomputes in BigFloat.
+const RANGE_HEADROOM_BITS = 600
+
 # Frontier layers with at least FRONTIER_PARALLEL_STATES states are expanded in
 # parallel, with contributions grouped into 2^FRONTIER_BUCKETS_LOG2 hash groups. These
 # two are fixed (independent of the thread count), which keeps the result identical for
