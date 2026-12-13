@@ -159,3 +159,15 @@ const WALK_MU_MIN = 1.25
 # permanent_estimate(method = :auto) computes a block exactly when the cost `plan`
 # estimates for it is at most this many units (about 0.75 s on one M1 core).
 const ESTIMATE_MAX_WORK = 1.0e10
+
+# permanent_estimate(method = :sis): Elbek et al. (arXiv:2608.15390) run the
+# Dulmage–Mendelsohn filter when the chosen pair's scaled entry is below 0.33 (their
+# θ_th, "not fine tuned"); trajectories per random stream; and the default number of
+# trajectories (each costs O(n + nnz) and more when filtering runs).
+const SIS_DM_THRESHOLD = 0.33
+const SIS_BLOCK = 256
+const SIS_DEFAULT_SAMPLES = 10_000
+
+# hafnian, loop_hafnian: subsets of the pairing per block (one task each; the blocks
+# are summed in order, so the result does not depend on the thread count).
+const HAFNIAN_BLOCK = 64

@@ -6,7 +6,8 @@ Fast, exact-capable matrix permanents for square and rectangular matrices over a
 """
 module MatrixPermanents
 
-export permanent, logpermanent, permanent_minors, permanent_bounds, bethe_permanent, permanent_estimate
+export permanent, logpermanent, permanent_minors, permanent_bounds, bethe_permanent, permanent_estimate,
+       hafnian, loop_hafnian, permanental_polynomial
 
 # Public but not exported (`plan` is a common name): `MatrixPermanents.plan(A)`.
 @static if VERSION >= v"1.11.0-DEV.469"
@@ -33,6 +34,9 @@ include("approx.jl")
 include("plan.jl")
 include("estimate.jl")
 include("walk.jl")
+include("sis.jl")
 include("estimators.jl")
+include("hafnian.jl")
+include("polynomial.jl")
 
 end

@@ -7,7 +7,8 @@
 
 The result of [`permanent_estimate`](@ref). Fields:
 
-* `method`: how the value was obtained: `:gurvits`, `:walk`, `:bethe` or `:exact`; for
+* `method`: how the value was obtained: `:gurvits`, `:walk`, `:sis`, `:bethe` or
+  `:exact`; for
   `method = :auto` on a matrix that splits into several blocks, the blocks' common
   method, or `:mixed`.
 * `regime`: `:exact` (computed exactly), `:dominant` (permutationally dominant, the
@@ -27,7 +28,7 @@ The result of [`permanent_estimate`](@ref). Fields:
 * `nsamples`, `seed`: the sampling provenance; `0` and `nothing` when nothing was
   sampled.
 * `status`: `:ok`; `:not_converged` (belief propagation for the Bethe approximation did
-  not converge); `:below_certified_lower_bound` or `:above_certified_upper_bound` (a
+  not converge); `:no_completed_trajectory` (`:sis` completed no matching); `:below_certified_lower_bound` or `:above_certified_upper_bound` (a
   sampled estimate outside the certified bracket: the bracket holds, the estimate is
   off).
 * `estimate`, `stderr`, `bound`, `conf`: the linear-scale values of earlier versions.
@@ -35,8 +36,14 @@ The result of [`permanent_estimate`](@ref). Fields:
   its standard error (for the walk, `|estimate| * logstderr`); `bound` a half-width
   with ``|\\operatorname{per}(A) - \\text{estimate}| \\le \\text{bound}`` with
   probability at least `conf` (`conf = 1` for a certified bracket or an exact value).
-* `blocks`: for `method = :auto`, one `PermanentEstimate` per fully indecomposable
-  block, in the order of the decomposition; `nothing` otherwise.
+* `blocks`: for `method = :auto` and `:sis`, one `PermanentEstimate` per fully
+  indecomposable block, in the order of the decomposition; `nothing` otherwise.
+* `ess`: for `:sis`, the effective sample size ``(\\sum w)^2 / \\sum w^2`` of the
+  trajectory weights (the smallest over the blocks); `NaN` otherwise.
+* `marginals`: with `marginals = true`, the estimated edge marginals
+  ``a_{ij}\\operatorname{per}(A_{ij})/\\operatorname{per}(A)`` (rows and columns sum to
+  1): self-normalised from the trajectories for `:sis` blocks, exact for exact blocks;
+  `nothing` otherwise.
 """
 struct PermanentEstimate{T <: Number}
     method::Symbol
@@ -55,9 +62,11 @@ struct PermanentEstimate{T <: Number}
     bound::Float64
     conf::Float64
     blocks::Union{Nothing, Vector{PermanentEstimate{T}}}
+    ess::Float64
+    marginals::Union{Nothing, Matrix{Float64}}
 end
 
-const _ESTIMATE_METHODS = (:auto, :gurvits, :walk, :bethe, :exact)
+const _ESTIMATE_METHODS = (:auto, :gurvits, :walk, :sis, :bethe, :exact)
 
 # log|x| and the phase of x.
 _log_phase(x::Real) = (log(abs(Float64(x))), Float64(sign(x)))
@@ -76,7 +85,7 @@ function _exact_estimate(::Type{T}, l::Real, s::Number, method::Symbol = :exact)
     l = Float64(l)
     p = convert(T, s)
     return PermanentEstimate{T}(method, :exact, NaN, l, p, l, l, 0.0, 0, nothing, :ok,
-                                p * exp(l), 0.0, 0.0, 1.0, nothing)
+                                p * exp(l), 0.0, 0.0, 1.0, nothing, NaN, nothing)
 end
 
 # ------------------------------------------------------------------ the methods
@@ -89,7 +98,8 @@ function _gurvits_result(A, nsamples, atol, conf, seed64, threads)
     lstd = exact ? 0.0 : r.stderr / abs(r.estimate)
     return PermanentEstimate{T}(:gurvits, exact ? :exact : :general, NaN, l, p,
                                 exact ? l : -Inf, exact ? l : Inf, lstd, r.nsamples, r.seed,
-                                :ok, r.estimate, r.stderr, r.bound, r.conf, nothing)
+                                :ok, r.estimate, r.stderr, r.bound, r.conf, nothing, NaN,
+                                nothing)
 end
 
 # Mann's walk estimator for the Float64 or ComplexF64 matrix B (no zero row or column).
@@ -119,7 +129,7 @@ function _walk_result(B::Matrix{T}, nsamples, rtol, conf::Float64, seed64::UInt6
     est = p * exp(l)
     bound = (exp(t) - 1) * exp(t) * abs(est)
     return PermanentEstimate{T}(:walk, :dominant, μ, l, p, -Inf, Inf, lstd, N, seed64, :ok,
-                                est, abs(est) * lstd, bound, conf, nothing)
+                                est, abs(est) * lstd, bound, conf, nothing, NaN, nothing)
 end
 
 # The Bethe approximation and the certified bracket of a non-negative real matrix.
@@ -135,7 +145,8 @@ function _bethe_result(s::_Support)
     v = exp(l)
     return PermanentEstimate{Float64}(:bethe, :general, NaN, l, 1.0, lo, hi, NaN, 0, nothing,
                                       b.converged ? :ok : :not_converged, v, NaN,
-                                      _bracket_halfwidth(l, lo, hi), 1.0, nothing)
+                                      _bracket_halfwidth(l, lo, hi), 1.0, nothing, NaN,
+                                      nothing)
 end
 
 # Add a certified bracket to a walk result for a non-negative real block.
@@ -143,7 +154,91 @@ function _with_bracket(r::PermanentEstimate{T}, lo::Float64, hi::Float64) where 
     return PermanentEstimate{T}(r.method, r.regime, r.mu, r.logvalue, r.phase, lo, hi,
                                 r.logstderr, r.nsamples, r.seed,
                                 _bracket_status(r.logvalue, lo, hi), r.estimate, r.stderr,
-                                r.bound, r.conf, nothing)
+                                r.bound, r.conf, nothing, r.ess, r.marginals)
+end
+
+# Sequential importance sampling for a fully indecomposable non-negative block (n ≥ 2),
+# with the certified bracket of `permanent_bounds`.
+function _sis_result(B::Matrix{Float64}, nsamples, conf::Float64, seed64::UInt64,
+                     threads::Bool, marginals::Bool)
+    g = _sis_graph(B)
+    N = nsamples === nothing ? SIS_DEFAULT_SAMPLES : Int(nsamples)
+    r = _sis_estimate(g, N, seed64, threads, marginals)
+    lo, hi = _bounds(_nonnegative_support(B, "permanent_estimate"), 1e-12, 10_000, true)
+    M = nothing
+    if r.marginals !== nothing
+        M = zeros(size(B))
+        for e in eachindex(g.w)
+            M[g.erow[e], g.ecol[e]] = r.marginals[e]
+        end
+    end
+    if r.logmean == -Inf
+        return PermanentEstimate{Float64}(:sis, :general, NaN, -Inf, 0.0, lo, hi, NaN, N,
+                                          seed64, :no_completed_trajectory, 0.0, NaN, NaN,
+                                          conf, nothing, 0.0, M)
+    end
+    l = r.logmean + g.offset
+    est = exp(l)
+    return PermanentEstimate{Float64}(:sis, :general, NaN, l, 1.0, lo, hi, r.relstderr, N,
+                                      seed64, _bracket_status(l, lo, hi), est,
+                                      est * r.relstderr, NaN, conf, nothing, r.ess, M)
+end
+
+# Self-normalised edge marginals of a non-negative block computed exactly:
+# a_ij per(A without row i, column j) / per(A).
+function _exact_marginals(B::Matrix{Float64})
+    size(B, 1) == 1 && return ones(1, 1)
+    D = permanent_minors(B)
+    p = permanent(B)
+    return B .* D ./ p
+end
+
+# The marginals of the whole matrix from those of its blocks; `nothing` unless every
+# block has them.
+function _assemble_marginals(n::Int, blocks, parts::Vector{PermanentEstimate{Float64}})
+    M = zeros(n, n)
+    for ((r, c), p) in zip(blocks, parts)
+        p.marginals === nothing && return nothing
+        M[r, c] = p.marginals
+    end
+    return M
+end
+_assemble_marginals(n::Int, blocks, parts) = nothing
+
+# An exact block, with its marginals if asked (non-negative real blocks only).
+function _exact_block(::Type{T}, A::Matrix, threads::Bool, marginals::Bool) where {T}
+    l, s = logpermanent(A; threads)
+    r = _exact_estimate(T, l, s)
+    (marginals && T === Float64 && _nonnegative_real(A) && isfinite(l)) || return r
+    return PermanentEstimate{T}(r.method, r.regime, r.mu, r.logvalue, r.phase, r.loglower,
+                                r.logupper, r.logstderr, r.nsamples, r.seed, r.status,
+                                r.estimate, r.stderr, r.bound, r.conf, nothing, r.ess,
+                                _exact_marginals(Matrix{Float64}(A)))
+end
+
+# method = :sis on the whole matrix: by blocks of the fine decomposition.
+function _sis_whole(A::AbstractMatrix, nsamples, conf::Float64, seed64::UInt64,
+                    threads::Bool, marginals::Bool)
+    s = _nonnegative_support(A, "permanent_estimate(method = :sis)")
+    n = s.n
+    n == 0 && return _exact_estimate(Float64, 0.0, 1.0)
+    s.matched || return _exact_estimate(Float64, -Inf, 0.0)
+    D = Matrix{Float64}(undef, n, n)
+    for (jj, j) in enumerate(axes(A, 2)), (ii, i) in enumerate(axes(A, 1))
+        D[ii, jj] = Float64(A[i, j])
+    end
+    nb = length(s.blocks)
+    parts = PermanentEstimate{Float64}[]
+    for (k, (r, c)) in enumerate(s.blocks)
+        if length(r) == 1
+            push!(parts, _exact_block(Float64, D[r, c], threads, marginals))
+        else
+            bseed = nb == 1 ? seed64 : last(_splitmix64(seed64 + UInt64(k)))
+            push!(parts, _sis_result(D[r, c], nsamples, conf, bseed, threads, marginals))
+        end
+    end
+    M = marginals ? _assemble_marginals(n, s.blocks, parts) : nothing
+    return _combine_estimates(parts, conf, seed64, M)
 end
 
 _nonnegative_real(A::AbstractMatrix) = eltype(A) <: Real && all(x -> x >= 0, A)
@@ -159,18 +254,15 @@ end
 # One fully indecomposable block under :auto.
 function _auto_block(::Type{T}, A::Matrix, k::Int, nblocks::Int, rtol, nsamples,
                      conf::Float64, seed64::UInt64, threads::Bool, mumin::Float64,
-                     maxwork::Float64, allow_random::Bool) where {T}
+                     maxwork::Float64, allow_random::Bool, marginals::Bool) where {T}
     n = size(A, 1)
     what = nblocks == 1 ? "the matrix" : "block $k ($n×$n)"
-    if n == 1 || _exact_cost(A) <= maxwork
-        l, s = logpermanent(A; threads)
-        return _exact_estimate(T, l, s)
-    end
+    (n == 1 || _exact_cost(A) <= maxwork) && return _exact_block(T, A, threads, marginals)
     B = _estimate_input(A)
     μ, π, _ = _best_dominance(B)
     nonneg = _nonnegative_real(B)
+    bseed = nblocks == 1 ? seed64 : last(_splitmix64(seed64 + UInt64(k)))
     if allow_random && π !== nothing && μ >= mumin
-        bseed = nblocks == 1 ? seed64 : last(_splitmix64(seed64 + UInt64(k)))
         r = _walk_result(B, nsamples, rtol, conf, bseed, threads, mumin, what)
         if nonneg
             s = _nonnegative_support(B, "permanent_estimate")
@@ -179,7 +271,11 @@ function _auto_block(::Type{T}, A::Matrix, k::Int, nblocks::Int, rtol, nsamples,
         end
         return r
     end
-    nonneg && return _bethe_result(_nonnegative_support(B, "permanent_estimate"))
+    if nonneg
+        allow_random && return _sis_result(Matrix{Float64}(B), nsamples, conf, bseed, threads,
+                                           marginals)
+        return _bethe_result(_nonnegative_support(B, "permanent_estimate"))
+    end
     why = π === nothing ? "it is not permutationally dominant" :
           "its dominance factor μ = $(_sig(μ, 4)) is below mumin = $mumin"
     allow_random || (why *= " (and allow_random = false rules out the walk)")
@@ -187,12 +283,13 @@ function _auto_block(::Type{T}, A::Matrix, k::Int, nblocks::Int, rtol, nsamples,
         "permanent_estimate(method = :auto) has no method for $what: an exact value is " *
         "estimated at $(_fmt_cost(_exact_cost(A))) units of work, above maxwork = " *
         "$(_fmt_cost(maxwork)); the walk estimator does not apply because $why; and the " *
-        "Bethe approximation needs non-negative real entries. Raise maxwork, lower mumin, " *
+        "sampling and Bethe methods need non-negative real entries. Raise maxwork, lower mumin, " *
         "or use method = :gurvits for an additive-error estimate"))
 end
 
 function _auto_estimate(A::AbstractMatrix, nsamples, rtol, conf::Float64, seed64::UInt64,
-                        threads::Bool, mumin::Float64, maxwork::Float64, allow_random::Bool)
+                        threads::Bool, mumin::Float64, maxwork::Float64, allow_random::Bool,
+                        marginals::Bool)
     S = _concrete_eltype(A)
     S <: Union{Real, Complex} || throw(ArgumentError(
         "permanent_estimate needs real or complex entries; element type $S is not supported"))
@@ -214,15 +311,16 @@ function _auto_estimate(A::AbstractMatrix, nsamples, rtol, conf::Float64, seed64
     end
     nb = length(blocks)
     parts = PermanentEstimate{T}[_auto_block(T, D[r, c], k, nb, rtol, nsamples, conf, seed64,
-                                             threads, mumin, maxwork, allow_random)
+                                             threads, mumin, maxwork, allow_random, marginals)
                                  for (k, (r, c)) in enumerate(blocks)]
-    return _combine_estimates(parts, conf, seed64)
+    M = marginals ? _assemble_marginals(n, blocks, parts) : nothing
+    return _combine_estimates(parts, conf, seed64, M)
 end
 
 # The permanent is the product of the blocks': logs and bounds add, standard errors
 # combine as a root sum of squares (the blocks are sampled independently).
 function _combine_estimates(parts::Vector{PermanentEstimate{T}}, conf::Float64,
-                            seed64::UInt64) where {T}
+                            seed64::UInt64, marg = nothing) where {T}
     methods = unique(p.method for p in parts)
     method = length(methods) == 1 ? methods[1] : :mixed
     regime = any(p -> p.regime === :general, parts) ? :general :
@@ -254,14 +352,17 @@ function _combine_estimates(parts::Vector{PermanentEstimate{T}}, conf::Float64,
     else
         (NaN, conf)
     end
-    length(parts) == 1 && return PermanentEstimate{T}(parts[1].method, parts[1].regime,
-        parts[1].mu, parts[1].logvalue, parts[1].phase, parts[1].loglower,
-        parts[1].logupper, parts[1].logstderr, parts[1].nsamples, parts[1].seed,
-        parts[1].status, parts[1].estimate, parts[1].stderr, parts[1].bound,
-        parts[1].conf, parts)
+    esss = [p.ess for p in parts if !isnan(p.ess)]
+    ess = isempty(esss) ? NaN : minimum(esss)
+    if length(parts) == 1
+        p = parts[1]
+        return PermanentEstimate{T}(p.method, p.regime, p.mu, p.logvalue, p.phase, p.loglower,
+                                    p.logupper, p.logstderr, p.nsamples, p.seed, p.status,
+                                    p.estimate, p.stderr, p.bound, p.conf, parts, p.ess, marg)
+    end
     return PermanentEstimate{T}(method, regime, mu, l, phase, lo, hi, lstd, N,
                                 sampled ? seed64 : nothing, status, est, stderr, bound,
-                                bconf, parts)
+                                bconf, parts, ess, marg)
 end
 
 # ------------------------------------------------------------------ public
@@ -269,7 +370,8 @@ end
 """
     permanent_estimate(A; method = :gurvits, nsamples = nothing, atol = nothing,
                        rtol = nothing, conf = 0.99, seed = nothing, threads = true,
-                       mumin = 1.25, maxwork = 1e10, allow_random = true)
+                       mumin = 1.25, maxwork = 1e10, allow_random = true,
+                       marginals = false)
         -> PermanentEstimate
 
 An estimate of the permanent of the square matrix `A`, for matrices too large for
@@ -300,6 +402,13 @@ An estimate of the permanent of the square matrix `A`, for matrices too large fo
   with Mann's bound on the second moment; at `conf = 5/6` the number is that of Mann's
   Theorem 5). The cost per sample grows as ``1/(\\mu - 1)`` and the samples needed as
   ``1/(\\mu - 1)^2``, so a matrix with ``\\mu`` below `mumin` is refused.
+* `:sis`: sequential importance sampling for **non-negative** matrices (Rasmussen's
+  unbiased estimator with minimum-degree ordering, Sinkhorn-scaled proposals repaired
+  locally after each step, and Dulmage–Mendelsohn filtering, after Elbek et al.), per
+  fine block, with the certified bracket of [`permanent_bounds`](@ref). The estimate
+  is unbiased; `logstderr` is its relative standard error and `ess` the effective
+  sample size. `nsamples` trajectories (default ``10^4``) per block. With
+  `marginals = true`, it also estimates every edge marginal.
 * `:bethe`: the Bethe approximation ([`bethe_permanent`](@ref)), with the certified
   bracket of [`permanent_bounds`](@ref). Non-negative real matrices; deterministic. The
   Bethe permanent is a lower bound; where another certified lower bound (van der
@@ -309,11 +418,12 @@ An estimate of the permanent of the square matrix `A`, for matrices too large fo
   for each, computes it exactly if `MatrixPermanents.plan` estimates at most `maxwork`
   units of work (`1e10` is about a second on one core); else uses the walk if
   `allow_random` and its ``\\mu \\ge`` `mumin`, adding the certified bracket of
-  `permanent_bounds` for a non-negative real block; else the Bethe approximation for
-  a non-negative real block; else throws an `ArgumentError` naming the block. The
-  blocks' logarithms and bounds add and their standard errors combine as a root sum of
-  squares; `blocks` holds each block's result. `rtol` and `nsamples` apply to each
-  walk block.
+  `permanent_bounds` for a non-negative real block; else, for a non-negative real
+  block, `:sis` (or the Bethe approximation if not `allow_random`); else throws an
+  `ArgumentError` naming the block. The blocks' logarithms and bounds add and their
+  standard errors combine as a root sum of squares; `blocks` holds each block's result.
+  `rtol` applies to each walk block, `nsamples` to each sampled block, and
+  `marginals = true` assembles the marginals when every block has them.
 
 **Reproducibility.** `seed` seeds the built-in generator (xoshiro256++). A result
 depends only on `A`, the keywords and `seed`: it is the same for any number of threads
@@ -347,6 +457,13 @@ julia> a = permanent_estimate(W; method = :auto, seed = 1);
 
 julia> a.method, a.loglower <= a.logvalue <= a.logupper      # with a certified bracket
 (:walk, true)
+
+julia> B = [1.0 2 0 1; 0 1 3 1; 2 0 1 1; 1 1 0 2];           # per = 45
+
+julia> s = permanent_estimate(B; method = :sis, nsamples = 10^4, seed = 1);
+
+julia> abs(s.estimate - 45) < 4s.stderr, s.loglower <= log(45) <= s.logupper
+(true, true)
 ```
 """
 function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
@@ -355,7 +472,7 @@ function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
                             rtol::Union{Nothing, Real} = nothing, conf::Real = 0.99,
                             seed::Union{Nothing, Integer} = nothing, threads::Bool = true,
                             mumin::Real = WALK_MU_MIN, maxwork::Real = ESTIMATE_MAX_WORK,
-                            allow_random::Bool = true)
+                            allow_random::Bool = true, marginals::Bool = false)
     method in _ESTIMATE_METHODS || throw(ArgumentError(
         "unknown method $(repr(method)) for permanent_estimate; use one of " *
         join(repr.(_ESTIMATE_METHODS), ", ")))
@@ -376,7 +493,9 @@ function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
         "takes rtol, a relative error"))
     rtol !== nothing && !(method in (:walk, :auto)) && throw(ArgumentError(
         "rtol (a relative error) applies to method = :walk and :auto; Gurvits' error is " *
-        "additive, use atol"))
+        "additive, use atol; :sis has no a-priori sample count, give nsamples"))
+    marginals && !(method in (:sis, :auto)) && throw(ArgumentError(
+        "marginals = true applies to method = :sis and :auto (non-negative matrices)"))
     seed64 = seed === nothing ? last(_splitmix64(UInt64(time_ns()))) : seed % UInt64
     c = Float64(conf)
     method === :gurvits && return _gurvits_result(A, nsamples, atol, conf, seed64, threads)
@@ -390,6 +509,9 @@ function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
     end
     method === :bethe &&
         return Base.inferencebarrier(_bethe_whole)(A)::PermanentEstimate{T}   # real only
+    method === :sis &&
+        return Base.inferencebarrier(_sis_whole)(A, nsamples, c, seed64, threads,
+                                                 marginals)::PermanentEstimate{T}
     if method === :walk
         B = _estimate_input(A)
         T = eltype(B)
@@ -403,7 +525,7 @@ function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
     end
     return Base.inferencebarrier(_auto_estimate)(A, nsamples, rtol, c, seed64, threads,
                                                  Float64(mumin), Float64(maxwork),
-                                                 allow_random)::PermanentEstimate{T}
+                                                 allow_random, marginals)::PermanentEstimate{T}
 end
 
 _bethe_whole(A) = _bethe_result(_nonnegative_support(A, "permanent_estimate(method = :bethe)"))
@@ -429,6 +551,7 @@ function _estimate_lines!(lines::Vector{String}, r::PermanentEstimate, indent::S
               string(_sig(r.loglower, 8), " ≤ log|per| ≤ ", _sig(r.logupper, 8)))
     end
     r.seed === nothing || field("samples", string(r.nsamples, ", seed ", r.seed))
+    isnan(r.ess) || field("ESS", _sig(r.ess, 4))
     r.status === :ok || field("status", string(r.status))
     if r.blocks !== nothing && length(r.blocks) > 1
         for (k, b) in enumerate(r.blocks)

@@ -728,6 +728,36 @@ Ryzen 9 5900HX. The bound of Lemma 4 is a worst case. The measured second moment
 16 times smaller (``\mu = 4``) to 530 times smaller (``\mu = 1.1``), so the standard
 error is usually far below the guaranteed half-width.
 
+**Sequential importance sampling** (`:sis`) is for non-negative matrices: Rasmussen's
+unbiased estimator [Rasmussen1994](@cite), with the refinements of
+[ElbekEtAl2026](@citet) (a preprint; their variant `local_threshold`). Each fine
+Dulmage–Mendelsohn block is scaled to a doubly stochastic ``S`` first, with
+``\operatorname{per}(B) = \operatorname{per}(S)\, e^{-\sum\log r_i - \sum\log c_j}``. A
+trajectory matches the block one pair at a time:
+
+* it takes the active vertex, row or column, of least remaining degree (buckets kept
+  incrementally, ``O(n + \mathrm{nnz})`` per trajectory);
+* it draws a partner with probability proportional to its entry times the partner's
+  current scaling factor, and multiplies the weight by entry / probability;
+* after the step, the rows and columns within two steps of the removed pair are
+  renormalised against the scaling before the step (the paper's Local repair);
+* when the chosen pair's scaled entry is below 0.33, the residual is filtered by the
+  Dulmage–Mendelsohn decomposition. Entries on no perfect matching are dropped, or the
+  trajectory ends with weight 0 if there is none.
+
+The weight's expectation is the permanent: expanding along the chosen vertex shows it
+step by step, since the vertex choice depends only on the history, every entry with a
+positive child permanent has a positive probability, and filtering removes only entries
+whose child permanent is zero. The estimate is the mean weight, with its relative
+standard error as `logstderr` and the effective sample size ``(\sum w)^2/\sum w^2`` as
+`ess`. With `marginals = true`, the weighted frequency with which each entry is used
+estimates its marginal ``a_{ij}\operatorname{per}(A_{ij})/\operatorname{per}(A)``. The
+certified bracket of `permanent_bounds` is reported alongside, and an estimate outside
+it is flagged in `status`. Weights are kept as logarithms. Trajectories run in blocks
+of 256 on independent streams, reduced in a fixed order, so results do not depend on
+the number of threads. Estimating each block separately avoids the weight dispersion
+that whole-matrix trajectories accumulate across blocks.
+
 **The Bethe approximation** (`:bethe`) is `bethe_permanent` with the bracket of
 `permanent_bounds` (above). The Bethe permanent is itself a lower bound. On dense
 matrices van der Waerden's bound can be larger, and the value is then raised to it.
@@ -735,12 +765,55 @@ matrices van der Waerden's bound can be larger, and the value is then raised to 
 **`:auto`** splits the matrix into its fine Dulmage–Mendelsohn blocks. For each block it
 uses the exact value when `plan` estimates at most `maxwork` units of work. Otherwise it
 uses the walk when ``\mu \ge`` `mumin` (and `allow_random`), with the certified bracket
-of `permanent_bounds` for a non-negative real block. Otherwise it uses the Bethe
-approximation for a non-negative real block, and otherwise it refuses, naming the
-block. Logarithms and bounds add over the blocks, and standard errors combine as a root
+of `permanent_bounds` for a non-negative real block. Otherwise, for a non-negative real
+block, it uses sequential importance sampling (or the Bethe approximation when
+`allow_random = false`), and otherwise it refuses, naming the block. Logarithms and bounds add over the blocks, and standard errors combine as a root
 sum of squares (each block has its own random stream). A sampled estimate that falls
 outside its certified bracket is reported in `status`. `MatrixPermanents.plan(A)`
 reports the regime and ``\mu`` that `:auto` would use.
+
+## Hafnians and the permanental polynomial
+
+**Hafnian and loop hafnian.** For a symmetric ``A`` of order ``n = 2N``, `hafnian`
+and `loop_hafnian` use the power-trace formula of [BjorklundGuptQuesada2019](@citet).
+Pair the vertices as ``(1,2), (3,4), \dots``. For a subset ``Z`` of the pairs, let
+``A_Z`` be the rows and columns of those pairs, ``X`` the swap within each pair,
+``B = XA_Z`` and ``v`` the diagonal of ``A_Z``. Then
+
+```math
+\operatorname{haf}(A) = \sum_{Z} (-1)^{N-|Z|}\,[\lambda^N]
+\exp\Bigl(\sum_{k=1}^{N} \frac{\operatorname{tr}B^k}{2k}\lambda^k\Bigr),
+```
+
+and the loop hafnian adds ``v B^{k-1} X v^{\mathsf T}/2`` to the ``k``-th term.
+Inclusion–exclusion over ``Z`` leaves exactly the families of closed alternating walks
+(and, with loops, open walks between two loops) that use every pair once, which are
+the perfect matchings. The loop term is the weight of the open walks
+``x \to X(x) \to y_1 \to X(y_1) \to \dots``, a step ``X(y) \to y'`` weighing
+``(XA_Z)_{y y'}``. As extracted from the preprint, eq. (3.26) prints it as
+``v(XB)^{k-1}v^{\mathsf T}``, which gives ``\operatorname{lhaf}`` of
+``\operatorname{diag}(2, 1)`` as 2.5 instead of 2. The form above agrees with
+brute-force enumeration in the tests.
+
+The paper takes the traces from a Schur decomposition, in ``O(n^3)`` per subset. That
+step is not exact, and it would need LAPACK, so here they come from powers of ``B`` up
+to ``\lceil N/2\rceil`` (``\operatorname{tr}B^{a+b} = \sum_{ij}(B^a)_{ij}(B^b)_{ji}``),
+``O(n^4 2^{n/2})`` in all. The coefficients ``e_m`` of the exponential satisfy
+``2m\,e_m = \sum_{k=1}^m h_k e_{m-k}``, where ``h_k`` is the ``k``-th trace plus ``k``
+times the loop term. For exact types ``E_m = m!\,2^m e_m`` obeys the division-free
+recurrence ``E_m = \sum_k h_k E_{m-k} 2^{k-1}(m-1)!/(m-k)!``, computed in `BigInt` (or
+`Rational{BigInt}`). The sum over ``Z`` is divided by ``N!\,2^N`` once, exactly.
+Floating-point matrices use the recurrence directly; the alternating sum cancels as
+Ryser's formula does. An odd-order loop hafnian gets an isolated vertex with a unit
+loop. The subsets are summed in fixed blocks in order.
+
+**Permanental polynomial.** `permanental_polynomial(A)` returns the coefficients of
+``\operatorname{per}(xI + A) = \sum_k c_k x^{n-k}``, where ``c_k`` is the sum of the
+``k\times k`` principal sub-permanents. It evaluates ``\operatorname{per}(xI + A)``
+exactly at ``x = 0, \dots, n`` with `permanent` in the wide exact type. It then
+interpolates with Newton's forward differences, ``\Delta^k p(0)/k!`` in the falling
+factorial basis, expanded to powers of ``x``. All arithmetic is exact, and
+floating-point input is refused.
 
 ## Threads and determinism
 

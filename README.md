@@ -82,8 +82,12 @@ true
   randomised estimate with its standard error and a guaranteed bound, reproducible
   from its seed on any number of threads: Gurvits' estimator (additive error) for any
   matrix, Mann's walk estimator (relative error) for diagonally or permutationally
-  dominant ones, and with `method = :auto` exact, walk or Bethe values per block, with
-  certified bounds for non-negative matrices.
+  dominant ones, sequential importance sampling (unbiased, with edge marginals) for
+  non-negative ones, and with `method = :auto` exact, walk, SIS or Bethe values per
+  block, with certified bounds for non-negative matrices.
+* Hafnians and loop hafnians of symmetric matrices (`hafnian`, `loop_hafnian`), and
+  the permanental polynomial `per(xI + A)` (`permanental_polynomial`), exactly for
+  exact types.
 
 See the [documentation](https://randsley.github.io/MatrixPermanents.jl/dev/) for the
 algorithms, the exactness and overflow policy, and how `:auto` is calibrated.

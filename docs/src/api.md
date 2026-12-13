@@ -34,6 +34,10 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | run on a GPU | `using CUDA` (or `Metal`), then `permanent(A; backend = CUDABackend())` |
 | estimate a permanent too large to compute | `permanent_estimate(A; method = :auto)`: exact, walk or Bethe per block, with standard error and certified bounds |
 | estimate a diagonally (or permutationally) dominant permanent to a relative error | `permanent_estimate(A; method = :walk, rtol = 0.01)`: Mann's walk estimator, for dominance factor μ ≥ 1.25 |
+| count perfect matchings of a general (non-bipartite) graph | `hafnian(A)` for symmetric `A`; `loop_hafnian(A)` counts matchings with loops weighted by the diagonal |
+| get the coefficients of per(xI + A), or of per(I + λA) in λ | `permanental_polynomial(A)` (exact entries): `[1, tr A, …, per A]` |
+| estimate the permanent of a large sparse non-negative matrix | `permanent_estimate(A; method = :sis, nsamples = 10^5)`: unbiased sequential importance sampling, with effective sample size and a certified bracket |
+| estimate edge marginals a_ij per(A_ij)/per(A) of a non-negative matrix | `permanent_estimate(A; method = :sis, marginals = true).marginals` |
 | estimate any square permanent with an additive guarantee | `permanent_estimate(A; nsamples = 10^7)` (Gurvits): estimate, standard error and a guaranteed bound |
 | see whether the walk estimator applies | `MatrixPermanents.plan(A).regime` and `.mu` |
 | make an estimate reproducible | `permanent_estimate(A; seed = 1)`; the result is the same on any number of threads |
@@ -66,6 +70,9 @@ MatrixPermanents.BethePermanent
 MatrixPermanents.sinkhorn
 permanent_estimate
 MatrixPermanents.PermanentEstimate
+hafnian
+loop_hafnian
+permanental_polynomial
 MatrixPermanents.plan
 MatrixPermanents.PermanentPlan
 MatrixPermanents.exact_halving

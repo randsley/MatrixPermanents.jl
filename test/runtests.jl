@@ -1212,7 +1212,9 @@ end
         W = [i == j ? 1.0 + 0im : 0.02im for i in 1:30, j in 1:30]
         print(repr(reinterpret(UInt64, [permanent(A)])), repr(permanent_bounds(B)),
               repr(bethe_permanent(B).beliefs), repr(permanent_minors(A[1:12, 1:12])),
-              repr(permanent_estimate(W; method = :walk, nsamples = 50_000, seed = 1)))
+              repr(permanent_estimate(W; method = :walk, nsamples = 50_000, seed = 1)),
+              repr(permanent_estimate(B; method = :sis, nsamples = 2000, seed = 1).logvalue),
+              repr(loop_hafnian(A[1:16, 1:16] + transpose(A[1:16, 1:16]))))
     """
     project = dirname(Base.active_project())
     out(t) = read(`$(Base.julia_cmd()) --startup-file=no -t $t --project=$project -e $script`, String)
@@ -1749,6 +1751,13 @@ end
         MP._walk_block(W, UInt64(1), 1, 1000)
         @test (@allocated MP._walk_block(W, UInt64(1), 1, 1000)) <= 512
     end
+    # A SIS trajectory without filtering (3 × 3 of ones: every scaled entry ≥ 1/3)
+    # allocates nothing.
+    g = MP._sis_graph(ones(3, 3))
+    W = MP._SISWork(g)
+    st = MP._xoshiro_stream(UInt64(1), 1)
+    MP._sis_trajectory!(W, g, st)
+    @test (@allocated MP._sis_trajectory!(W, g, st)) == 0
 end
 
 @testset "permanent_estimate" begin
@@ -1912,7 +1921,7 @@ end
     @test occursin("atol", msg(() -> permanent_estimate(D; rtol = 0.1)))
     @test occursin("(0, 1]", msg(() -> permanent_estimate(D; method = :walk, rtol = 2)))
     @test occursin("not both", msg(() -> permanent_estimate(D; method = :walk, rtol = 0.1, nsamples = 10)))
-    @test occursin("unknown method", msg(() -> permanent_estimate(D; method = :sis)))
+    @test occursin("unknown method", msg(() -> permanent_estimate(D; method = :nope)))
     @test occursin("more than can be drawn",
                    msg(() -> permanent_estimate(dominant(rng, 200, 1.3); method = :walk, rtol = 1e-6)))
     # Gurvits' estimator keeps its values and gains the log-scale fields.
@@ -1932,7 +1941,7 @@ end
     @test abs(b.estimate - permanent(N8)) <= b.bound && b.conf == 1
     @test occursin("non-negative", msg(() -> permanent_estimate(randn(rng, 4, 4); method = :bethe)))
     # :auto, each branch: exact; walk (with a certified bracket for a non-negative block);
-    # Bethe; and none.
+    # SIS, or Bethe without random methods; and none.
     a = permanent_estimate(rand(rng, 6, 6); method = :auto)
     @test a.method === :exact && length(a.blocks) == 1
     W = [i == j ? 1.0 : 0.01 for i in 1:40, j in 1:40]
@@ -1940,7 +1949,9 @@ end
     @test a.method === :walk && a.regime === :dominant && isfinite(a.loglower) && isfinite(a.logupper)
     @test a.loglower <= a.logvalue <= a.logupper && a.status === :ok
     @test MP.plan(W).regime === :dominant && MP.plan(W).mu ≈ 1 / 0.39
-    a = permanent_estimate(N8; method = :auto, maxwork = 10)
+    a = permanent_estimate(N8; method = :auto, maxwork = 10, seed = 1)
+    @test a.method === :sis && a.loglower <= logpermanent(N8)[1] <= a.logupper
+    a = permanent_estimate(N8; method = :auto, maxwork = 10, allow_random = false)
     @test a.method === :bethe && a.loglower <= logpermanent(N8)[1] <= a.logupper
     @test permanent_estimate(W; method = :auto, allow_random = false).method === :bethe
     G = randn(rng, 12, 12)
@@ -1959,13 +1970,18 @@ end
     M[1:4, 1:4] = B1; M[5:16, 5:16] = B2; M[17:26, 17:26] = B3
     M[1:4, 5:26] = rand(rng, 4, 22)                         # on no perfect matching
     a = permanent_estimate(M; method = :auto, maxwork = 5000, nsamples = 20_000, seed = 2)
-    @test [p.method for p in a.blocks] == [:exact, :walk, :bethe]
+    @test [p.method for p in a.blocks] == [:exact, :walk, :sis]
     @test a.method === :mixed && a.regime === :general && a.mu == a.blocks[2].mu
     @test a.logvalue ≈ sum(p.logvalue for p in a.blocks)
     @test a.loglower ≈ sum(p.loglower for p in a.blocks) && a.logupper ≈ sum(p.logupper for p in a.blocks)
-    @test a.logstderr == a.blocks[2].logstderr && a.nsamples == 20_000 && a.seed == 2
+    @test a.logstderr ≈ hypot(a.blocks[2].logstderr, a.blocks[3].logstderr)
+    @test a.nsamples == 40_000 && a.seed == 2 && a.ess == a.blocks[3].ess
     @test isfinite(a.loglower) && a.loglower <= logpermanent(M)[1] <= a.logupper
-    @test isnan(a.bound)                                     # a sampled and a Bethe block
+    @test abs(a.logvalue - logpermanent(M)[1]) <= 4a.logstderr
+    @test isnan(a.bound)                                     # two sampled blocks
+    a = permanent_estimate(M; method = :auto, maxwork = 5000, nsamples = 20_000, seed = 2,
+                           allow_random = false)
+    @test [p.method for p in a.blocks] == [:exact, :bethe, :bethe]
     @test MP.plan(M).regime === :exact                       # at the default maxwork
     # Signed: exact block times a walk block, within 4 standard errors of the exact value,
     # with the walk block's relative half-width.
@@ -1990,8 +2006,145 @@ end
     @test occursin("PermanentEstimate (method :walk", sprint(show, MIME"text/plain"(), r))
     t = sprint(show, MIME"text/plain"(), permanent_estimate(M; method = :auto, maxwork = 5000,
                                                              nsamples = 1000, seed = 2))
-    @test occursin("block 3: PermanentEstimate (method :bethe", t) && occursin("certified", t)
+    @test occursin("block 3: PermanentEstimate (method :sis", t) && occursin("certified", t)
+    @test occursin("ESS", t)
     @test occursin("regime", sprint(show, MIME"text/plain"(), MP.plan(W)))
+end
+
+@testset "sequential importance sampling (:sis)" begin
+    MP = MatrixPermanents
+    rng = Xoshiro(20261214)
+    msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
+    # Pinned: per = 45.
+    A4 = [1.0 2 0 1; 0 1 3 1; 2 0 1 1; 1 1 0 2]
+    r = permanent_estimate(A4; method = :sis, nsamples = 1000, seed = 2026)
+    @test r isa MP.PermanentEstimate{Float64} && r.method === :sis && r.regime === :general
+    @test r.logvalue == 3.7715181544899004 && r.logstderr == 0.01728509793341076
+    @test r.ess == 770.1337000722515 && r.nsamples == 1000 && r.seed == 2026
+    @test abs(r.logvalue - log(45)) <= 3r.logstderr && r.loglower <= log(45) <= r.logupper
+    @test r.status === :ok && r.phase == 1.0 && isnan(r.bound) && r.marginals === nothing
+    # Coverage: the exact value within 4 standard errors over 300 seeds, on dense, sparse
+    # weighted and 0/1 matrices.
+    for A in (rand(rng, 10, 10),
+              (rand(rng, 16, 16) .< 0.25) .* rand(rng, 16, 16) .+ [i == j for i in 1:16, j in 1:16],
+              Float64.((rand(rng, 18, 18) .< 0.2) .| [i == j || j == mod1(i + 1, 18) for i in 1:18, j in 1:18]))
+        l = logpermanent(A)[1]
+        rs = [permanent_estimate(A; method = :sis, nsamples = 500, seed = s, threads = false)
+              for s in 1:300]
+        @test count(r -> abs(r.logvalue - l) <= 4r.logstderr, rs) >= 297
+        @test all(r -> r.status === :ok && r.loglower <= l <= r.logupper, rs)
+    end
+    # Unbiased: the mean of the estimates over 4000 runs of 50 trajectories each.
+    B = rand(rng, 8, 8) .* (rand(rng, 8, 8) .< 0.5) .+ [i == j for i in 1:8, j in 1:8]
+    es = [permanent_estimate(B; method = :sis, nsamples = 50, seed = s, threads = false).estimate
+          for s in 1:4000]
+    m = sum(es) / 4000
+    @test abs(m - permanent(B)) <= 4 * sqrt(sum(abs2, es .- m) / 3999 / 4000)
+    # Self-normalised edge marginals against the exact a_ij per(A_ij) / per(A).
+    A = (rand(rng, 18, 18) .< 0.3) .* rand(rng, 18, 18) .+ [i == j for i in 1:18, j in 1:18]
+    r = permanent_estimate(A; method = :sis, nsamples = 50_000, seed = 2, marginals = true)
+    @test maximum(abs, r.marginals .- A .* permanent_minors(A) ./ permanent(A)) < 0.03
+    @test all(x -> isapprox(x, 1; atol = 1e-12), sum(r.marginals; dims = 2))
+    @test all(r.marginals[A .== 0] .== 0)
+    # The same on any number of threads.
+    x = permanent_estimate(A; method = :sis, nsamples = 3000, seed = 5, threads = false, marginals = true)
+    y = permanent_estimate(A; method = :sis, nsamples = 3000, seed = 5, marginals = true)
+    @test x.logvalue === y.logvalue && x.logstderr === y.logstderr && x.ess === y.ess &&
+          x.marginals == y.marginals
+    # Blocks: a permuted block-diagonal matrix is estimated block by block.
+    P = zeros(40, 40)
+    for s in (1, 21)
+        P[s:s+19, s:s+19] = Float64.(rand(rng, 20, 20) .> 0.6) .+ [i == j for i in 1:20, j in 1:20]
+    end
+    P = min.(P, 1.0)[randperm(rng, 40), randperm(rng, 40)]
+    r = permanent_estimate(P; method = :sis, nsamples = 5000, seed = 1, marginals = true)
+    @test length(r.blocks) >= 2 && abs(r.logvalue - logpermanent(P)[1]) <= 4r.logstderr
+    @test r.ess == minimum(b.ess for b in r.blocks if !isnan(b.ess))
+    @test all(x -> isapprox(x, 1; atol = 1e-12), sum(r.marginals; dims = 1))
+    # Exact cases: no perfect matching, empty, triangular (blocks of size 1).
+    @test permanent_estimate([1 1 0; 1 1 0; 1 1 0]; method = :sis).estimate == 0
+    @test permanent_estimate(zeros(0, 0); method = :sis).estimate == 1
+    t = permanent_estimate([1 2 0; 0 3 4; 0 0 5]; method = :sis, marginals = true)
+    @test t.estimate ≈ 15 && t.loglower == t.logupper && t.marginals == [1 0 0; 0 1 0; 0 0 1]
+    # :auto with marginals: an exact block and a sampled one.
+    M = zeros(14, 14)
+    M[1:4, 1:4] = rand(rng, 4, 4); M[5:14, 5:14] = rand(rng, 10, 10); M[1:4, 5:14] .= 1
+    a = permanent_estimate(M; method = :auto, maxwork = 5000, nsamples = 20_000, seed = 3,
+                           marginals = true)
+    @test [b.method for b in a.blocks] == [:exact, :sis]
+    @test maximum(abs, a.marginals .- M .* permanent_minors(M) ./ permanent(M)) < 0.03
+    @test a.marginals[1:4, 1:4] ≈ M[1:4, 1:4] .* permanent_minors(M[1:4, 1:4]) ./ permanent(M[1:4, 1:4])
+    # Refusals.
+    @test occursin("non-negative", msg(() -> permanent_estimate(randn(rng, 5, 5); method = :sis)))
+    @test occursin("nsamples", msg(() -> permanent_estimate(A4; method = :sis, rtol = 0.1)))
+    @test occursin("marginals", msg(() -> permanent_estimate(A4; method = :walk, marginals = true)))
+end
+
+@testset "hafnian, loop hafnian and permanental polynomial" begin
+    rng = Xoshiro(20261215)
+    msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
+    # Brute force: expand along the first remaining vertex (and its loop).
+    function bf(A, loops)
+        rec(rem) = begin
+            isempty(rem) && return one(eltype(A))
+            i, rest = rem[1], rem[2:end]
+            s = loops ? A[i, i] * rec(rest) : zero(eltype(A))
+            for (k, j) in enumerate(rest)
+                s += A[i, j] * rec([rest[1:k-1]; rest[k+1:end]])
+            end
+            s
+        end
+        rec(collect(1:size(A, 1)))
+    end
+    for n in 0:10, T in (Int, Rational{Int}, Complex{Int}, Float64, ComplexF64)
+        X = T === Rational{Int} ? rand(rng, -3:3, n, n) .// rand(rng, 1:3, n, n) :
+            T === Complex{Int} ? complex.(rand(rng, -3:3, n, n), rand(rng, -3:3, n, n)) :
+            T === Int ? rand(rng, -3:3, n, n) : randn(rng, T, n, n)
+        A = X + transpose(X)
+        for (f, loops) in ((hafnian, false), (loop_hafnian, true))
+            v, b = f(A), bf(A, loops)
+            if T <: Union{Float64, ComplexF64}
+                @test isapprox(v, b; rtol = 1e-9, atol = 1e-9) && v isa T
+            else
+                @test v == b && v isa MatrixPermanents._result_type(T)
+            end
+        end
+    end
+    # Closed forms: (2k - 1)!! perfect matchings of K_2k, the telephone numbers for the
+    # matchings of K_n, and haf([0 W; Wᵀ 0]) = per(W).
+    @test [hafnian(ones(Int, 2k, 2k)) for k in 0:6] == [1, 1, 3, 15, 105, 945, 10395]
+    @test [loop_hafnian(ones(Int, n, n)) for n in 0:10] == [1, 1, 2, 4, 10, 26, 76, 232, 764, 2620, 9496]
+    @test hafnian(ones(Int, 7, 7)) == 0
+    W = rand(rng, -5:5, 7, 7); Z = zeros(Int, 7, 7)
+    @test hafnian([Z W; transpose(W) Z]) == permanent(W)
+    Wf = randn(rng, 8, 8)
+    @test hafnian([zeros(8, 8) Wf; transpose(Wf) zeros(8, 8)]) ≈ permanent(Wf)
+    @test hafnian(ones(Int, 20, 20)) == prod(1:2:19)                   # 19!! exactly
+    @test hafnian(ones(30, 30)) ≈ prod(1.0:2:29)
+    # Overflow is named; the wide form computes it.
+    @test_throws OverflowError hafnian(fill(1000, 20, 20))
+    @test hafnian(BigInt, fill(1000, 20, 20)) == big(1000)^10 * prod(big(1):2:19)
+    # The same on any number of threads.
+    S = randn(rng, ComplexF64, 24, 24); S = S + transpose(S)
+    @test hafnian(S; threads = false) === hafnian(S) && loop_hafnian(S; threads = false) === loop_hafnian(S)
+    # Refusals.
+    @test occursin("symmetric", msg(() -> hafnian([1 2; 3 4])))
+    @test occursin("square", msg(() -> loop_hafnian(ones(2, 3))))
+    @test occursin("not supported", msg(() -> hafnian(GF7.(ones(Int, 4, 4)))))
+    # Permanental polynomial: c_k is the sum of the k × k principal sub-permanents.
+    subsets(n, k) = k == 0 ? [Int[]] : [[s; j] for j in k:n for s in subsets(j - 1, k - 1)]
+    for A in (rand(rng, -2:2, 6, 6), rand(rng, -3:3, 5, 5) .// rand(rng, 1:4, 5, 5),
+              complex.(rand(rng, -2:2, 5, 5), rand(rng, -2:2, 5, 5)))
+        n = size(A, 1)
+        c = permanental_polynomial(A)
+        @test c == [k == 0 ? 1 : sum(permanent(A[s, s]) for s in subsets(n, k)) for k in 0:n]
+        @test c[1] == 1 && c[2] == sum(A[i, i] for i in 1:n) && c[end] == permanent(A)
+    end
+    @test permanental_polynomial([1 2; 3 4]) == [1, 5, 10] && eltype(permanental_polynomial([1 2; 3 4])) == BigInt
+    @test permanental_polynomial(zeros(Int, 0, 0)) == [1]
+    @test permanental_polynomial(ones(Int, 8, 8)) == [binomial(8, k) * factorial(k) for k in 0:8]
+    @test occursin("rationalize", msg(() -> permanental_polynomial(rand(rng, 3, 3))))
+    @test occursin("square", msg(() -> permanental_polynomial(ones(Int, 2, 3))))
 end
 
 @testset "type stability (JET)" begin
@@ -2043,14 +2196,28 @@ end
         W = MP._walk_tables(B, π)
         @test_opt target_modules = (MatrixPermanents,) MP._walk_block(W, UInt64(1), 1, 100)
         @test_opt target_modules = (MatrixPermanents,) MP._walk_estimate(B, π, 100, UInt64(1), false)
-        @test_opt target_modules = (MatrixPermanents,) MP._auto_estimate(A, 100, nothing, 0.99, UInt64(1), false, 1.25, 1e10, true)
+        @test_opt target_modules = (MatrixPermanents,) MP._auto_estimate(A, 100, nothing, 0.99, UInt64(1), false, 1.25, 1e10, true, false)
         for m in (:gurvits, :walk, :exact, :auto)
             @test_call permanent_estimate(A; method = m, nsamples = 100, seed = 1)
             @inferred permanent_estimate(A; method = m, nsamples = 100, seed = 1)
         end
     end
+    sym(X) = X + transpose(X)
+    for A in (sym(randn(8, 8)), sym(rand(-3:3, 6, 6)), sym(randn(ComplexF64, 6, 6)))
+        @test_opt target_modules = (MatrixPermanents,) hafnian(A)
+        @test_opt target_modules = (MatrixPermanents,) loop_hafnian(A)
+        @inferred hafnian(A)
+        @inferred loop_hafnian(A)
+    end
+    @test_opt target_modules = (MatrixPermanents,) permanental_polynomial(rand(-2:2, 5, 5))
+    @inferred permanental_polynomial(rand(-2:2, 5, 5))
     @test_call permanent_estimate(rand(5, 5); method = :bethe)
     @inferred permanent_estimate(rand(5, 5); method = :bethe)
+    @test_call permanent_estimate(rand(5, 5); method = :sis, nsamples = 100, marginals = true)
+    @inferred permanent_estimate(rand(5, 5); method = :sis, nsamples = 100, marginals = true)
+    g = MP._sis_graph(rand(Xoshiro(1), 8, 8))
+    @test_opt target_modules = (MatrixPermanents,) MP._sis_block(g, UInt64(1), 1, 10, zeros(length(g.w)))
+    @test_opt target_modules = (MatrixPermanents,) MP._sis_estimate(g, 100, UInt64(1), false, true)
 end
 
 @testset "Code quality (Aqua.jl)" begin

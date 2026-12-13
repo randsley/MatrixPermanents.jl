@@ -61,6 +61,24 @@
   certified bracket), `method = :exact`, and **`method = :auto`**, which takes each fine
   Dulmage–Mendelsohn block exactly within `maxwork`, else by the walk (with the
   certified bracket for a non-negative block), else by Bethe, and combines the blocks.
+* **`hafnian(A)`** and **`loop_hafnian(A)`** for symmetric matrices: perfect matchings
+  of general graphs, with loops weighted by the diagonal for `loop_hafnian`. They use
+  the power-trace formula of Björklund, Gupt and Quesada, with traces from matrix
+  powers (`O(n⁴ 2^(n/2))`). Exact types are computed exactly (`BigInt`, one exact
+  division at the end), floating point in floating point, the same on any number of
+  threads.
+* **`permanental_polynomial(A)`**: the coefficients of `per(xI + A)` (equivalently of
+  `per(I + λA)` in `λ`), exactly, by evaluating at `n + 1` integer points with
+  `permanent` and interpolating.
+* **`permanent_estimate(A; method = :sis)`** for non-negative matrices: Rasmussen's
+  unbiased sequential importance sampling with two-sided minimum-degree ordering,
+  Sinkhorn-scaled proposals repaired locally after each step, and Dulmage–Mendelsohn
+  filtering when the chosen entry's scaled value is small (Elbek et al.,
+  arXiv:2608.15390), per fine block. It reports the effective sample size, the
+  certified bracket of `permanent_bounds`, and with `marginals = true` the
+  self-normalised edge marginals. `method = :auto` uses it for non-negative blocks
+  that are neither small enough to compute nor dominant (`:bethe` with
+  `allow_random = false`).
 * **`PermanentEstimate`**: `permanent_estimate` returns this struct instead of a named
   tuple. It has the log-scale value and phase, certified bounds, the log-scale standard
   error, the method, regime, μ, status and per-block results. The fields of the named

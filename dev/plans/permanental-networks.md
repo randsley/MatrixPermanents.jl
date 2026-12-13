@@ -419,6 +419,17 @@ tests still pass through the compatibility properties.
 
 ## Phase 5 — Unbiased sequential importance sampling (PermanentalNetworks v0.2)
 
+> **Status (2026-12-14): implemented** (src/sis.jl, src/hafnian.jl,
+> src/polynomial.jl). `:sis` is the paper's `local_threshold` variant (two-sided
+> minimum degree, Local repair after every step, DM when the chosen scaled entry is
+> below 0.33) run per fine block on the Sinkhorn-scaled block. `:auto` uses it for
+> non-negative blocks that are neither exact nor dominant. Every estimate carries the
+> certified bracket and is checked against it (`status`). Not done (optional): the
+> Bethe-BP proposals of Chen & Liu and the Narang–Perkins correction. Hafnians use the
+> Björklund–Gupt–Quesada power-trace formula with traces from matrix powers. The loop
+> term as extracted from eq. (3.26) is wrong for diag(2, 1); the implemented form is
+> derived from the paper's walk definition and checked by brute force.
+
 - `permanent_estimate(A; method = :sis)` for non-negative real matrices: Rasmussen's
   estimator with two-sided minimum-degree vertex ordering, proposals from Sinkhorn
   scaling refreshed adaptively, and Dulmage–Mendelsohn filtering triggered by the
