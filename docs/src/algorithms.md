@@ -663,6 +663,85 @@ Waerden's ``\operatorname{per}(S) \ge n!/n^n`` for each doubly stochastic block,
 ``F(S)``. All bounds are certified up to floating-point rounding (the doubly stochastic
 matrices used are so only to rounding, and to the tolerance for ``S``).
 
+## Estimates: `permanent_estimate`
+
+`permanent_estimate` returns a [`PermanentEstimate`](@ref MatrixPermanents.PermanentEstimate):
+the value on a log scale with its phase, a sampling standard error, and certified
+bounds, kept in separate fields. Four methods produce one.
+
+**Gurvits' estimator** (`:gurvits`, the default) samples Glynn's formula: for ``x``
+uniform on ``\{\pm1\}^n``, ``X = \prod_i x_i \prod_j (Ax)_j`` has mean
+``\operatorname{per}(A)`` and ``|X| \le \|A\|_2^n``. Its error is additive, of order
+``\|A\|_2^n/\sqrt N``, so it gives a relative error only when the permanent is not much
+smaller than ``\|A\|_2^n``.
+
+**Mann's walk estimator** (`:walk`) gives a relative error for permutationally dominant
+matrices [Mann2026](@cite) (a preprint). Let ``\pi(u)`` be the column of the largest
+entry of row ``u``. ``A`` is ``\mu``-permutationally dominant if ``\pi`` is a
+permutation and ``\mu\sum_{v\ne\pi(u)}|a_{uv}| \le |a_{u\pi(u)}|`` for every row. The
+package takes the larger ``\mu`` of ``A`` and ``A^{\mathsf T}``; for ``I + \lambda A``
+with ``A`` non-negative with zero diagonal, that is ``1/(\lambda\, r(A))``, with
+``r(A)`` the smaller of the largest row sum and the largest column sum. Writing the
+permanent as a sum over permutations ``\sigma`` relative to ``\pi`` and grouping each
+``\sigma`` by its cycles of length at least 2 gives a polymer model
+(Mann, Lemma 1):
+
+```math
+\operatorname{per}(A) = \Bigl(\prod_u a_{u\pi(u)}\Bigr) Z, \qquad
+Z = \sum_{\Gamma} \prod_{\gamma\in\Gamma} w_\gamma, \qquad
+w_\gamma = \prod_{u\in\gamma} \frac{a_{u\pi(\gamma(u))}}{a_{u\pi(u)}},
+```
+
+summed over sets ``\Gamma`` of vertex-disjoint cycles. For ``\mu > 1``, ``\log Z`` is an
+absolutely convergent sum over closed walks: loop erasure maps the closed walks from
+``u`` one to one onto the pyramids of Viennot's heaps of pieces whose last cycle
+contains ``u`` (Lemmas 2–3). One sample is a random walk: start at a uniform row ``u``.
+From ``v``, step to ``x \ne v`` with probability ``|a_{v\pi(x)}|/|a_{v\pi(v)}|``, or
+stop with the remaining probability, at least ``1 - 1/\mu``. Erase loops as they close.
+Each return to ``u`` closes a cycle ``\gamma``; with ``\Gamma`` the cycles erased so
+far, add
+
+```math
+(-1)^{|\Gamma|-1}\,\frac{n}{|\Gamma|\,|\gamma|}\prod_{\gamma'\in\Gamma}\frac{w_{\gamma'}}{|w_{\gamma'}|}
+```
+
+to ``X``. Then ``\mathbb E[X] = \log Z`` and ``\mathbb E|X|^2 \le
+n^2(\mu^2+1)/(4(\mu^2-1)^2)``, and a walk takes ``\mu/(\mu-1)`` steps on average
+(Lemma 4). Each step costs ``O(1)`` with one alias table per row (``O(n^2)`` to build).
+The product of the phases of the erased cycles is the product of the phases of the
+steps taken, so it is kept as a running product. The estimate is
+``\sum_u\log a_{u\pi(u)} + \bar X``, and the standard error of ``\bar X`` is the
+standard error of the log-permanent.
+
+With `rtol` ``=\varepsilon``, the number of samples comes from Chebyshev's inequality
+with the bound of Lemma 4. ``N = \lceil 4\,\mathbb E|X|^2/(\delta\varepsilon^2)\rceil``
+makes ``|\bar X - \log Z| < \varepsilon/2`` with probability at least ``1-\delta``.
+That gives ``|\operatorname{per} - \hat Z| \le (e^{\varepsilon/2}-1)|\operatorname{per}| \le
+\varepsilon|\operatorname{per}|``, since ``|1-e^z| \le e^{|z|}-1``. At ``\delta = 1/6``
+this is Mann's Theorem 5, ``N = \lceil 6n^2\varepsilon^{-2}(\mu^2+1)/(\mu^2-1)^2\rceil``.
+The reported `bound` is the same inequality at the ``N`` used and the confidence
+`conf`. Both the cost of a sample, ``\propto 1/(\mu-1)``, and the guaranteed ``N``,
+``\propto 1/(\mu-1)^2``, grow as ``\mu \to 1``. Hence the floor ``\mu \ge 1.25``
+(`mumin`): at ``n = 25`` and ``\varepsilon = 0.01``, ``\delta = 1/6``, the guarantee
+needs about 15 s at ``\mu = 1.25`` and 200 s at ``\mu = 1.1`` on one core of an AMD
+Ryzen 9 5900HX. The bound of Lemma 4 is a worst case. The measured second moments were
+16 times smaller (``\mu = 4``) to 530 times smaller (``\mu = 1.1``), so the standard
+error is usually far below the guaranteed half-width.
+
+**The Bethe approximation** (`:bethe`) is `bethe_permanent` with the bracket of
+`permanent_bounds` (above). The Bethe permanent is itself a lower bound. On dense
+matrices van der Waerden's bound can be larger, and the value is then raised to it.
+
+**`:auto`** splits the matrix into its fine Dulmage–Mendelsohn blocks. For each block it
+uses the exact value when `plan` estimates at most `maxwork` units of work. Otherwise it
+uses the walk when ``\mu \ge`` `mumin` (and `allow_random`), with the certified bracket
+of `permanent_bounds` for a non-negative real block. Otherwise it uses the Bethe
+approximation for a non-negative real block, and otherwise it refuses, naming the
+block. Logarithms and bounds add over the blocks, and standard errors combine as a root
+sum of squares (each block has its own random stream). A sampled estimate that falls
+outside its certified bracket is reported in `status`. `MatrixPermanents.plan(A)`
+reports the regime and ``\mu`` that `:auto` would use.
+
 ## Threads and determinism
 
 The ``2^b`` Gray-code indices are cut into ``2^{\min(9,\max(0,\,b-12))}`` contiguous

@@ -42,6 +42,13 @@ What [`MatrixPermanents.plan`](@ref) found for a matrix. Fields:
 * `blocks`: for `method === :blocks`, the plans of the blocks: the diagonal blocks of
   the fine decomposition for a square matrix, the connected components otherwise.
 * `note`: an explanation, where one is useful.
+* `regime`, `mu`: what [`permanent_estimate`](@ref) with `method = :auto` does:
+  `:exact` when `cost` is at most its default `maxwork` (``10^{10}``), else `:dominant`
+  when Mann's walk estimator applies (the dominance factor `mu` is at least 1.25), else
+  `:general`; for a block plan, the hardest of its blocks. `mu` is
+  ``1 / \\max_u \\sum_{v \\ne \\pi(u)} |a_{uv}| / |a_{u\\pi(u)}|`` for the better of
+  ``A`` and ``A^{\\mathsf T}``, with ``\\pi(u)`` the column of the largest entry of row
+  ``u`` (`0.0` when those columns are not a permutation; `NaN` where not computed).
 """
 struct PermanentPlan
     size::Tuple{Int, Int}
@@ -58,6 +65,8 @@ struct PermanentPlan
     note::String
     decomposition::Union{Nothing, NamedTuple{(:perfect_matching, :block_sizes, :removed),
                                              Tuple{Bool, Vector{Int}, Int}}}
+    regime::Symbol
+    mu::Float64
 end
 
 """
@@ -124,7 +133,27 @@ const _NO_PAIRS = Pair{Symbol, Float64}[]
 # `blocks` and `note` vary.
 _make_plan(A, sz, S, tr, method, arith, cost, compared, blocks, note, dec = nothing) =
     PermanentPlan(sz, S, _result_type(eltype(A)), tr, method, arith, cost, compared,
-                  _plan_structure(A), blocks, note, dec)
+                  _plan_structure(A), blocks, note, dec, _plan_regime(A, method, cost, blocks)...)
+
+# What `permanent_estimate(A; method = :auto)` does with a plan's matrix: `:exact` if
+# the cost is within ESTIMATE_MAX_WORK, else `:dominant` if the walk estimator applies
+# (μ ≥ WALK_MU_MIN), else `:general`; for a block plan, the hardest of its blocks, and
+# μ the smallest among the dominant blocks.
+function _plan_regime(A, method::Symbol, cost::Float64, blocks::Vector{PermanentPlan})
+    if !isempty(blocks)
+        rs = [b.regime for b in blocks]
+        reg = :general in rs ? :general : :dominant in rs ? :dominant : :exact
+        mus = [b.mu for b in blocks if b.regime === :dominant]
+        return reg, isempty(mus) ? NaN : minimum(mus)
+    end
+    μ = _plan_mu(A)
+    (method === :none || (!isnan(cost) && cost <= ESTIMATE_MAX_WORK)) && return :exact, μ
+    return (μ >= WALK_MU_MIN ? :dominant : :general), μ
+end
+
+_plan_mu(A::Matrix{<:Union{Real, Complex}}) =
+    size(A, 1) == size(A, 2) >= 2 ? first(_best_dominance(A)) : NaN
+_plan_mu(A) = NaN
 
 # As `_permanent`: empty matrices, then the structural decomposition of `:auto` (fine
 # Dulmage–Mendelsohn for square matrices, connected components otherwise).
@@ -158,7 +187,8 @@ function _plan(A::Matrix, method::Symbol, sz = size(A), S = eltype(A), tr = fals
         end
         p = _plan_dispatch(A, method, sz, S, tr)
         return PermanentPlan(p.size, p.element_type, p.result_type, p.transposed, p.method,
-                             p.arithmetic, p.cost, p.compared, p.structure, p.blocks, p.note, dec)
+                             p.arithmetic, p.cost, p.compared, p.structure, p.blocks, p.note, dec,
+                             p.regime, p.mu)
     end
     if method === :auto && size(A, 1) >= 4 && size(A, 1) != size(A, 2) && any(iszero, A)
         comps = _components(A)
@@ -368,6 +398,8 @@ function _plan_lines!(lines::Vector{String}, p::PermanentPlan, indent::String, h
                      "; ", d.removed, d.removed == 1 ? " entry" : " entries",
                      " on no perfect matching"))
     end
+    field("estimate", string("regime ", p.regime,
+                             isnan(p.mu) ? "" : string(", μ = ", _sig(p.mu, 4))))
     for (k, b) in enumerate(p.blocks)
         _plan_lines!(lines, b, indent * "  ", "block $k: ")
     end

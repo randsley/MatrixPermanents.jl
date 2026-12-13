@@ -32,7 +32,10 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | estimate how long a call will take | `MatrixPermanents.plan(A).cost * 7.5e-11` seconds, roughly |
 | run on one thread (e.g. inside your own `Threads.@threads` loop) | `permanent(A; threads = false)` |
 | run on a GPU | `using CUDA` (or `Metal`), then `permanent(A; backend = CUDABackend())` |
-| estimate a permanent too large to compute | `permanent_estimate(A; nsamples = 10^7)`: estimate, standard error and a guaranteed bound |
+| estimate a permanent too large to compute | `permanent_estimate(A; method = :auto)`: exact, walk or Bethe per block, with standard error and certified bounds |
+| estimate a diagonally (or permutationally) dominant permanent to a relative error | `permanent_estimate(A; method = :walk, rtol = 0.01)`: Mann's walk estimator, for dominance factor μ ≥ 1.25 |
+| estimate any square permanent with an additive guarantee | `permanent_estimate(A; nsamples = 10^7)` (Gurvits): estimate, standard error and a guaranteed bound |
+| see whether the walk estimator applies | `MatrixPermanents.plan(A).regime` and `.mu` |
 | make an estimate reproducible | `permanent_estimate(A; seed = 1)`; the result is the same on any number of threads |
 | use my own commutative ring | define `+`, `-`, `*`, `zero`, `one`; for Glynn also [`exact_halving`](@ref MatrixPermanents.exact_halving) |
 
@@ -62,6 +65,7 @@ bethe_permanent
 MatrixPermanents.BethePermanent
 MatrixPermanents.sinkhorn
 permanent_estimate
+MatrixPermanents.PermanentEstimate
 MatrixPermanents.plan
 MatrixPermanents.PermanentPlan
 MatrixPermanents.exact_halving

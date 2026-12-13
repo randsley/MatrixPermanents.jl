@@ -52,6 +52,20 @@
   general kernels; previously small floating-point blocks were reported as using the
   small-matrix Glynn kernel, which they did not).
 
+* **`permanent_estimate(A; method = :walk)`**: Mann's walk estimator (arXiv:2611.33485)
+  for permutationally dominant matrices, real or complex: a relative error, with the
+  standard error of the log-permanent, and `rtol` choosing the number of samples from
+  Mann's second-moment bound (Chebyshev; Mann's Theorem 5 at `conf = 5/6`). The
+  dominance factor μ is that of `A` or `transpose(A)`, whichever is larger; μ below
+  `mumin = 1.25` is refused. `method = :bethe` (the Bethe approximation with its
+  certified bracket), `method = :exact`, and **`method = :auto`**, which takes each fine
+  Dulmage–Mendelsohn block exactly within `maxwork`, else by the walk (with the
+  certified bracket for a non-negative block), else by Bethe, and combines the blocks.
+* **`PermanentEstimate`**: `permanent_estimate` returns this struct instead of a named
+  tuple. It has the log-scale value and phase, certified bounds, the log-scale standard
+  error, the method, regime, μ, status and per-block results. The fields of the named
+  tuple (`estimate`, `stderr`, `bound`, `conf`, `nsamples`, `seed`) are kept with their
+  values. `MatrixPermanents.plan` reports the regime and μ.
 * **`permanent_estimate(A)`**: a randomised estimate of the permanent (Gurvits'
   estimator, Glynn's formula sampled) for square matrices too large for `permanent`.
   It returns the estimate, the sample standard error, and a half-width that holds with

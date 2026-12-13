@@ -10,7 +10,7 @@ export permanent, logpermanent, permanent_minors, permanent_bounds, bethe_perman
 
 # Public but not exported (`plan` is a common name): `MatrixPermanents.plan(A)`.
 @static if VERSION >= v"1.11.0-DEV.469"
-    eval(Meta.parse("public plan, PermanentPlan, exact_halving, sinkhorn, BethePermanent"))
+    eval(Meta.parse("public plan, PermanentPlan, exact_halving, sinkhorn, BethePermanent, PermanentEstimate"))
 end
 
 include("thresholds.jl")
@@ -32,5 +32,7 @@ include("minors.jl")
 include("approx.jl")
 include("plan.jl")
 include("estimate.jl")
+include("walk.jl")
+include("estimators.jl")
 
 end

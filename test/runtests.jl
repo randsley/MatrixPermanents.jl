@@ -1209,8 +1209,10 @@ end
         using MatrixPermanents, Random, LinearAlgebra
         A = randn(MersenneTwister(1), ComplexF64, 18, 18)
         B = rand(MersenneTwister(2), 30, 30) .* (rand(MersenneTwister(3), 30, 30) .< 0.3) + I
+        W = [i == j ? 1.0 + 0im : 0.02im for i in 1:30, j in 1:30]
         print(repr(reinterpret(UInt64, [permanent(A)])), repr(permanent_bounds(B)),
-              repr(bethe_permanent(B).beliefs), repr(permanent_minors(A[1:12, 1:12])))
+              repr(bethe_permanent(B).beliefs), repr(permanent_minors(A[1:12, 1:12])),
+              repr(permanent_estimate(W; method = :walk, nsamples = 50_000, seed = 1)))
     """
     project = dirname(Base.active_project())
     out(t) = read(`$(Base.julia_cmd()) --startup-file=no -t $t --project=$project -e $script`, String)
@@ -1740,6 +1742,13 @@ end
         MP._glynn_minors_block!(acc, A, 0, 1 << 11, v, P)
         @test (@allocated MP._glynn_minors_block!(acc, A, 0, 1 << 11, v, P)) == 0
     end
+    # The walk estimator: two work vectors per block of samples, nothing per step.
+    for A in ([i == j ? 1.0 : 0.05 for i in 1:16, j in 1:16], [i == j ? 1.0im : 0.05 + 0im for i in 1:16, j in 1:16])
+        μ, π, B = MP._best_dominance(A)
+        W = MP._walk_tables(B, π)
+        MP._walk_block(W, UInt64(1), 1, 1000)
+        @test (@allocated MP._walk_block(W, UInt64(1), 1, 1000)) <= 512
+    end
 end
 
 @testset "permanent_estimate" begin
@@ -1815,6 +1824,176 @@ end
     @test occursin("not supported", msg(() -> permanent_estimate(GF7.(rand(rng, 0:6, 3, 3)))))
 end
 
+@testset "walk estimator, PermanentEstimate and :auto" begin
+    MP = MatrixPermanents
+    rng = Xoshiro(20261213)
+    msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
+    # A random μ-diagonally dominant matrix with its columns permuted (π ≠ identity).
+    function dominant(rng, n, μ; cplx = false)
+        A = cplx ? randn(rng, ComplexF64, n, n) : rand(rng, n, n)
+        for i in 1:n
+            A[i, i] = 0
+            A[i, :] ./= sum(abs, A[i, :]) * μ
+            A[i, i] = cplx ? cispi(2rand(rng)) : 1.0
+        end
+        return A[:, randperm(rng, n)]
+    end
+    # Pinned: the result depends only on the matrix, the keywords and the seed. μ is that of
+    # the transpose here (columns 2.4, rows 2).
+    A3 = [4.0 1 0.5; 0.5 3 1; 1 0.25 5]
+    r = permanent_estimate(A3; method = :walk, nsamples = 1000, seed = 2026)
+    @test r isa MP.PermanentEstimate{Float64}
+    @test r.logvalue == 4.201344562222101 && r.logstderr == 0.011898216991111214
+    @test r.mu ≈ 2.4 && r.method === :walk && r.regime === :dominant && r.phase == 1.0
+    @test r.nsamples == 1000 && r.seed == 2026 && r.status === :ok
+    @test (r.loglower, r.logupper) == (-Inf, Inf) && r.blocks === nothing
+    @test abs(r.logvalue - logpermanent(A3)[1]) < 3r.logstderr
+    @test r.estimate ≈ exp(r.logvalue) && r.stderr ≈ r.estimate * r.logstderr
+    @test MP.plan(A3).mu ≈ 2.4
+    Bc = [1 0.2im 0.1; 0.3 -1 0.1im; 0.1 0.2 1im]
+    q = permanent_estimate(Bc; method = :walk, nsamples = 1000, seed = 7)
+    @test q.logvalue == -0.01725 && q.phase == -0.0647047647466435 - 0.9979044510468332im
+    lB, sB = logpermanent(Bc)
+    @test abs(q.logvalue - lB) < 3q.logstderr && abs(q.phase - sB) < 0.01
+    # Acceptance: over 500 seeds the exact value lies within 4 standard errors at least
+    # 99 % of the time, the mean of the estimates is unbiased, and the second moment of
+    # one sample is below Mann's bound n²(μ² + 1)/(4(μ² - 1)²) (Lemma 4).
+    for μ in (1.1, 1.25, 1.5, 2.0, 4.0), cplx in (false, true)
+        n = 16
+        A = dominant(rng, n, μ; cplx)
+        l = logpermanent(A)[1]
+        rs = [permanent_estimate(A; method = :walk, nsamples = 2000, seed = s, mumin = 1.05,
+                                 threads = false) for s in 1:500]
+        @test count(r -> abs(r.logvalue - l) <= 4r.logstderr, rs) >= 495
+        v = [r.logvalue for r in rs]
+        @test abs(sum(v) / 500 - l) <= 4 * sqrt(sum(abs2, v .- sum(v) / 500) / 499 / 500)
+        μA, π, Bd = MP._best_dominance(A)
+        @test μA ≈ μ
+        m2 = MP._walk_estimate(Bd, π, 100_000, UInt64(1), true)[5]
+        @test m2 <= MP._walk_second_moment(n, μA)
+    end
+    # I + λA (zero diagonal, non-negative A): μ = 1 / (λ r(A)) with r the smaller of the
+    # largest row sum and the largest column sum.
+    for λ in (0.05, 0.1, 0.2)
+        A = rand(rng, 20, 20) .* (rand(rng, 20, 20) .< 0.3)
+        foreach(i -> A[i, i] = 0, 1:20)
+        M = [i == j ? 1.0 : 0.0 for i in 1:20, j in 1:20] .+ λ .* A
+        rA = min(maximum(sum(A; dims = 2)), maximum(sum(A; dims = 1)))
+        @test MP._best_dominance(M)[1] ≈ 1 / (λ * rA)
+        if 1 / (λ * rA) >= 1.25
+            r = permanent_estimate(M; method = :walk, nsamples = 20_000, seed = 1)
+            @test abs(r.logvalue - logpermanent(M)[1]) <= 4r.logstderr
+        end
+    end
+    # rtol: Chebyshev with Lemma 4; at conf = 5/6 this is Mann's Theorem 5,
+    # N = ⌈6 n² ε⁻² (μ² + 1)/(μ² - 1)²⌉.
+    D = dominant(rng, 12, 2.0)
+    μD = MP._best_dominance(D)[1]
+    r = permanent_estimate(D; method = :walk, rtol = 0.1, conf = 5 / 6, seed = 1)
+    @test abs(r.nsamples - 6 * 12^2 * (μD^2 + 1) / ((μD^2 - 1)^2 * 0.1^2)) <= 1
+    @test r.conf == 5 / 6 && abs(r.estimate - exp(logpermanent(D)[1])) <= r.bound
+    @test permanent_estimate(D; method = :walk, rtol = 0.1, seed = 1).nsamples > 16r.nsamples
+    # Bitwise identical for any number of threads, and repeatable from the drawn seed.
+    @test permanent_estimate(D; method = :walk, nsamples = 30_000, seed = 3, threads = false) ===
+          permanent_estimate(D; method = :walk, nsamples = 30_000, seed = 3)
+    r = permanent_estimate(D; method = :walk, nsamples = 5000)
+    @test permanent_estimate(D; method = :walk, nsamples = 5000, seed = r.seed) === r
+    # Exact cases and refusals.
+    @test permanent_estimate(zeros(0, 0); method = :walk).logvalue == 0.0
+    @test permanent_estimate(fill(-2.0, 1, 1); method = :walk).estimate == -2.0
+    Z = copy(D); Z[4, :] .= 0
+    @test permanent_estimate(Z; method = :walk).estimate == 0.0
+    S11 = dominant(rng, 10, 1.1)
+    @test occursin("mumin", msg(() -> permanent_estimate(S11; method = :walk)))
+    @test permanent_estimate(S11; method = :walk, mumin = 1.05, nsamples = 100, seed = 1).mu ≈ 1.1
+    @test occursin("permutation", msg(() -> permanent_estimate(ones(5, 5); method = :walk)))
+    @test occursin("exceed 1", msg(() -> permanent_estimate(D; method = :walk, mumin = 1)))
+    @test occursin("rtol", msg(() -> permanent_estimate(D; method = :walk, atol = 0.1)))
+    @test occursin("atol", msg(() -> permanent_estimate(D; rtol = 0.1)))
+    @test occursin("(0, 1]", msg(() -> permanent_estimate(D; method = :walk, rtol = 2)))
+    @test occursin("not both", msg(() -> permanent_estimate(D; method = :walk, rtol = 0.1, nsamples = 10)))
+    @test occursin("unknown method", msg(() -> permanent_estimate(D; method = :sis)))
+    @test occursin("more than can be drawn",
+                   msg(() -> permanent_estimate(dominant(rng, 200, 1.3); method = :walk, rtol = 1e-6)))
+    # Gurvits' estimator keeps its values and gains the log-scale fields.
+    g = permanent_estimate([1.0 2 3; 4 5 6; 7 8 10]; nsamples = 1000, seed = 2026)
+    @test g.method === :gurvits && g.logvalue == log(437.656) && g.phase == 1.0
+    @test g.logstderr ≈ g.stderr / 437.656 && g.regime === :general && isnan(g.mu)
+    # :exact and :bethe.
+    E = rand(rng, -3:3, 7, 7)
+    e = permanent_estimate(E; method = :exact)
+    @test (e.logvalue, e.phase) == logpermanent(E) && e.loglower == e.logupper == e.logvalue
+    @test e.logstderr == 0 && e.seed === nothing && e.conf == 1
+    N8 = rand(rng, 8, 8)
+    b = permanent_estimate(N8; method = :bethe)
+    lo, hi = permanent_bounds(N8)
+    @test b.loglower == lo && b.logupper == hi && lo <= logpermanent(N8)[1] <= hi
+    @test b.logvalue == clamp(bethe_permanent(N8).logbethe, lo, hi) && isnan(b.logstderr)
+    @test abs(b.estimate - permanent(N8)) <= b.bound && b.conf == 1
+    @test occursin("non-negative", msg(() -> permanent_estimate(randn(rng, 4, 4); method = :bethe)))
+    # :auto, each branch: exact; walk (with a certified bracket for a non-negative block);
+    # Bethe; and none.
+    a = permanent_estimate(rand(rng, 6, 6); method = :auto)
+    @test a.method === :exact && length(a.blocks) == 1
+    W = [i == j ? 1.0 : 0.01 for i in 1:40, j in 1:40]
+    a = permanent_estimate(W; method = :auto, nsamples = 10^5, seed = 1)
+    @test a.method === :walk && a.regime === :dominant && isfinite(a.loglower) && isfinite(a.logupper)
+    @test a.loglower <= a.logvalue <= a.logupper && a.status === :ok
+    @test MP.plan(W).regime === :dominant && MP.plan(W).mu ≈ 1 / 0.39
+    a = permanent_estimate(N8; method = :auto, maxwork = 10)
+    @test a.method === :bethe && a.loglower <= logpermanent(N8)[1] <= a.logupper
+    @test permanent_estimate(W; method = :auto, allow_random = false).method === :bethe
+    G = randn(rng, 12, 12)
+    @test occursin("maxwork", msg(() -> permanent_estimate(G; method = :auto, maxwork = 10)))
+    @test occursin("allow_random", msg(() -> permanent_estimate(dominant(rng, 12, 3.0; cplx = true);
+                                                                method = :auto, maxwork = 10,
+                                                                allow_random = false)))
+    @test MP.plan(randn(rng, 40, 40)).regime === :general && MP.plan(rand(rng, 10, 10)).regime === :exact
+    @test permanent_estimate([1 1 0; 1 1 0; 1 1 0]; method = :auto).estimate == 0
+    @test permanent_estimate(zeros(0, 0); method = :auto).estimate == 1
+    @test permanent_estimate(ones(Int, 4, 4); method = :auto).estimate ≈ 24   # exp(log 24)
+    # A mixed matrix: an exact block, a dominant one and a general one (block triangular,
+    # so the whole permanent is computable). Logs and bounds add, standard errors combine.
+    B1, B2, B3 = rand(rng, 4, 4), dominant(rng, 12, 3.0), rand(rng, 10, 10)
+    M = zeros(26, 26)
+    M[1:4, 1:4] = B1; M[5:16, 5:16] = B2; M[17:26, 17:26] = B3
+    M[1:4, 5:26] = rand(rng, 4, 22)                         # on no perfect matching
+    a = permanent_estimate(M; method = :auto, maxwork = 5000, nsamples = 20_000, seed = 2)
+    @test [p.method for p in a.blocks] == [:exact, :walk, :bethe]
+    @test a.method === :mixed && a.regime === :general && a.mu == a.blocks[2].mu
+    @test a.logvalue ≈ sum(p.logvalue for p in a.blocks)
+    @test a.loglower ≈ sum(p.loglower for p in a.blocks) && a.logupper ≈ sum(p.logupper for p in a.blocks)
+    @test a.logstderr == a.blocks[2].logstderr && a.nsamples == 20_000 && a.seed == 2
+    @test isfinite(a.loglower) && a.loglower <= logpermanent(M)[1] <= a.logupper
+    @test isnan(a.bound)                                     # a sampled and a Bethe block
+    @test MP.plan(M).regime === :exact                       # at the default maxwork
+    # Signed: exact block times a walk block, within 4 standard errors of the exact value,
+    # with the walk block's relative half-width.
+    S = zeros(ComplexF64, 16, 16)
+    S[1:4, 1:4] = randn(rng, ComplexF64, 4, 4); S[5:16, 5:16] = dominant(rng, 12, 2.0; cplx = true)
+    a = permanent_estimate(S; method = :auto, maxwork = 5000, nsamples = 50_000, seed = 4)
+    lS, sS = logpermanent(S)
+    @test [p.method for p in a.blocks] == [:exact, :walk]
+    @test abs(a.logvalue - lS) <= 4a.logstderr && abs(a.phase - sS) < 0.05
+    @test a.bound / abs(a.estimate) ≈ a.blocks[2].bound / abs(a.blocks[2].estimate)
+    # Two samples can put a sampled estimate outside the certified bracket: the status says
+    # so, the bracket is unchanged.
+    W2 = [i == j ? 1.0 : 0.05 for i in 1:12, j in 1:12]
+    rs = [permanent_estimate(W2; method = :auto, maxwork = 10, nsamples = 2, seed = s) for s in 1:100]
+    out = filter(r -> r.status !== :ok, rs)
+    @test !isempty(out) && all(rs) do r
+        r.status === (r.logvalue < r.loglower ? :below_certified_lower_bound :
+                      r.logvalue > r.logupper ? :above_certified_upper_bound : :ok)
+    end
+    @test all(r -> (r.loglower, r.logupper) == (rs[1].loglower, rs[1].logupper), rs)
+    # show
+    @test occursin("PermanentEstimate (method :walk", sprint(show, MIME"text/plain"(), r))
+    t = sprint(show, MIME"text/plain"(), permanent_estimate(M; method = :auto, maxwork = 5000,
+                                                             nsamples = 1000, seed = 2))
+    @test occursin("block 3: PermanentEstimate (method :bethe", t) && occursin("certified", t)
+    @test occursin("regime", sprint(show, MIME"text/plain"(), MP.plan(W)))
+end
+
 @testset "type stability (JET)" begin
     for A in (randn(6, 6), randn(ComplexF64, 6, 6), rand(0:1, 6, 6), rand(-3:3, 4, 7),
               big.(rand(0:1, 5, 5)), rand(Int8, 3, 3), [1//2 1//3; 1//5 1//7], rand(Bool, 4, 4),
@@ -1855,6 +2034,23 @@ end
         @test_opt target_modules = (MatrixPermanents,) MatrixPermanents.sinkhorn(A[:, :] .+ 1)
         @test_call MatrixPermanents.sinkhorn(A[:, :] .+ 1)
     end
+    # permanent_estimate calls :exact and :auto through an inference barrier (a dynamic
+    # call, so a first call of the samplers does not compile the exact pipelines): the
+    # kernels behind it are checked here, the entry point for errors and its return type.
+    MP = MatrixPermanents
+    for A in ([i == j ? 1.0 : 0.05 for i in 1:8, j in 1:8], [i == j ? 1.0im : 0.05 + 0im for i in 1:8, j in 1:8])
+        μ, π, B = MP._best_dominance(A)
+        W = MP._walk_tables(B, π)
+        @test_opt target_modules = (MatrixPermanents,) MP._walk_block(W, UInt64(1), 1, 100)
+        @test_opt target_modules = (MatrixPermanents,) MP._walk_estimate(B, π, 100, UInt64(1), false)
+        @test_opt target_modules = (MatrixPermanents,) MP._auto_estimate(A, 100, nothing, 0.99, UInt64(1), false, 1.25, 1e10, true)
+        for m in (:gurvits, :walk, :exact, :auto)
+            @test_call permanent_estimate(A; method = m, nsamples = 100, seed = 1)
+            @inferred permanent_estimate(A; method = m, nsamples = 100, seed = 1)
+        end
+    end
+    @test_call permanent_estimate(rand(5, 5); method = :bethe)
+    @inferred permanent_estimate(rand(5, 5); method = :bethe)
 end
 
 @testset "Code quality (Aqua.jl)" begin

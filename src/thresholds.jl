@@ -147,3 +147,15 @@ const MAX_BLOCKS_LOG2 = 9
 
 # Largest Gray-code length (in bits) the dense exponential methods accept.
 const MAX_GRAY_BITS = 62
+
+# permanent_estimate(method = :walk): Mann's walk estimator (arXiv:2611.33485). A matrix
+# is μ-permutationally dominant when μ Σ_{v≠π(u)} |a_uv| ≤ |a_u,π(u)| for every row u.
+# The estimator needs μ > 1; its expected walk length is μ/(μ - 1), and its second
+# moment is at most n²(μ² + 1)/(4(μ² - 1)²) (Lemma 4), both of which grow without bound
+# as μ → 1, so μ below WALK_MU_MIN is refused unless the caller lowers `mumin`. (The
+# sample count for a relative error follows from Lemma 4 and Chebyshev; see walk.jl.)
+const WALK_MU_MIN = 1.25
+
+# permanent_estimate(method = :auto) computes a block exactly when the cost `plan`
+# estimates for it is at most this many units (about 0.75 s on one M1 core).
+const ESTIMATE_MAX_WORK = 1.0e10

@@ -304,6 +304,17 @@ the specification:
 
 ## Phase 4 — Mann's walk estimator, a result type and `:auto` for estimates
 
+> **Status (2026-12-13): implemented** (src/walk.jl, src/estimators.jl). Departures:
+> `permanent_estimate` keeps `method = :gurvits` as its default, so existing calls and
+> pinned values are unchanged; `:auto` is opt-in. `nsamples`/`rtol` choose N by
+> Chebyshev at `conf` (default 0.99) instead of the median of means. A `:bethe` value
+> below another certified lower bound (van der Waerden's, on dense matrices) is raised
+> to it. The `PermanentEstimate` compatibility values are stored fields, not
+> `getproperty` properties. `:exact`, `:bethe` and `:auto` are called through an
+> inference barrier, so that a first call of the samplers does not compile the exact
+> pipelines; JET's optimisation checks therefore target the kernels. Run times as
+> μ → 1 are in dev/notes/walk-estimator.md.
+
 ### 4a. Walk estimator
 
 **Source.** R. L. Mann, *Fast algorithms for permanents of permutationally-dominant
@@ -338,11 +349,12 @@ real or complex square `A`.
    mean of `N` samples. With `rtol = ε`, use
    `N = ⌈6 n² ε⁻² (μ² + 1)/(μ² − 1)²⌉` (relative error ε with probability ≥ 5/6, per
    the paper); for higher confidence, take the median of independent means.
-   **Check against the paper before implementing:** this `N` and the second-moment
-   bound in the acceptance checks (`n²(μ² + 1)/(4(μ² − 1)²)`) disagree by a factor
-   of 4 — Chebyshev at failure probability 1/6 with that bound needs only
-   `N = ⌈1.5 n² ε⁻² (μ² + 1)/(μ² − 1)²⌉`. Take both constants from the paper, put
-   them in `thresholds.jl` with a citation of the theorem, and correct this plan.
+   *Checked against the paper (arXiv:2611.33485v1, Lemma 4 and Theorem 5):* the two
+   constants agree. Theorem 5 applies Chebyshev at deviation `ε/2`, not `ε`, so
+   `4E|X|²/(Nε²) ≤ 1/6` needs exactly `N = 6n²ε⁻²(μ²+1)/(μ²−1)²`; deviation `ε/2` in
+   the log gives relative error `e^{ε/2} − 1 ≤ ε`. (The earlier draft's 1.5 assumed
+   deviation `ε`.) The implementation uses the same step at confidence `conf`,
+   `N = ⌈4E|X|²/((1 − conf) ε²)⌉`, which is Theorem 5 at `conf = 5/6`.
    Report the standard error of the mean of `X`, which is the standard error of
    the log-permanent.
 6. Determinism as in ground rule 3: fixed sample blocks per xoshiro stream.

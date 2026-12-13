@@ -235,62 +235,11 @@ function _estimate_samples(logR::Float64, atol::Real, δ::Float64, complex::Bool
     return max(2, ceil(Int, exp(logN)))
 end
 
-"""
-    permanent_estimate(A; nsamples = 10^6, atol = nothing, conf = 0.99, seed = nothing,
-                       threads = true)
-
-A randomised estimate of the permanent of the square matrix `A`, for matrices too large
-for [`permanent`](@ref). Returns a named tuple
-`(; estimate, stderr, bound, conf, nsamples, seed)`.
-
-The estimator is Gurvits': for x uniform on ``\\{\\pm 1\\}^n``,
-``X = \\prod_i x_i \\prod_j (Ax)_j`` has mean ``\\operatorname{per}(A)`` (Glynn's formula
-with its sum over sign vectors sampled instead of enumerated), and
-``|X| \\le \\|A\\|_2^n``. `estimate` is the mean of `nsamples` independent samples.
-
-* `stderr`: the sample standard error, ``\\sqrt{\\operatorname{Var}(X)/N}`` (real and
-  imaginary parts together). It is the typical size of the error.
-* `bound`: a half-width that holds with probability at least `conf` for every matrix,
-  from Hoeffding's inequality and ``|X| \\le R``, with ``R`` the smaller of
-  ``\\|A\\|_2^n`` and ``\\prod_j \\|a_{j,:}\\|_1`` (``\\|A\\|_2`` is bounded from above
-  rigorously). It is usually much larger than `stderr`.
-* `atol`: choose `nsamples` before sampling so that `bound ≤ atol`. Fixing the number
-  of samples in advance keeps `bound` valid.
-* `seed`: the seed of the built-in generator (xoshiro256++). The result depends only on
-  `A`, `nsamples` and `seed`: it is the same for any number of threads and any Julia
-  version. Without a seed, one is drawn from the clock and returned, so a run can be
-  repeated.
-
-The error is **additive**: it scales with ``\\|A\\|_2^n / \\sqrt{N}``, not with the
-permanent. A relative error is out of reach whenever the permanent is much smaller than
-``\\|A\\|_2^n``, as for unitary matrices: for a 24 × 24 Haar-random unitary
-(``|\\operatorname{per}| \\approx 10^{-7}``) a 1 % relative error would need about
-``10^{14}`` samples, while `permanent` computes the value exactly in a few hundredths of
-a second. Use `permanent` whenever it finishes in time (see
-[`MatrixPermanents.plan`](@ref)); use `permanent_estimate` beyond that, for an estimate
-with honest error bars.
-
-Integer and rational matrices are converted to `Float64`. Square matrices only.
-
-# Examples
-
-```jldoctest
-julia> r = permanent_estimate(ones(10, 10) ./ 10; nsamples = 10^6, seed = 1);
-
-julia> abs(r.estimate - permanent(ones(10, 10) ./ 10)) < 5r.stderr
-true
-```
-"""
-function permanent_estimate(A::AbstractMatrix; nsamples::Union{Nothing, Integer} = nothing,
-                            atol::Union{Nothing, Real} = nothing, conf::Real = 0.99,
-                            seed::Union{Nothing, Integer} = nothing, threads::Bool = true)
-    0 < conf < 1 || throw(ArgumentError("conf must lie strictly between 0 and 1; got $conf"))
-    nsamples !== nothing && atol !== nothing &&
-        throw(ArgumentError("give nsamples or atol, not both"))
-    atol !== nothing && !(atol > 0) && throw(ArgumentError("atol must be positive; got $atol"))
-    nsamples !== nothing && nsamples < 2 &&
-        throw(ArgumentError("nsamples must be at least 2 (for a standard error); got $nsamples"))
-    seed64 = seed === nothing ? last(_splitmix64(UInt64(time_ns()))) : seed % UInt64
+# Gurvits' estimator, as in earlier versions; `permanent_estimate` wraps the result in a
+# `PermanentEstimate` (method = :gurvits).
+function _gurvits_estimate(A::AbstractMatrix, nsamples::Union{Nothing, Integer},
+                           atol::Union{Nothing, Real}, conf::Real, seed64::UInt64,
+                           threads::Bool)
     B = _estimate_input(A)
     F = eltype(B)
     cplx = F <: Complex
