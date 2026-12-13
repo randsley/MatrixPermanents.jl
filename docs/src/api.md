@@ -26,6 +26,9 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | see how a sparse square matrix factorises, or why its permanent is zero | `MatrixPermanents.plan(A).decomposition` (perfect matching, block sizes, entries on no perfect matching) and `.note` |
 | get a permanent too large for its type, on a log scale | `logpermanent(A)`: the log of the absolute value and the sign (the phase for complex `A`) |
 | get every minor per(A without row i, column j) at once | `permanent_minors(A)`: an n×n matrix, in about n times the cost of one permanent |
+| bracket the permanent of a large non-negative matrix, with a guarantee | `permanent_bounds(A)`: certified `(loglower, logupper)` in polynomial time |
+| approximate it, with edge marginals | `bethe_permanent(A)`: the Bethe permanent, its beliefs (approximate marginals) and a certified bracket |
+| scale a non-negative matrix to doubly stochastic | `MatrixPermanents.sinkhorn(A)`: `S`, `logr`, `logc`; `log per(A) = log per(S) - sum(logr) - sum(logc)` |
 | estimate how long a call will take | `MatrixPermanents.plan(A).cost * 7.5e-11` seconds, roughly |
 | run on one thread (e.g. inside your own `Threads.@threads` loop) | `permanent(A; threads = false)` |
 | run on a GPU | `using CUDA` (or `Metal`), then `permanent(A; backend = CUDABackend())` |
@@ -54,6 +57,10 @@ julia> p.method, p.arithmetic, p.result_type
 permanent
 logpermanent
 permanent_minors
+permanent_bounds
+bethe_permanent
+MatrixPermanents.BethePermanent
+MatrixPermanents.sinkhorn
 permanent_estimate
 MatrixPermanents.plan
 MatrixPermanents.PermanentPlan

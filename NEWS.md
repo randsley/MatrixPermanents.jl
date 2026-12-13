@@ -11,6 +11,16 @@
   digits are those `permanent` computes), with a `BigFloat` recomputation for a block
   that would underflow. Exact types are computed exactly, then the logarithm is taken.
   `logpermanent(ones(200, 200))` is `log(200!)`, where `permanent` returns `Inf`.
+* **`permanent_bounds(A)`**, **`bethe_permanent(A)`** and **`MatrixPermanents.sinkhorn(A)`**
+  for non-negative real matrices, in polynomial time. `sinkhorn` scales to doubly
+  stochastic (log domain, after removing the entries on no perfect matching).
+  `bethe_permanent` runs belief propagation for the Bethe permanent on the nonzeros and
+  returns it with its beliefs (approximate edge marginals) and a certified bracket:
+  Gurvits' lower bound `log per ≥ F(β)`, and above, `F(β)` plus a concavity certificate
+  for the remaining gap to `log Bethe` (valid without convergence) plus the
+  `per ≤ 2^(2n/g) Bethe` factor for girth `g` (Anari–Rezaei, Dong–Jain), per block.
+  `permanent_bounds` returns the best certified `(loglower, logupper)` of these and of
+  the row-sum, Bregman, van der Waerden and matching bounds.
 * **`permanent_minors(A)`** returns all permanental minors `D[i, j] = per(A without
   row i and column j)` of a square matrix in one pass, by differentiating Glynn's
   formula (floating point) or Ryser's (exact types: wrapping `Int64`/`Int128`, or word

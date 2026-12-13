@@ -279,6 +279,29 @@ contains the exact value; the Sinkhorn identity holds to 1e-10; beliefs are doub
 stochastic to `tol`; for a disjoint union of 4-cycles the Bethe upper factor is
 attained (tightness test); results are identical across thread counts.
 
+**Status: done (2026-12-13).** `src/approx.jl`: `permanent_bounds` and `bethe_permanent`
+(exported), `MatrixPermanents.sinkhorn` and `BethePermanent` (public, not exported:
+`sinkhorn` is a common name). References checked: Gurvits' Theorem 2.2 and Dong & Jain's
+Theorem 1.3 against the arXiv text, the rest with Scite; Bregman (1973) has no DOI
+record, so Bregman's theorem is cited through Schrijver's 1978 proof. Differences from
+the specification:
+
+- The Bethe upper bound does not rely on convergence: `F` is concave on the doubly
+  stochastic matrices supported on A, so with potentials λ, μ such that λᵢ + μⱼ ≥
+  ∂F/∂βᵢⱼ on the support, log Bethe − F(β) ≤ Σ βᵢⱼ(λᵢ + μⱼ − ∂F/∂βᵢⱼ). μ comes from the
+  messages (exact at a fixed point) and λᵢ = maxⱼ(∂F/∂βᵢⱼ − μⱼ); the smaller of this and
+  its transpose is `gap`. It is infinite (no upper bound) only if a belief rounds to
+  exactly 0 or 1.
+- The girth factor is applied per fully indecomposable block with that block's girth.
+- Beliefs are made doubly stochastic by a final Sinkhorn pass on β (keeping the best
+  iterate); the lower bound is reported only if the result is within `tol`.
+- 2 × 2 blocks and single cycles have zero Bethe entropy: F is linear there and the
+  maximiser is on the boundary, so BP drifts towards it; the bounds stay valid.
+- `permanent_bounds` also uses the product along a perfect matching (exact for
+  triangular patterns, which return `(L, L)`), van der Waerden per block, and the
+  row-sum and Bregman bounds with and without the Sinkhorn scaling.
+- No `threads` keyword: everything is sequential and deterministic.
+
 ## Phase 4 — Mann's walk estimator, a result type and `:auto` for estimates
 
 ### 4a. Walk estimator

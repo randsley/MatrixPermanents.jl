@@ -1206,9 +1206,11 @@ end
     end
     # Bitwise identity across separately started processes with 1 and 3 threads.
     script = """
-        using MatrixPermanents, Random
+        using MatrixPermanents, Random, LinearAlgebra
         A = randn(MersenneTwister(1), ComplexF64, 18, 18)
-        print(repr(reinterpret(UInt64, [permanent(A)])))
+        B = rand(MersenneTwister(2), 30, 30) .* (rand(MersenneTwister(3), 30, 30) .< 0.3) + I
+        print(repr(reinterpret(UInt64, [permanent(A)])), repr(permanent_bounds(B)),
+              repr(bethe_permanent(B).beliefs), repr(permanent_minors(A[1:12, 1:12])))
     """
     project = dirname(Base.active_project())
     out(t) = read(`$(Base.julia_cmd()) --startup-file=no -t $t --project=$project -e $script`, String)
@@ -1592,6 +1594,100 @@ end
     @test_throws ArgumentError permanent_minors(ones(63, 63))
 end
 
+@testset "Sinkhorn scaling, bounds and the Bethe permanent" begin
+    rng = Xoshiro(1967)
+    ds_residual(B) = max(maximum(abs.(sum(B; dims = 1) .- 1)), maximum(abs.(sum(B; dims = 2) .- 1)))
+    function testmatrix(kind, n)
+        kind == 1 && return rand(rng, n, n)                                       # dense
+        kind == 2 && return rand(rng, n, n) .* (rand(rng, n, n) .< 0.35)          # sparse
+        kind == 3 && return [abs(i - j) <= 2 ? rand(rng) : 0.0 for i in 1:n, j in 1:n]   # banded
+        if kind == 4                                                              # block structured
+            A = zeros(n, n); k = n ÷ 2
+            A[1:k, 1:k] = rand(rng, k, k); A[(k + 1):n, (k + 1):n] = rand(rng, n - k, n - k)
+            A[1:k, (k + 1):n] = rand(rng, k, n - k) .* (rand(rng, k, n - k) .< 0.3)
+            p, q = randperm(rng, n), randperm(rng, n)
+            return A[p, q]
+        end
+        if kind == 5                                                              # I + λA, reciprocal
+            G = rand(rng, n, n) .< 0.25
+            G = G .| G'
+            return Matrix(1.0I, n, n) + rand(rng, 0.2:0.1:2.0) * (G .& .!Matrix(I, n, n))
+        end
+        return Float64.(rand(rng, 0:1, n, n))                                     # 0/1
+    end
+    for t in 1:240
+        n = t <= 12 ? 20 : rand(rng, 1:14)
+        A = testmatrix(t % 6 + 1, n)
+        p = permanent(A)
+        lp = p > 0 ? log(p) : -Inf
+        lo, hi = permanent_bounds(A)
+        b = bethe_permanent(A)
+        if lp == -Inf
+            @test (lo, hi) == (-Inf, -Inf)
+            @test b.loglower == b.logupper == -Inf
+            continue
+        end
+        slack = 1e-9 * (1 + abs(lp))
+        @test lo - slack <= lp <= hi + slack
+        @test b.loglower - slack <= lp <= b.logupper + slack
+        @test lo >= b.loglower - slack && hi <= b.logupper + slack
+        # Gurvits: Bethe ≤ per; Anari–Rezaei: per ≤ 2^(n/2) Bethe, at convergence.
+        @test b.logbethe <= lp + slack
+        b.converged && @test lp <= b.logbethe + b.gap + n / 2 * log(2) + slack
+        # Beliefs are doubly stochastic to rounding (the lower bound requires it).
+        isfinite(b.loglower) && @test ds_residual(b.beliefs) <= 1e-10
+        @test all(b.beliefs[iszero.(A)] .== 0)
+        # Sinkhorn: the identity log per(A) = log per(S) - Σ logr - Σ logc.
+        r = MP.sinkhorn(A)
+        @test r.converged && ds_residual(r.S) <= 1e-11
+        @test log(permanent(r.S)) - sum(r.logr) - sum(r.logc) ≈ lp atol = 1e-10 * (1 + abs(lp))
+    end
+    # Tightness: a disjoint union of g-cycles has per = 2^(2n/g) Bethe, Bethe = 1, and
+    # the upper bound is attained (Anari & Rezaei for g = 4, Dong & Jain for g = 6, 8).
+    for k in (2, 3, 4)                           # cycles of length g = 2k
+        Ck = [j == i || j == mod1(i + 1, k) ? 1.0 : 0.0 for i in 1:k, j in 1:k]
+        A = kron(Matrix(1.0I, 3, 3), Ck)
+        p, q = randperm(rng, 3k), randperm(rng, 3k)
+        b = bethe_permanent(A[p, q])
+        @test b.girths == fill(2k, 3)
+        @test abs(b.logbethe) < 1e-9
+        @test b.logupper ≈ 3 * log(2) atol = 1e-8          # = log per
+        @test b.loglower <= 3 * log(2) <= b.logupper + 1e-12
+    end
+    # Uniform matrices: β = J/n, F(J/n) is the exact Bethe value, and the bounds hold.
+    b = bethe_permanent(ones(6, 6))
+    @test b.beliefs ≈ fill(1 / 6, 6, 6) && b.converged
+    @test b.gap < 1e-9 && b.girths == [4]
+    @test b.logbethe ≈ 36 * (1 / 6 * log(6) + 5 / 6 * log(5 / 6))
+    # Exact cases: one perfect matching, or none; empty and 1×1.
+    T = [1 2 0 0; 0 3 4 0; 0 0 5 6; 0 0 0 7]
+    @test permanent_bounds(T) == (log(105), log(105)) || all(permanent_bounds(T) .≈ log(105))
+    b = bethe_permanent(T)
+    @test b.loglower ≈ log(105) && b.logupper ≈ log(105) && b.beliefs == Matrix(1.0I, 4, 4)
+    @test permanent_bounds([1 1 0; 1 1 0; 1 1 0]) == (-Inf, -Inf)
+    @test permanent_bounds(zeros(0, 0)) == (0.0, 0.0)
+    @test permanent_bounds(fill(3, 1, 1))[1] ≈ log(3)
+    @test bethe_permanent(zeros(0, 0)).logbethe == 0.0
+    # Entries outside Float64's range, and exact element types.
+    lo, hi = permanent_bounds(fill(big(10)^400, 3, 3))
+    @test lo <= log(6) + 1200 * log(10) <= hi
+    Q = rand(rng, 1:9, 7, 7) .// rand(rng, 1:9, 7, 7)
+    lo, hi = permanent_bounds(Q)
+    @test lo <= Float64(log(big(permanent(Q)))) <= hi
+    @test permanent_bounds(rand(rng, 0:3, 6, 6) .> 0) isa Tuple{Float64, Float64}
+    # Bregman's bound is exact for a disjoint union of all-ones blocks.
+    J = kron(Matrix(1.0I, 2, 2), ones(3, 3))
+    @test permanent_bounds(J; bethe = false)[2] ≈ 2 * log(6)
+    # Errors.
+    @test_throws ArgumentError permanent_bounds([1 -1; 1 1])
+    @test_throws ArgumentError bethe_permanent([1 1im; 1 1])
+    @test_throws ArgumentError permanent_bounds(ones(2, 3))
+    @test_throws ArgumentError permanent_bounds([1.0 NaN; 1 1])
+    @test_throws ArgumentError bethe_permanent(ones(2, 2); damping = 1)
+    @test_throws ArgumentError MP.sinkhorn([1 1; 0 0])
+    @test_throws ArgumentError permanent_bounds(["a" "b"; "c" "d"])
+end
+
 @testset "errors" begin
     @test_throws ArgumentError permanent([1 2; 3 4]; method = :laplace)
     @test_throws ArgumentError permanent(["a" "b"; "c" "d"])
@@ -1746,6 +1842,18 @@ end
         @test_opt target_modules = (MatrixPermanents,) permanent_minors(A)
         @test_call permanent_minors(A)
         @inferred permanent_minors(A)
+    end
+    for A in (rand(6, 6), [1 2 0; 0 3 4; 0 0 5], [1 1 0; 1 1 0; 1 1 0], rand(0:1, 5, 5) .> 0,
+              [1//2 1//3; 1//5 1//7], fill(big(10)^400, 3, 3), big.(rand(4, 4)),
+              [i == j ? 1.0 : (abs(i - j) == 1 ? 0.5 : 0.0) for i in 1:12, j in 1:12])
+        @test_opt target_modules = (MatrixPermanents,) permanent_bounds(A)
+        @test_call permanent_bounds(A)
+        @inferred permanent_bounds(A)
+        @test_opt target_modules = (MatrixPermanents,) bethe_permanent(A)
+        @test_call bethe_permanent(A)
+        @inferred bethe_permanent(A)
+        @test_opt target_modules = (MatrixPermanents,) MatrixPermanents.sinkhorn(A[:, :] .+ 1)
+        @test_call MatrixPermanents.sinkhorn(A[:, :] .+ 1)
     end
 end
 

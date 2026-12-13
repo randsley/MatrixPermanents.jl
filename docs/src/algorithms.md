@@ -599,6 +599,70 @@ are the rows and columns reached by alternating paths from the unmatched ones); 
 are computed by `permanent` one by one. If it misses two or more rows, every minor is
 zero.
 
+## Non-negative matrices: scaling, bounds and the Bethe permanent
+
+For a non-negative matrix, polynomial-time methods give the permanent within a factor
+exponential in ``n``, with a guarantee. All of them first remove the entries that lie on
+no perfect matching (with the fine Dulmage–Mendelsohn decomposition above): they
+contribute nothing to the permanent, and what remains has total support, so that it
+can be scaled to a doubly stochastic matrix [SinkhornKnopp1967](@cite).
+
+**Sinkhorn scaling.** `MatrixPermanents.sinkhorn(A)` alternates row and column
+normalisation, in the log domain, until ``S = D_r A D_c`` is doubly stochastic to the
+tolerance. Since the permanent is multilinear in rows and columns,
+``\log\operatorname{per}(A) = \log\operatorname{per}(S) - \sum\log r_i - \sum \log c_j``
+for any scaling [LinialSamorodnitskyWigderson2000](@cite).
+
+**The Bethe permanent.** For a doubly stochastic ``\beta`` supported on ``A``, let
+
+```math
+F(\beta) = \sum_{ij} \beta_{ij}\log\frac{a_{ij}}{\beta_{ij}} + (1-\beta_{ij})\log(1-\beta_{ij}).
+```
+
+[Gurvits2011](@citet) showed, from Schrijver's permanental inequality
+[Schrijver1998](@cite), that ``\log\operatorname{per}(A) \ge F(\beta)`` for **every**
+such ``\beta``; the Bethe permanent is ``\log\operatorname{Bethe}(A) = \max_\beta
+F(\beta)``, a concave maximisation [Vontobel2013](@cite). Conversely
+``\operatorname{per}(A) \le 2^{n/2}\operatorname{Bethe}(A)`` [AnariRezaei2025](@cite),
+and if the support graph has girth at least ``g``, ``\operatorname{per}(A) \le
+2^{2n/g}\operatorname{Bethe}(A)`` [DongJain2026](@cite); a disjoint union of
+``g``-cycles attains both. `bethe_permanent` balances each fully indecomposable block by
+Sinkhorn scaling and runs belief propagation on its nonzeros,
+
+```math
+a_{ij} = \Bigl(\sum_{k\ne j} B_{ik} b_{ik}\Bigr)^{-1}, \quad
+b_{ij} = \Bigl(\sum_{l\ne i} B_{lj} a_{lj}\Bigr)^{-1}, \quad
+\beta_{ij} = \frac{B_{ij} a_{ij} b_{ij}}{1 + B_{ij} a_{ij} b_{ij}},
+```
+
+in the log domain with damped messages, ``O(\mathrm{nnz})`` per sweep. At a fixed point
+``\beta`` is doubly stochastic and ``\partial F/\partial\beta_{ij} = \lambda_i + \mu_j``,
+the optimality condition. The beliefs are then made doubly stochastic to rounding by a
+final Sinkhorn pass, and
+
+* ``F(\beta)`` is a certified lower bound on ``\log\operatorname{per}(A)``;
+* for an upper bound, ``\log\operatorname{Bethe}(A) - F(\beta)`` is bounded by the
+  concavity of ``F``: for any potentials with ``\lambda_i + \mu_j \ge \partial
+  F/\partial\beta_{ij}`` on the support, the gap is at most ``\sum_{ij} \beta_{ij}
+  (\lambda_i + \mu_j - \partial F/\partial\beta_{ij})``. With ``\mu`` from the messages
+  and ``\lambda_i = \max_j(\partial F/\partial\beta_{ij} - \mu_j)``, this is zero at an
+  exact fixed point and valid when the iteration has not converged. The girth factor
+  is applied block by block, with each block's own girth (found by breadth-first
+  search).
+
+A 2 × 2 block (or any block whose support is one cycle) has zero Bethe entropy for every
+``\beta``, so ``F`` is linear there and its maximum lies on the boundary; belief
+propagation then drifts towards it, and the certificate stays valid but less tight.
+
+**`permanent_bounds`** returns the best of these and of classical bounds: upper, the
+product of row sums (or column sums) after Sinkhorn column (row) scaling, and
+Bregman's bound ``\operatorname{per}(A) \le \prod_i (r_i!)^{1/r_i}`` for 0/1 matrices
+with row sums ``r_i`` [Schrijver1978](@cite), applied to the pattern with every row
+scaled by its largest entry; lower, the product along a perfect matching, van der
+Waerden's ``\operatorname{per}(S) \ge n!/n^n`` for each doubly stochastic block, and
+``F(S)``. All bounds are certified up to floating-point rounding (the doubly stochastic
+matrices used are so only to rounding, and to the tolerance for ``S``).
+
 ## Threads and determinism
 
 The ``2^b`` Gray-code indices are cut into ``2^{\min(9,\max(0,\,b-12))}`` contiguous
