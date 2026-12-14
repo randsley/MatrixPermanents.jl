@@ -6,6 +6,10 @@
 # (`_select_exact`, `_select_field`, `_exact_arithmetic`), so it reports the decision
 # that `permanent` makes, not a separate model of it.
 
+# The `structure` field of a PermanentPlan.
+const _PlanStructure = NamedTuple{(:nnz, :distinct_columns, :distinct_rows, :frontier_width, :treewidth),
+                                  Tuple{Int, Int, Int, Union{Int, Nothing}, Union{Int, Nothing}}}
+
 """
     PermanentPlan
 
@@ -59,8 +63,7 @@ struct PermanentPlan
     arithmetic::String
     cost::Float64
     compared::Vector{Pair{Symbol, Float64}}
-    structure::NamedTuple{(:nnz, :distinct_columns, :distinct_rows, :frontier_width, :treewidth),
-                          Tuple{Int, Int, Int, Union{Int, Nothing}, Union{Int, Nothing}}}
+    structure::_PlanStructure
     blocks::Vector{PermanentPlan}
     note::String
     decomposition::Union{Nothing, NamedTuple{(:perfect_matching, :block_sizes, :removed),
@@ -302,20 +305,21 @@ function _explicit_cost(A::Matrix, alg::Symbol, halving::Bool, wcost, dense_w::F
     return isfinite(c) ? c : NaN
 end
 
+# Built with its declared type: on Julia 1.10, the literal NamedTuple with `nothing` or
+# an Int in the last two fields was inferred only as a UnionAll, and constructing the
+# plan from it was a runtime dispatch.
 function _plan_structure(A::Matrix)
-    isempty(A) && return (nnz = 0, distinct_columns = 0, distinct_rows = 0,
-                          frontier_width = nothing, treewidth = nothing)
+    isempty(A) && return _PlanStructure((0, 0, 0, nothing, nothing))
     nz = count(!iszero, A)
-    fw = nothing
-    tw = nothing
+    fw::Union{Int, Nothing} = nothing
+    tw::Union{Int, Nothing} = nothing
     if nz <= length(A) ÷ 2
         fp = _frontier_plan(A)
         isfinite(fp.cost) && (fw = _frontier_width(A, fp))
         td = _tree_plan(A)
         isfinite(td.cost) && (tw = td.width)
     end
-    return (nnz = nz, distinct_columns = length(_class_sizes(A, 2)),
-            distinct_rows = length(_class_sizes(A, 1)), frontier_width = fw, treewidth = tw)
+    return _PlanStructure((nz, length(_class_sizes(A, 2)), length(_class_sizes(A, 1)), fw, tw))
 end
 
 # Most columns open at once when the rows are expanded in the plan's order.

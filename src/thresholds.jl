@@ -72,6 +72,16 @@ const SMALL_GLYNN_MAX_N = 8
 # 1.1e-5 (equilibrated: 3–9e-13 throughout).
 const EQUILIBRATE_MIN_SPREAD = 2
 
+# Most sweeps of the power-of-two Sinkhorn iteration (`_balance!`) when a matrix is
+# equilibrated; it stops earlier when no exponent moves. Measured (random Gaussian
+# matrices, columns scaled by 2^k, k uniform in -40:40): dense n = 8 and 14 stopped
+# within 7 sweeps; with 30 % nonzeros plus the diagonal, up to 62. Matrices with scaled
+# columns whose relative error exceeded 1e-8, 30 % nonzeros: n = 8, 163/300 with the
+# former single sweep, 31/300 with 16 sweeps, 10/300 with 64; n = 14, 39/40, 7/40, 0/40.
+# A matrix on which the iteration diverges (no total support) costs 2.5 µs at n = 8 on
+# the small-matrix path (0.77 µs unscaled).
+const EQUILIBRATE_SWEEPS = 64
+
 # `logpermanent` scales the rows of a floating-point matrix (`_range_scale`) so that
 # their absolute sums multiply to at most about 2^RANGE_HEADROOM_BITS: no term or
 # partial sum can overflow Float64 (2^1024), even with 2^62 terms, while a permanent

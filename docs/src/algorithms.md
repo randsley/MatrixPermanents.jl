@@ -523,16 +523,30 @@ dominated by the largest columns, so a matrix whose columns differ in scale lose
 to cancellation even when it is random. For square matrices,
 ``\operatorname{per}(D_1 A D_2) = \operatorname{per}(A) \prod D_1 \prod D_2`` for
 diagonal ``D_1, D_2``, and scaling by powers of two is exact in binary floating point.
-Before Ryser, Glynn or the multiset series, each row of a square floating-point matrix
-is therefore scaled so that its largest |entry| lies in ``[1, 2)``, then each column
-likewise, and the exponents are added back at the end. It is skipped when the column
-exponents span at most 2 bits, where it gains nothing. Median relative errors of
-random 18×18 `Float64` permanents with column scales spread over ``u`` bits:
+Before Ryser, Glynn or the multiset series, a square floating-point matrix is therefore
+balanced by powers of two: Sinkhorn's iteration scales the rows, then the columns, so
+that each sum of |entries| lies in ``[1, 2)``, and repeats until nothing moves (at most
+64 sweeps; dense matrices stop within about 7). The exponents are added back at the end.
+Balancing removes any diagonal scaling, since ``D_1 A D_2`` and ``A`` balance to the same
+matrix up to the rounding to powers of two. Scaling the largest entries alone is not
+enough: when one column is much larger than the rest it holds every row's largest entry,
+and a random 8×8 matrix with columns ``2^{\pm 40}`` apart lost up to 6 digits that way.
+Balancing is skipped when, after each row's largest |entry| is scaled into ``[1, 2)``,
+the columns' largest entries span at most 2 bits, where it gains nothing. Median
+relative errors of random 18×18 `Float64` permanents with column scales spread over
+``u`` bits:
 
 | ``u`` | 0 | 4 | 8 | 16 | 32 |
 |:--|:--|:--|:--|:--|:--|
 | without scaling | 4e-13 | 3e-11 | 1e-5 | 6e8 | 2e40 |
 | with scaling | 4e-13 | 9e-13 | 3e-13 | 1e-12 | 1e-11 |
+
+Sparse matrices can still lose digits. Balancing stops once every sum lies within a
+factor of 2 of 1, and a nearly decomposable matrix can meet that while far from doubly
+stochastic, so entries that should be of order 1 stay near ``10^{-17}``. Of 300 random
+8×8 matrices with 30 % nonzeros plus the diagonal and columns ``2^{\pm 40}`` apart, 10
+were computed with a relative error above ``10^{-8}`` (163 before balancing); at
+``n = 14``, none of 40. For such matrices, compare against `BigFloat`.
 
 Rectangular matrices (``m < n``) can only have their rows scaled, which does not change
 the rounding: a column factor would weight the assignments that use that column. For

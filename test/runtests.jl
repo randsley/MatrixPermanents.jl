@@ -68,6 +68,14 @@ Base.zero(::Type{MaxPlus}) = MaxPlus(-Inf)
 Base.one(::Type{MaxPlus}) = MaxPlus(0.0)
 Base.iszero(a::MaxPlus) = a.x == -Inf
 
+# Bytes allocated by f(args...), after a warm-up call. The call goes through this
+# function so that the arguments have concrete types: on Julia 1.10, `@allocated` of a
+# call on test-set locals whose type changes within the set counts their boxing.
+function allocs(f::F, args::Vararg{Any, N}) where {F, N}
+    f(args...)
+    return @allocated f(args...)
+end
+
 @testset "MatrixPermanents.jl" begin
 
 @testset "small cases and conventions" begin
@@ -1301,7 +1309,20 @@ end
     A = randn(rng, 9, 9) .* [exp2(-8j) for _ in 1:9, j in 1:9]
     B, e = MP._equilibrate(A)
     @test B !== A && exactp(A) == exactp(B) * (big(2) // 1)^e
-    @test all(j -> 1 <= maximum(abs, B[:, j]) < 2, 1:9)            # columns in [1, 2)
+    @test all(j -> 1 <= sum(abs, B[:, j]) < 2, 1:9)                # column sums in [1, 2)
+    # A single sweep putting the largest entries in [1, 2) was not enough: with one column
+    # far larger than the rest, the row factors followed that column and the others
+    # lost up to 6 digits (Glynn, n = 8) or 13 (permanent_minors). Balancing removes any
+    # diagonal scaling, of rows, of columns or of both, on every path.
+    for n in (8, 10), k in 1:4
+        G = randn(rng, n, n)
+        for A in (G .* exp2.(rand(rng, -40:40, 1, n)), exp2.(rand(rng, -40:40, n, 1)) .* G,
+                  exp2.(rand(rng, -40:40, n, 1)) .* G .* exp2.(rand(rng, -40:40, 1, n)),
+                  abs.(G) .* exp2.(rand(rng, -40:40, 1, n)))
+            @test relerr(permanent(A), A) < 1e-11
+            @test relerr(permanent(A; method = :glynn), A) < 1e-11
+        end
+    end
     # Typical matrices are left as they are (bitwise unchanged results); so are
     # matrices with a zero line or a non-finite entry.
     A = rand(rng, 30, 30)
@@ -1588,8 +1609,10 @@ end
     Cq = Complex.(rand(rng, -3:3, 4, 4) .// 2, rand(rng, -3:3, 4, 4) .// 3)
     @test permanent_minors(Cq) == ref_minors(Cq)
     # Columns on scales 2^±40 apart: equilibration keeps full accuracy.
-    S = randn(rng, 8, 8) .* exp2.(rand(rng, -40:40, 1, 8))
-    @test isapprox(permanent_minors(S), ref_minors(S); rtol = 1e-10)
+    for _ in 1:20
+        S = randn(rng, 8, 8) .* exp2.(rand(rng, -40:40, 1, 8))
+        @test isapprox(permanent_minors(S), ref_minors(S); rtol = 1e-10)
+    end
     @test permanent_minors(view(Float64.(H), :, :)) == ref_minors(Float64.(H))
     # Threads change nothing (bitwise).
     for A in (randn(rng, 18, 18), rand(rng, -3:3, 16, 16), randn(rng, ComplexF64, 15, 15))
@@ -1769,13 +1792,11 @@ end
     for (A, ring) in ((rand(0:1, 12, 12), MP._PlainRing()), (Int128.(rand(-3:3, 12, 12)), MP._PlainRing()),
                       (Int64.(rand(0:9, 12, 12)), MP._ModRing(2147483629)))
         acc = zero(A); v = zeros(eltype(A), 12); P = similar(v)
-        MP._ryser_minors_block!(acc, A, ring, 0, 1 << 12, v, P)
-        @test (@allocated MP._ryser_minors_block!(acc, A, ring, 0, 1 << 12, v, P)) == 0
+        @test allocs(MP._ryser_minors_block!, acc, A, ring, 0, 1 << 12, v, P) == 0
     end
     for A in (randn(12, 12), randn(ComplexF64, 12, 12))
         acc = zero(A); v = zeros(eltype(A), 12); P = similar(v)
-        MP._glynn_minors_block!(acc, A, 0, 1 << 11, v, P)
-        @test (@allocated MP._glynn_minors_block!(acc, A, 0, 1 << 11, v, P)) == 0
+        @test allocs(MP._glynn_minors_block!, acc, A, 0, 1 << 11, v, P) == 0
     end
     # The walk estimator: two work vectors per block of samples, nothing per step.
     for A in ([i == j ? 1.0 : 0.05 for i in 1:16, j in 1:16], [i == j ? 1.0im : 0.05 + 0im for i in 1:16, j in 1:16])
@@ -1789,15 +1810,14 @@ end
     g = MP._sis_graph(ones(3, 3))
     W = MP._SISWork(g)
     st = MP._xoshiro_stream(UInt64(1), 1)
-    MP._sis_trajectory!(W, g, st)
-    @test (@allocated MP._sis_trajectory!(W, g, st)) == 0
+    @test allocs(MP._sis_trajectory!, W, g, st) == 0
     # The same with belief-propagation proposals (repair queue and exact tail warm).
     g = MP._sis_graph([abs(i - j) <= 1 ? 1.0 + (i + j) / 10 : 0.0 for i in 1:20, j in 1:20]; bp = true)
     W = MP._SISWork(g)
     for _ in 1:3
         MP._sis_trajectory!(W, g, st)
     end
-    @test (@allocated MP._sis_trajectory!(W, g, st)) == 0
+    @test allocs(MP._sis_trajectory!, W, g, st) == 0
 end
 
 @testset "permanent_estimate" begin

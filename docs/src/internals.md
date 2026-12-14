@@ -13,6 +13,7 @@ AlternatingWeights
 TableWeights
 _glynn_small
 _equilibrate
+_balance!
 _subtractive
 _estimate_block
 _gray_block_sum

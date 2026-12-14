@@ -166,10 +166,11 @@ function _sis_result(B::Matrix{Float64}, nsamples, conf::Float64, seed64::UInt64
     r = _sis_estimate(g, N, seed64, threads, marginals)
     lo, hi = _bounds(_nonnegative_support(B, "permanent_estimate"), 1e-12, 10_000, true)
     M = nothing
-    if r.marginals !== nothing
+    rm = r.marginals              # read once: Julia 1.10 does not narrow a field's type
+    if rm !== nothing
         M = zeros(size(B))
         for e in eachindex(g.w)
-            M[g.erow[e], g.ecol[e]] = r.marginals[e]
+            M[g.erow[e], g.ecol[e]] = rm[e]
         end
     end
     if r.logmean == -Inf

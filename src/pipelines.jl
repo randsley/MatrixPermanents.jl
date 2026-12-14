@@ -342,12 +342,20 @@ _exact_factorial_division(::Type{Complex{T}}) where {T <: Real} = _exact_factori
 # cancellation: with column scales spread over 8 bits, a random 18×18 Float64 permanent
 # kept about 5 correct digits; over 30 bits, none. For square A,
 # per(D₁·A·D₂) = per(A)·Π D₁·Π D₂, and scaling by powers of two is exact in binary
-# floating point (barring underflow of entries far below their row's largest). So each
-# row is scaled to put its largest |entry| in [1, 2), then each column likewise, and the
-# exponents are added back at the end. One sweep suffices in practice (more sweeps
-# changed nothing in the measurements). Row scaling alone changes no rounding, so the
-# matrix is left as it is when no column needs scaling. The other methods add products
-# that use every column exactly once, so column scales cannot cause cancellation there.
+# floating point (barring underflow of entries far below their row's largest). Row
+# scaling alone changes no rounding, so the matrix is left as it is when, after its rows
+# are scaled to put their largest |entry| in [1, 2), the largest entries of its columns
+# span at most EQUILIBRATE_MIN_SPREAD bits. Otherwise it is balanced (`_balance!`):
+# Sinkhorn's iteration in powers of two, which scales the rows and then the columns so
+# that each sum of |entries| lies in [1, 2), and repeats until nothing moves. A single
+# sweep putting the largest entries in [1, 2) is not enough: when one column is much
+# larger than the rest it holds every row's largest entry, the row factors then follow
+# that column's entries, and the other columns are left with one or two rows far above
+# the others (Glynn's sum of a random 8×8 matrix with columns 2^±40 apart lost up to 6
+# digits, permanent_minors up to 13). Balancing removes any diagonal scaling, since
+# D₁·A·D₂ and A balance to the same matrix up to the rounding to powers of two. The
+# other methods add products that use every column exactly once, so column scales cannot
+# cause cancellation there.
 
 _equilibrable(::Type) = false
 _equilibrable(::Type{<:AbstractFloat}) = true
@@ -371,11 +379,12 @@ _absexp(z::ComplexF64) = max(_absexp(real(z)), _absexp(imag(z)))
     _equilibrate(A) -> (B, e)
 
 For a square floating-point `A`: `B = D₁·A·D₂` with power-of-two diagonal scalings that
-put the largest |entry| of every row, then of every column, in [1, 2), and `e` with
-per(A) = 2^e · per(B). Returns `(A, 0)` unchanged when the column exponents (after the
-row scaling) span at most EQUILIBRATE_MIN_SPREAD bits, where scaling gains nothing, and
-when an entry is not finite or a row or column is zero (the methods handle those).
-Exponents are compared as integers: exponent(x·2^k) = exponent(x) + k.
+balance `A` (`_balance!`: every column's sum of |entries| in [1, 2), the rows' close to
+it), and `e` with per(A) = 2^e · per(B). Returns `(A, 0)` unchanged when the column
+exponents, after scaling each row's largest |entry| into [1, 2), span at most
+EQUILIBRATE_MIN_SPREAD bits, where scaling gains nothing, and when an entry is not
+finite or a row or column is zero (the methods handle those). Exponents are compared as
+integers: exponent(x·2^k) = exponent(x) + k.
 """
 function _equilibrate(A::Matrix{T}) where {T}
     n = size(A, 1)
@@ -391,7 +400,46 @@ function _equilibrate(A::Matrix{T}) where {T}
         c[j] == typemin(Int) && return A, 0
     end
     maximum(c) - minimum(c) <= EQUILIBRATE_MIN_SPREAD && return A, 0
+    _balance!(r, c, A, n) || return A, 0
     return _scaled(A, r, c), sum(r) + sum(c)
+end
+
+"""
+    _balance!(r, c, A, n) -> Bool
+
+Sinkhorn's iteration in powers of two. On entry, `r` and `c` hold exponents that put the
+largest |entry| of each row, then of each column, of 2^-r_i·A·2^-c_j in [1, 2) (so no
+entry exceeds 2 and no sum can overflow). Each sweep adds to r_i the exponent of row
+i's sum of |entries| (of the larger part, for complex entries), then does the same for
+the columns, so that each sum lies in [1, 2); sweeps stop when none moves, or after
+EQUILIBRATE_SWEEPS. The columns go last, so every column sum ends in [1, 2). Returns
+`false`, leaving `A` to be used as it is, if a sum underflows to zero.
+"""
+function _balance!(r::AbstractVector{Int}, c::AbstractVector{Int}, A::Matrix, n::Int)
+    z = zero(_absmax(A[1, 1]))
+    for _ in 1:EQUILIBRATE_SWEEPS
+        moved = false
+        @inbounds for i in 1:n
+            s = z
+            for j in 1:n
+                s += ldexp(_absmax(A[i, j]), -(r[i] + c[j]))
+            end
+            iszero(s) && return false
+            k = exponent(s)
+            k == 0 || (r[i] += k; moved = true)
+        end
+        @inbounds for j in 1:n
+            s = z
+            for i in 1:n
+                s += ldexp(_absmax(A[i, j]), -(r[i] + c[j]))
+            end
+            iszero(s) && return false
+            k = exponent(s)
+            k == 0 || (c[j] += k; moved = true)
+        end
+        moved || break
+    end
+    return true
 end
 
 # Largest exponent in row i (typemin(Int) for a zero row).
@@ -436,12 +484,10 @@ function _glynn_small_equilibrated(A::Matrix{<:Union{Float64, ComplexF64}})
         lo, hi = min(lo, cj), max(hi, cj)
     end
     hi - lo <= EQUILIBRATE_MIN_SPREAD && return _glynn_small(A)
+    rv = [r[i] for i in 1:n]
     c = [_column_exponent(A, j, n, i -> r[i]) for j in 1:n]
-    e = sum(c)
-    for i in 1:n
-        e += r[i]
-    end
-    return _ldexp(_glynn_small(_scaled(A, r, c)), e)
+    _balance!(rv, c, A, n) || return _glynn_small(A)
+    return _ldexp(_glynn_small(_scaled(A, rv, c)), sum(rv) + sum(c))
 end
 
 # Whether the halving formulas (Glynn, Nijenhuis–Wilf, multiset Glynn) may run on an m×n

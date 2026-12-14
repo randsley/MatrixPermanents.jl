@@ -113,8 +113,26 @@
   whose states fit; it was the more accurate of the two in every case measured.
   `logpermanent` was affected the same way.
 
+* `permanent` and `permanent_minors` lost digits on floating-point matrices whose
+  columns differ in scale, despite the power-of-two equilibration: it scaled each row's
+  largest entry into [1, 2), then each column's, and when one column was much larger
+  than the rest, the row factors followed that column. Random 8×8 matrices with
+  columns 2^±40 apart lost up to 6 digits (`permanent`) or 13 (`permanent_minors`);
+  with 30 % nonzeros, half of them lost more than 8. The matrix is now balanced by a
+  power-of-two Sinkhorn iteration, which removes any diagonal scaling: dense cases are
+  back to about 1e-13; sparse ones much improved but not all (see the manual,
+  Floating point). The CI test of `permanent_minors` on such a matrix had failed on
+  Julia 1.10, whose random draws gave a harder matrix than later versions.
+* Julia 1.10: runtime dispatch in `MatrixPermanents.plan` (the `structure` field was
+  built as a NamedTuple of non-concrete type) and in the SIS estimator (a field read
+  twice, a comprehension of tasks), and allocation tests that counted the boxing of
+  test variables, failed the test suite.
+
 ### Changed results
 
+* Floating-point square matrices whose columns span more than 2 bits after row scaling
+  are now balanced by the power-of-two Sinkhorn iteration instead of a single sweep, so
+  their values change within (much smaller) rounding. Other matrices are unchanged.
 * Floating-point matrices with repeated columns or rows that are signed or complex
   now use `:multiset_dp` under `:auto` instead of the multiset series; their values
   change within (much smaller) rounding.

@@ -391,15 +391,16 @@ function _ryser_minors(A::Matrix{T}, ring, threads::Bool) where {T}
 end
 
 # Minors of a floating-point (or other exact-halving) block: Glynn's sum on the matrix
-# scaled by powers of two, B = 2^-r_i A 2^-c_j, then D_A[i, j] = 2^(Σr - r_i + Σc - c_j)
-# · D_B[i, j], with Glynn's 2^-(n-1) folded into the same exponent.
+# balanced by powers of two (`_balance!`), B = 2^-r_i A 2^-c_j, then
+# D_A[i, j] = 2^(Σr - r_i + Σc - c_j) · D_B[i, j], with Glynn's 2^-(n-1) folded into the
+# same exponent.
 function _glynn_minors(A::Matrix{T}, threads::Bool) where {T}
     n = size(A, 1)
     if _equilibrable(T) && all(isfinite, A)
         r = [_row_exponent(A, i, n) for i in 1:n]
         if all(!=(typemin(Int)), r)
             c = [_column_exponent(A, j, n, i -> r[i]) for j in 1:n]
-            if all(!=(typemin(Int)), c)
+            if all(!=(typemin(Int)), c) && _balance!(r, c, A, n)
                 S = _minors_series(_scaled(A, r, c), _PlainRing(), true, threads)
                 e = sum(r) + sum(c) - (n - 1)
                 @inbounds for j in 1:n, i in 1:n

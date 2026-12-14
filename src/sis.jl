@@ -279,7 +279,8 @@ end
 
 # One trajectory: the log of its weight (-Inf if it fails); W.chosen holds its matching.
 function _sis_trajectory!(W::_SISWork, g::_SISGraph, st::NTuple{4, UInt64})
-    g.bp === nothing || return _sis_bp_trajectory!(W, g, g.bp, st)
+    bp = g.bp                    # read once: Julia 1.10 does not narrow a field's type
+    bp === nothing || return _sis_bp_trajectory!(W, g, bp, st)
     n = g.n
     W.ne[] = length(g.w)
     fill!(W.eact, true)
@@ -648,8 +649,11 @@ function _sis_estimate(g::_SISGraph, N::Int, seed::UInt64, threads::Bool, margin
         if length(bs) == 1
             res[1] = _sis_block(g, seed, wave, blocklen(wave), bufs[1])
         else
-            tasks = [Threads.@spawn _sis_block(g, seed, b, blocklen(b), bufs[k])
-                     for (k, b) in enumerate(bs)]
+            tasks = Vector{Task}(undef, length(bs))   # a comprehension of tasks is a runtime dispatch on Julia 1.10
+            for (k, b) in enumerate(bs)
+                buf = bufs[k]
+                tasks[k] = Threads.@spawn _sis_block(g, seed, b, blocklen(b), buf)
+            end
             for k in eachindex(tasks)
                 res[k] = fetch(tasks[k])::Tuple{Float64, Float64, Float64, Int}
             end
