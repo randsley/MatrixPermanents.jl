@@ -55,6 +55,53 @@ function _dominance(A::AbstractMatrix)
     return (iszero(ρ) ? Inf : 1 / ρ), π
 end
 
+"""
+    MatrixPermanents.dominance(A) -> (; mu, perm, transposed)
+
+The dominance factor ``\\mu`` that `permanent_estimate(A; method = :walk)` uses, without
+the cost model and decomposition of [`MatrixPermanents.plan`](@ref). For a square
+matrix ``B``, let ``\\pi`` pick the largest ``|b_{uv}|`` of each row ``u`` (the first, on
+ties). When these positions form a permutation,
+
+```math
+\\mu(B) = \\Bigl(\\max_u \\sum_{v \\ne \\pi(u)} |b_{uv}| \\,/\\, |b_{u\\pi(u)}|\\Bigr)^{-1},
+```
+
+`Inf` when every row has a single nonzero; otherwise ``\\mu(B) = 0``. `mu` is the larger
+of ``\\mu(A)`` and ``\\mu(A^T)`` (the permanent is the same), with `transposed` saying
+whether it is ``A^T``'s, and `perm` its ``\\pi`` (for ``A^T``, `perm[j]` is the row of
+column ``j``'s largest entry), or `nothing` when `mu` is 0. The walk estimator needs
+``\\mu > 1``. `permanent_estimate` refuses ``\\mu`` below `mumin`, whose default is
+1.25, and `:auto` uses the walk only above it.
+
+# Examples
+```jldoctest
+julia> d = MatrixPermanents.dominance([4.0 1 1; 1 4 1; 0 1 4]);
+
+julia> d.mu, d.perm, d.transposed
+(2.0, [1, 2, 3], false)
+
+julia> MatrixPermanents.dominance([1.0 2; 3 4]).mu        # row maxima share a column
+0.0
+```
+"""
+function dominance(A::AbstractMatrix)
+    m, n = size(A)
+    m == n || throw(ArgumentError("dominance needs a square matrix; got $m×$n"))
+    S = _concrete_eltype(A)
+    S <: Union{Real, Complex} || throw(ArgumentError(
+        "dominance needs real or complex entries; element type $S is not supported"))
+    for j in 1:n, i in 1:n
+        isfinite(A[i, j]) || throw(ArgumentError("dominance needs finite entries; " *
+                                                 "A[$i, $j] = $(A[i, j])"))
+    end
+    B = Matrix(A)
+    μ, π = _dominance(B)
+    μt, πt = _dominance(permutedims(B))
+    μt > μ && return (; mu = μt, perm = πt, transposed = true)
+    return (; mu = μ, perm = π, transposed = false)
+end
+
 # The larger of the dominance factors of A and Aᵀ (per(A) = per(Aᵀ)), with the matrix it
 # belongs to.
 function _best_dominance(B::Matrix)

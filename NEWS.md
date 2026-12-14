@@ -105,6 +105,10 @@
 
 ### Fixed
 
+* `permanent_estimate(method = :walk)` reported `logstderr = 0` when every sample was
+  the same (typically 0, no walk closing a cycle with few samples), which read as an
+  exact value. It now reports Mann's bound ``\sqrt{E|X|^2/N}`` and the status
+  `:degenerate_samples` (#7). A value with one nonzero per row stays exact.
 * `permanent_estimate(method = :sis)` (and `:auto` on non-negative blocks) allocated
   about 1.2 MB per trajectory on dense blocks: the Dulmage–Mendelsohn filter, run on
   most steps there, built its graph and matching buffers afresh each time. It now

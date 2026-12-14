@@ -28,9 +28,12 @@ The result of [`permanent_estimate`](@ref). Fields:
 * `nsamples`, `seed`: the sampling provenance; `0` and `nothing` when nothing was
   sampled.
 * `status`: `:ok`; `:not_converged` (belief propagation for the Bethe approximation did
-  not converge); `:no_completed_trajectory` (`:sis` completed no matching); `:below_certified_lower_bound` or `:above_certified_upper_bound` (a
-  sampled estimate outside the certified bracket: the bracket holds, the estimate is
-  off).
+  not converge); `:no_completed_trajectory` (`:sis` completed no matching);
+  `:degenerate_samples` (every walk sample was the same, usually 0 because no walk
+  closed a cycle: `logstderr` is then Mann's bound ``\\sqrt{E|X|^2/N}`` rather than the
+  sample's zero spread; draw more samples); `:below_certified_lower_bound` or
+  `:above_certified_upper_bound` (a sampled estimate outside the certified bracket: the
+  bracket holds, the estimate is off).
 * `estimate`, `stderr`, `bound`, `conf`: the linear-scale values of earlier versions.
   `estimate` is the value (it overflows to `Inf` where `logvalue` does not); `stderr`
   its standard error (for the walk, `|estimate| * logstderr`); `bound` a half-width
@@ -129,11 +132,20 @@ function _walk_result(B::Matrix{T}, nsamples, rtol, conf::Float64, seed64::UInt6
     N = rtol !== nothing ? _walk_samples(n, μ, rtol, δ) :
         nsamples === nothing ? 10^6 : Int(nsamples)
     l, p, lstd, _, _ = _walk_estimate(Bd, π, N, seed64, threads)
+    # Identical samples (typically all 0: no walk closed a cycle) have no spread, which
+    # says nothing about the error unless the value is exact (μ = Inf: one nonzero per
+    # row, every sample 0 and log Z_P = 0). Report the bound √(E|X|²/N) instead.
+    status = :ok
+    if lstd == 0 && isfinite(μ)
+        lstd = sqrt(M2 / N)
+        status = :degenerate_samples
+    end
     t = _walk_deviation(M2, N, δ)
     est = p * exp(l)
     bound = (exp(t) - 1) * exp(t) * abs(est)
-    return PermanentEstimate{T}(:walk, :dominant, μ, l, p, -Inf, Inf, lstd, N, seed64, :ok,
-                                est, abs(est) * lstd, bound, conf, nothing, NaN, nothing)
+    return PermanentEstimate{T}(:walk, :dominant, μ, l, p, -Inf, Inf, lstd, N, seed64,
+                                status, est, abs(est) * lstd, bound, conf, nothing, NaN,
+                                nothing)
 end
 
 # The Bethe approximation and the certified bracket of a non-negative real matrix.
@@ -155,9 +167,11 @@ end
 
 # Add a certified bracket to a walk result for a non-negative real block.
 function _with_bracket(r::PermanentEstimate{T}, lo::Float64, hi::Float64) where {T}
+    # A bracket violation outranks degenerate samples.
+    st = _bracket_status(r.logvalue, lo, hi)
+    st === :ok && (st = r.status)
     return PermanentEstimate{T}(r.method, r.regime, r.mu, r.logvalue, r.phase, lo, hi,
-                                r.logstderr, r.nsamples, r.seed,
-                                _bracket_status(r.logvalue, lo, hi), r.estimate, r.stderr,
+                                r.logstderr, r.nsamples, r.seed, st, r.estimate, r.stderr,
                                 r.bound, r.conf, nothing, r.ess, r.marginals)
 end
 

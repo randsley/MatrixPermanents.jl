@@ -32,9 +32,9 @@ _dft_block_sum
 _run_dft
 _components
 _support_rows
-_hopcroft_karp
+_hopcroft_karp!
 _perfect_matching
-_tarjan_scc
+_tarjan_scc!
 _fine_decomposition
 _column_classes
 _class_sizes

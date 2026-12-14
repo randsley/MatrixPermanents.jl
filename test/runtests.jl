@@ -1835,6 +1835,51 @@ end
     end
 end
 
+@testset "degenerate walk samples and dominance" begin
+    MP = MatrixPermanents
+    # Issue #7: with too few samples, no walk closes a cycle and every sample is 0. The
+    # spread is then 0, but the value is not exact: logstderr is Mann's bound √(E|X|²/N)
+    # and the status says so. The matrix is the issue's family (n = 30, density 0.3,
+    # I + 0.3 A / radius), from a fixed generator.
+    rng = Xoshiro(13)
+    A = [i != j && rand(rng) < 0.3 ? rand(rng) : 0.0 for i in 1:30, j in 1:30]
+    M = I + (0.3 / min(maximum(sum(A; dims = 2)), maximum(sum(A; dims = 1)))) * A
+    lp = logpermanent(M)[1]
+    w = permanent_estimate(M; method = :walk, nsamples = 2000, seed = 1)
+    d = MP.dominance(M)
+    @test w.status === :degenerate_samples && w.logvalue == 0
+    @test w.logstderr ≈ sqrt(MP._walk_second_moment(30, d.mu) / 2000)
+    @test abs(w.logvalue - lp) < w.logstderr
+    @test w.stderr ≈ abs(w.estimate) * w.logstderr
+    w = permanent_estimate(M; method = :walk, nsamples = 10^5, seed = 1)
+    @test w.status === :ok && 0 < w.logstderr < 0.01
+    # The bracket violation outranks it under :auto; without one, :auto keeps it.
+    a = permanent_estimate(M; method = :auto, maxwork = 1, nsamples = 2000, seed = 1)
+    @test a.status === :below_certified_lower_bound
+    r = MP._with_bracket(permanent_estimate(M; method = :walk, nsamples = 2000, seed = 1), -1.0, 1.0)
+    @test r.status === :degenerate_samples
+    # An exact walk (one nonzero per row, μ = Inf) keeps its zero standard error.
+    e = permanent_estimate([2.0 0; 0 3]; method = :walk, nsamples = 10, seed = 1)
+    @test e.status === :ok && e.logstderr == 0 && e.logvalue ≈ log(6)
+
+    # Issue #4: the dominance factor alone, as the walk uses it.
+    d = MP.dominance([4.0 1 1; 1 4 1; 0 1 4])
+    @test d.mu == 2.0 && d.perm == [1, 2, 3] && !d.transposed
+    @test MP.dominance([1.0 2; 3 4]) == (; mu = 0.0, perm = nothing, transposed = false)
+    @test MP.dominance([2.0 0; 0 3]).mu == Inf
+    T = [5.0 3 3; 0 5 0; 0 0 5]                       # rows: μ = 5/6; columns: 5/3
+    d = MP.dominance(T)
+    @test d.transposed && d.mu ≈ 5 / 3 && d.perm == [1, 2, 3]
+    @test MP.dominance(T).mu == first(MP._best_dominance(T))
+    @test MP.dominance([1 0; 2 5]).mu == 2.5             # integers; transposed is better
+    @test MP.dominance(ComplexF64[3im 1; 1 -3]).mu ≈ 3
+    msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
+    @test occursin("square", msg(() -> MP.dominance(ones(2, 3))))
+    @test occursin("finite", msg(() -> MP.dominance([1.0 NaN; 0 1])))
+    @test occursin("element type", msg(() -> MP.dominance(fill("a", 2, 2))))
+    @test :dominance in names(MatrixPermanents) || Base.ispublic(MatrixPermanents, :dominance)
+end
+
 @testset "permanent_estimate" begin
     MP = MatrixPermanents
     rng = Xoshiro(20261211)

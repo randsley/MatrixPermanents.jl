@@ -40,7 +40,7 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | estimate the permanent of a large sparse non-negative matrix | `permanent_estimate(A; method = :sis, nsamples = 10^5)`: unbiased sequential importance sampling, with effective sample size and a certified bracket |
 | estimate edge marginals a_ij per(A_ij)/per(A) of a non-negative matrix | `permanent_estimate(A; method = :sis, marginals = true).marginals` |
 | estimate any square permanent with an additive guarantee | `permanent_estimate(A; nsamples = 10^7)` (Gurvits): estimate, standard error and a guaranteed bound |
-| see whether the walk estimator applies | `MatrixPermanents.plan(A).regime` and `.mu` |
+| see whether the walk estimator applies | `MatrixPermanents.dominance(A).mu` (the walk needs ``\mu > 1``, `:auto` ``\mu \ge 1.25``), or `MatrixPermanents.plan(A).regime` |
 | make an estimate reproducible | `permanent_estimate(A; seed = 1)`; the result is the same on any number of threads |
 | use my own commutative ring | define `+`, `-`, `*`, `zero`, `one`; for Glynn also [`exact_halving`](@ref MatrixPermanents.exact_halving) |
 
@@ -76,5 +76,6 @@ loop_hafnian
 permanental_polynomial
 MatrixPermanents.plan
 MatrixPermanents.PermanentPlan
+MatrixPermanents.dominance
 MatrixPermanents.exact_halving
 ```
