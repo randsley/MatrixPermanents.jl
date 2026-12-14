@@ -1877,7 +1877,8 @@ end
     @test occursin("square", msg(() -> MP.dominance(ones(2, 3))))
     @test occursin("finite", msg(() -> MP.dominance([1.0 NaN; 0 1])))
     @test occursin("element type", msg(() -> MP.dominance(fill("a", 2, 2))))
-    @test :dominance in names(MatrixPermanents) || Base.ispublic(MatrixPermanents, :dominance)
+    # `public` and `Base.ispublic` arrived in Julia 1.11.
+    @test !isdefined(Base, :ispublic) || Base.ispublic(MatrixPermanents, :dominance)
 end
 
 @testset "permanent_estimate" begin
