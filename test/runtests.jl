@@ -1041,10 +1041,14 @@ end
     #   Chollet:        per(A ∘ B) ≤ per A · per B (Chollet 1982; proved in every order
     #                   by Z. Liu, Zenodo 10.5281/zenodo.24423034, and T. Zhang,
     #                   arXiv:2612.07595, both preprints);
-    #   Lavi:           det A · det B ≤ per(A ∘ B), the determinant companion of Chollet's
-    #                   inequality (Y. Lavi, "The generalized quadratic inequality for
-    #                   permanents through order five", 2026, Prop. 2.2; preprint, Zenodo
-    #                   10.5281/zenodo.25072092).
+    #   Schur–Oppenheim: det A · det B ≤ per(A ∘ B), the determinant companion of
+    #                   Chollet's inequality. Classical: A ∘ B is PSD (Schur product
+    #                   theorem), so per(A ∘ B) ≥ det(A ∘ B) by Schur (1918), and
+    #                   det(A ∘ B) ≥ det A · det B by Oppenheim's inequality (1930) with
+    #                   Hadamard's. It is the case H = {1} of the general two-matrix
+    #                   determinant lower bound of Y. Lavi, "The generalized quadratic
+    #                   inequality for permanents through order five", 2026, Prop. 1.2
+    #                   (preprint, Zenodo 10.5281/zenodo.25072092).
     # The alternating series must keep these positive results accurate.
     rng = Xoshiro(2612)
     gram(G) = G * G'
