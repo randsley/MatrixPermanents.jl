@@ -489,7 +489,7 @@ a certified bound), then 5d.
 >   weakest case, with an ESS of 13 out of 2000, but `:bp` still wins, and the exact
 >   tail removes the heavy tails at the end of each trajectory. `:sis` keeps
 >   `:sinkhorn` as its default, so existing results do not change.
-> - The degree-1 and degree-2 contractions at the root were not done.
+> - The degree-1 and degree-2 contractions at the root were not done (see Phase 6).
 
 Z. Chen and G. Liu, *Unbiased permanent estimation via wavefront belief
 propagation*, arXiv:2612.17129v1 (10 Dec 2026; preprint). The paper declares AI help
@@ -574,7 +574,7 @@ grid failure.
 > - λ = ∞ is tried as well, and repeated families are skipped.
 >
 > Anari's paired certificate (arXiv:2608.28031, Theorem 6) is a possible later
-> addition, not planned.
+> addition: see Phase 6.
 
 I. Narang and W. Perkins, *Structural corrections to the Bethe approximation of the
 permanent*, arXiv:2608.31061v1 (31 Aug 2026; preprint). The paper declares AI help
@@ -641,6 +641,10 @@ on 4-cycle-rich matrices, and costs at most about 5 Bethe solves.
   programme).
 - A reference implementation of the Õ(n³ε⁻²) Markov-chain FPRAS (Chen, Guo, Vigoda &
   Yang, arXiv:2609.20717 v2).
+- Anari's paired certificate (arXiv:2608.28031, Theorem 6): a further tightening of
+  the lower bound of `permanent_bounds`, beyond the 2 × 2 corrections of 5e.
+- Chen & Liu's degree-1 and degree-2 contractions at the root of the `:bp`
+  proposals (arXiv:2612.17129), left out of 5d.
 
 ## References to add to `docs/src/refs.bib`
 
