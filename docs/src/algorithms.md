@@ -857,6 +857,30 @@ bounds add over the blocks, and standard errors combine as a root sum of squares
 outside its certified bracket is reported in `status`. `MatrixPermanents.plan(A)`
 reports the regime and ``\mu`` that `:auto` would use.
 
+**Sparse input.** The non-exact methods only ever use the nonzeros: the support of
+`permanent_bounds`, `bethe_permanent` and `sinkhorn` is stored by rows and columns, the
+sampler's graph likewise. The package extension `MatrixPermanentsSparseArraysExt` lets a
+`SparseMatrixCSC` reach them without an n × n matrix in between:
+
+- The core reads a matrix through two internal hooks: one visits the entries that may be
+  nonzero, and one builds an n × n result. For a dense matrix they visit every entry and
+  return a dense matrix. For a `SparseMatrixCSC` the extension visits the stored entries
+  and returns `beliefs`, `S` and `marginals` sparse.
+- The entries are put in row order with columns increasing, as a dense scan would put
+  them, so the support, every sum over it and the random streams are the same: the
+  results equal those for `Matrix(A)`, bit for bit.
+- The walk needs ``n^2`` alias tables for a dense matrix. For sparse input each row gets
+  a table over its own nonzeros, and the slot of ``\pi(v)`` stands for stopping. That
+  is the same distribution, drawn differently, so a sparse and a dense walk give
+  different samples of the same estimator.
+- `:auto` plans and computes exactly only on dense blocks (the frontier, multiset and
+  treewidth planners need one). A sparse block of at most 2048 rows is made dense and
+  treated as for dense input. A larger one goes to the walk, SIS or the Bethe
+  approximation directly.
+
+Memory is O(nnz). For example, the walk on a 10⁵ × 10⁵ tridiagonal matrix takes 59 MiB
+and 0.03 s for 10⁴ samples, where one dense copy would take 80 GB.
+
 ## Hafnians and the permanental polynomial
 
 **Hafnian and loop hafnian.** For a symmetric ``A`` of order ``n = 2N``, `hafnian`

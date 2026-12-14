@@ -58,6 +58,11 @@ lists later work: do not start it unless asked.
 
 ## Phase 1 — Structural decomposition and zero detection
 
+> **Status (2026-12-13): implemented** (src/dulmage.jl; commit 957f280). The
+> differences from the specification are listed at the end of this phase.
+> Since 2026-12-14, `_hopcroft_karp!` and `_tarjan_scc!` also work in a reusable
+> `_MatchWork`, so the SIS filter allocates nothing per step (issue #5).
+
 **Why.** `_components` (in `src/structured.jl`) splits only into connected
 components of the bipartite graph of nonzeros. For `I + λA` of a directed network,
 an edge between two strongly connected components keeps the whole matrix in one
@@ -122,6 +127,12 @@ Notes for later phases:
 
 ### 2a. `logpermanent`
 
+> **Status (2026-12-13): implemented** (src/logscale.jl; commit 8f548db), with the
+> accelerator path split into the same blocks. Since 2026-12-14 (0ba622d), the
+> floating-point equilibration is Sinkhorn's iteration in powers of two (at most
+> `EQUILIBRATE_SWEEPS` = 64), not a single sweep: one dominant column could set the
+> row factors and cost digits.
+
 **Why.** `permanent` returns the value, so per(Jₙ) overflows `Float64` from
 n = 171, and PermanentalNetworks works with `log Zλ`.
 
@@ -160,6 +171,10 @@ is relative to per(|A|), and it was 100–10000× more accurate than the series 
 and complex matrices too.
 
 ### 2b. `permanent_minors`
+
+> **Status (2026-12-13): implemented** (src/minors.jl; commit fd58662), with the fix
+> for complex all-ones permanents found on the way. The differences from the
+> specification are listed at the end of this section.
 
 **Why.** PermanentalNetworks needs all n² permanental minors to get the marginal
 matrix, from which all single-vertex and single-edge deletion scores follow.
@@ -217,6 +232,10 @@ inside "Structured matrices", orphaning the `:multiset`, `:frontier` and `:treew
 subsections; it and the new minors section now follow "Floating point".
 
 ## Phase 3 — Scaling, bounds and the Bethe permanent (non-negative real matrices)
+
+> **Status (2026-12-13): implemented** (src/approx.jl; commit ce22efc). The
+> differences from the specification are listed at the end of this phase. The lower
+> bound of `permanent_bounds` was tightened in 5e (2026-12-14).
 
 ### 3a. `sinkhorn`
 
@@ -314,6 +333,15 @@ the specification:
 > inference barrier, so that a first call of the samplers does not compile the exact
 > pipelines; JET's optimisation checks therefore target the kernels. Run times as
 > μ → 1 are in dev/notes/walk-estimator.md.
+>
+> Later (2026-12-14, cad31f1):
+> - **`MatrixPermanents.dominance(A) -> (; mu, perm, transposed)`** is public (issue
+>   #4). PermanentalNetworks.jl's `regime` should call it instead of the internal
+>   `_best_dominance`.
+> - **Degenerate samples (issue #7).** When every walk sample is the same (usually
+>   0, because no walk closed a cycle), `logstderr` is Mann's bound √(E|X|²/N) and
+>   `status` is `:degenerate_samples`, instead of a zero standard error. A matrix
+>   with one nonzero per row stays exact.
 
 ### 4a. Walk estimator
 
@@ -431,6 +459,13 @@ tests still pass through the compatibility properties.
 > arXiv v3 is wrong (diag(2, 1) gives 2.5, not 2). The implemented term is derived
 > from the paper's walk definition, checked by brute force, and agrees with The Walrus
 > and Bulmer et al. (2021): see dev/notes/bgq-loop-hafnian.md.
+>
+> Later (2026-12-14, 9c99289):
+> - **Allocations (issue #5).** A SIS trajectory allocates nothing. The
+>   Dulmage–Mendelsohn filter reuses its buffers; it had allocated about 1.2 MB per
+>   trajectory on a dense 40 × 40.
+> - **Bracket check (issue #6).** It tolerates a few ulps, so exact blocks on a tight
+>   bound are no longer flagged.
 
 - `permanent_estimate(A; method = :sis)` for non-negative real matrices: Rasmussen's
   estimator with two-sided minimum-degree vertex ordering, proposals from Sinkhorn
@@ -636,7 +671,8 @@ on 4-cycle-rich matrices, and costs at most about 5 Bethe solves.
 ## Phase 6 — Later (do not start unless asked)
 
 - Sparse input that stays sparse for Bethe, walk and SIS (SparseArrays as a weak
-  dependency with an extension); `_dense_wide` remains for exact methods.
+  dependency with an extension); `_dense_wide` remains for exact methods. Specified
+  in 6a below.
 - Minors for the frontier and treewidth methods (reverse pass over the dynamic
   programme).
 - A reference implementation of the Õ(n³ε⁻²) Markov-chain FPRAS (Chen, Guo, Vigoda &
@@ -645,6 +681,92 @@ on 4-cycle-rich matrices, and costs at most about 5 Bethe solves.
   the lower bound of `permanent_bounds`, beyond the 2 × 2 corrections of 5e.
 - Chen & Liu's degree-1 and degree-2 contractions at the root of the `:bp`
   proposals (arXiv:2612.17129), left out of 5d.
+
+### 6a. Sparse input
+
+> **Status (2026-12-14): implemented** (src/storage.jl,
+> ext/MatrixPermanentsSparseArraysExt.jl, src/approx.jl, src/sis.jl, src/walk.jl,
+> src/estimators.jl), as specified below. Measured results:
+> - Bounds, Bethe, Sinkhorn, dominance, SIS (both proposals, with marginals) and
+>   `:auto` give bit-identical results for dense and sparse input in randomised
+>   tests (including stored zeros, permutations, signed entries and refusals).
+>   The sparse walk covers the exact value as the dense one does.
+> - Memory at n = 10⁵ (tridiagonal) is 260 to 1900 bytes per nonzero for every
+>   method.
+>
+> Found on the way:
+> - **The 5e correction made its matrix H dense.** Each extra Bethe solve then built
+>   an n × n belief matrix: 80 GB at n = 10⁵, and the bounds ran out of memory. H
+>   now keeps the input's sparseness, and the bounds on a sparse 10⁵ matrix take
+>   2 s instead of 25 s.
+> - **A large SIS estimate is dominated by its certified bracket.** At n = 10⁵,
+>   two trajectories take 400 s: the Bethe solves to 1e-10, plus the 5e corrections.
+>   This is not a sparse issue (a dense matrix that size could not be stored), but a
+>   cheaper bracket option for huge blocks may be worth planning.
+
+**Specification (as planned).**
+
+**Why.** PermanentalNetworks.jl works with `I + λA` for networks of 10⁴ to 10⁶
+nodes, stored as `SparseMatrixCSC`. Every non-exact method already works on the
+nonzeros internally (`_Support` is CSR and CSC), but each is reached through a
+dense n × n matrix: the log matrix of `_nonnegative_support`, the dense
+decomposition, the result matrices (`beliefs`, `S`, `marginals`), the walk's n × n
+alias tables and the `Matrix(A)` copy of `permanent_estimate`. At n = 10⁵ one
+such matrix is 80 GB.
+
+**Scope.** `SparseMatrixCSC` input to `permanent_bounds`, `bethe_permanent`,
+`MatrixPermanents.sinkhorn`, `MatrixPermanents.dominance` and
+`permanent_estimate(method = :bethe, :sis, :walk, :auto)` runs in O(nnz) memory
+and returns sparse n × n results. The exact methods (`permanent`, `logpermanent`,
+`permanent_minors`, `plan`) keep `_dense_wide`. `:gurvits` stays dense: its
+samples are dense matrix products.
+
+**Design.**
+- **No SparseArrays in the core.** The core reads a matrix through two internal
+  hooks:
+  - `_foreach_stored(f, A)` calls `f(i, j, x)` for every entry that may be
+    nonzero. The generic method scans all n² entries.
+  - `_result_matrix(A, n, I, J, V)` builds an n × n result. The generic method
+    returns a dense `Matrix{Float64}`.
+
+  The package extension `MatrixPermanentsSparseArraysExt` (SparseArrays as a weak
+  dependency) adds methods for `SparseMatrixCSC`: `nzrange` iteration, skipping
+  stored zeros, and `sparse(I, J, V, n, n)`.
+- **One CSR builder.** Entries are bucketed by row and sorted by column, so the
+  edge order is the dense order whatever the input. `_fine_decomposition` gets a
+  CSR form, which the dense form calls.
+- **Same values as dense input.**
+  - Bounds, Bethe, Sinkhorn and SIS: identical, bit for bit. The edge order, and
+    every sum over it, is the same.
+  - `:auto`: identical when no block uses the walk.
+  - The walk: identical in distribution, but not in its samples. Sparse alias
+    tables draw from a row's nonzeros, a different stream use from the dense n × n
+    tables, which stay as they are so that pinned values do not change.
+- **Pieces.**
+  - `_np_lower` uses the edge-indexed beliefs and support instead of dense
+    `LA`/`P`.
+  - `_sis_graph` is built from a `_Support` (the dense method stays, for tests).
+  - The walk gets CSR alias tables. A row's table has one slot per nonzero, and
+    the slot of `π(v)` means stop.
+  - `_dominance` reads the CSR, and the transpose is the CSC.
+- **The `:auto` cost model is dense** (frontier plans, repeated columns,
+  treewidth). A sparse block of at most `SPARSE_PLAN_MAX` = 2048 rows is densified
+  for planning and the exact value. A larger block is never computed exactly: it
+  goes to the walk, then SIS (or Bethe). The docstring says so, and points to
+  `permanent(Matrix(A))` for an exact value.
+- `BethePermanent.beliefs`, the `S` of `sinkhorn`, and `PermanentEstimate.marginals`
+  become `AbstractMatrix{Float64}` fields (dense for dense input).
+
+**Tests.**
+- Dense and `sparse` input give identical results for bounds, Bethe, Sinkhorn,
+  SIS (both proposals, with marginals) and `:auto` without walk blocks. The test
+  families include block-triangular, permuted, no-perfect-matching and explicit
+  stored zeros.
+- The sparse walk matches the exact value and covers it as the dense walk does.
+- n = 10⁵ banded and random sparse matrices run in O(nnz) memory, checked with
+  `@allocated` against a multiple of nnz.
+- Aqua (the extension loads), JET on the sparse paths, and zero allocations in
+  the sparse walk step.
 
 ## References to add to `docs/src/refs.bib`
 

@@ -4,6 +4,22 @@
 
 ### New
 
+* **Sparse input.** With SparseArrays loaded, a `SparseMatrixCSC` passed to
+  `permanent_bounds`, `bethe_permanent`, `MatrixPermanents.sinkhorn`,
+  `MatrixPermanents.dominance` or `permanent_estimate` (`:walk`, `:sis`, `:bethe`,
+  `:auto`) is read through its stored entries, in memory proportional to its nonzeros.
+  `beliefs`, `S` and `marginals` are then sparse. The results equal those for
+  `Matrix(A)` bit for bit, except two differences:
+  - the walk draws from per-row tables of nonzeros (the same estimator, different
+    samples);
+  - `:auto` does not compute blocks of more than 2048 rows exactly.
+
+  The exact methods (`permanent`, `logpermanent`, `permanent_minors`, `plan`) and
+  `:gurvits` still make the matrix dense. SparseArrays is a weak dependency, through
+  the new extension `MatrixPermanentsSparseArraysExt`.
+* **`MatrixPermanents.dominance(A)`** (public, not exported) returns `(; mu, perm,
+  transposed)`: the dominance factor μ the walk estimator uses, without the cost model
+  of `plan` (#4).
 * **`logpermanent(A)`** returns `(log|per(A)|, sign)` for real matrices and the phase
   `per(A)/|per(A)|` for complex ones, `(-Inf, 0)` for a zero permanent. Floating-point
   matrices are split into blocks as by `permanent` and the blocks' logarithms added;

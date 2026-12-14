@@ -196,3 +196,8 @@ const SIS_BP_CLIP_HI = exp(35.0)
 const SIS_BP_ROOT_TOL = 1e-5
 # Rows left when the trajectory finishes the residual exactly (2^K K work).
 const SIS_BP_TAIL = 12
+
+# permanent_estimate(method = :auto) on sparse input: a fully indecomposable block of at
+# most this many rows is made dense for the cost model and, if cheap enough, an exact
+# value (2048² Float64 entries: 32 MiB); a larger block is only estimated.
+const SPARSE_PLAN_MAX = 2048

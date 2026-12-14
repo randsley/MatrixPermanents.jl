@@ -1,6 +1,7 @@
 using MatrixPermanents
 using Test
 using Random
+using SparseArrays: SparseMatrixCSC, sparse, spdiagm, nnz
 using LinearAlgebra: I, det, diagind, transpose
 using Aqua
 using JET
@@ -1808,6 +1809,12 @@ end
         W = MP._walk_tables(B, π)
         MP._walk_block(W, UInt64(1), 1, 1000)
         @test (@allocated MP._walk_block(W, UInt64(1), 1, 1000)) <= 512
+        # The same with compressed-row tables (sparse input).
+        Bs = MP._sparse_estimate_input(sparse(A))
+        μ, π, Bd = MP._best_dominance(Bs)
+        Ws = MP._walk_tables(Bd, π)
+        MP._walk_block(Ws, UInt64(1), 1, 1000)
+        @test (@allocated MP._walk_block(Ws, UInt64(1), 1, 1000)) <= 512
     end
     # A SIS trajectory without filtering (3 × 3 of ones: every scaled entry ≥ 1/3)
     # allocates nothing.
@@ -1833,6 +1840,107 @@ end
         end
         @test allocs(MP._sis_trajectory!, W, g, st) == 0
     end
+end
+
+@testset "sparse input" begin
+    MP = MatrixPermanents
+    @test Base.get_extension(MatrixPermanents, :MatrixPermanentsSparseArraysExt) !== nothing
+    # Identical results for dense and sparse input: bounds, Bethe, Sinkhorn, dominance,
+    # SIS (both proposals, with marginals), and :auto. The families are random sparse
+    # patterns, some permuted, some without a perfect matching, some with a stored zero
+    # or signed entries.
+    same(a, b) = isequal(a, b)
+    function same_estimate(r1, r2)
+        for f in fieldnames(typeof(r1))
+            f in (:blocks, :marginals) && continue
+            same(getfield(r1, f), getfield(r2, f)) || return false
+        end
+        (r1.marginals === nothing) == (r2.marginals === nothing) || return false
+        r1.marginals === nothing && return true
+        return r2.marginals isa SparseMatrixCSC && Matrix(r2.marginals) == r1.marginals
+    end
+    rng = Xoshiro(20261215)
+    for t in 1:120
+        n = rand(rng, 1:16)
+        A = [rand(rng) < 0.3 ? 2 * rand(rng) : 0.0 for i in 1:n, j in 1:n]
+        rand(rng) < 0.7 && (A += I)
+        rand(rng) < 0.3 && (A = A[randperm(rng, n), :])
+        S = sparse(A)
+        if rand(rng) < 0.3 && nnz(S) > 0
+            S.nzval[1] = 0.0                       # a stored zero
+            A = Matrix(S)
+        end
+        @test permanent_bounds(A) === permanent_bounds(S)
+        b1, b2 = bethe_permanent(A), bethe_permanent(S)
+        @test b2.beliefs isa SparseMatrixCSC && Matrix(b2.beliefs) == b1.beliefs
+        @test isequal((b1.logbethe, b1.loglower, b1.logupper, b1.gap, b1.girths),
+                      (b2.logbethe, b2.loglower, b2.logupper, b2.gap, b2.girths))
+        if b1.loglower > -Inf
+            s1, s2 = MP.sinkhorn(A), MP.sinkhorn(S)
+            @test s2.S isa SparseMatrixCSC && Matrix(s2.S) == s1.S && s1.logr == s2.logr
+        end
+        @test MP.dominance(A) == MP.dominance(S)
+        for prop in (:sinkhorn, :bp)
+            r1 = permanent_estimate(A; method = :sis, proposal = prop, nsamples = 200, seed = t,
+                                    marginals = true)
+            r2 = permanent_estimate(S; method = :sis, proposal = prop, nsamples = 200, seed = t,
+                                    marginals = true)
+            @test same_estimate(r1, r2)
+        end
+        signed = rand(rng) < 0.25
+        B = signed ? A .- 0.3 .* (A .> 0) .* (rand(rng, n, n) .< 0.3) : A
+        mw = rand(rng, (1.0, 1e10))
+        est(M) = try
+            permanent_estimate(M; method = :auto, maxwork = mw, nsamples = 200, seed = t,
+                               marginals = !signed)
+        catch e
+            e isa ArgumentError || rethrow()
+            e.msg                                  # a refusal: the same for both
+        end
+        r1, r2 = est(B), est(sparse(B))
+        @test r1 isa String ? r1 == r2 : same_estimate(r1, r2)
+    end
+    # The sparse walk: per-row tables, the same estimator (it covers the exact value),
+    # different samples from the dense walk.
+    zs = Float64[]
+    for t in 1:40
+        n = rand(rng, 6:14)
+        A = [i == j ? 3 + rand(rng) : (rand(rng) < 0.3 ? 0.3 * randn(rng) : 0.0) for i in 1:n, j in 1:n]
+        r = permanent_estimate(sparse(A); method = :walk, nsamples = 20_000, seed = t)
+        push!(zs, (r.logvalue - logpermanent(A)[1]) / r.logstderr)
+    end
+    @test count(z -> abs(z) < 4, zs) >= 39 && abs(sum(zs) / length(zs)) < 1
+    @test permanent_estimate(sparse([2.0 0; 0 3]); method = :walk, nsamples = 10, seed = 1).logvalue ≈ log(6)
+    @test permanent_estimate(sparse([1.0 0; 1 0]); method = :walk, nsamples = 10, seed = 1).logvalue == -Inf
+    Wc = sparse(ComplexF64[i == j ? 2 : (abs(i - j) == 1 ? 0.3im : 0) for i in 1:10, j in 1:10])
+    r = permanent_estimate(Wc; method = :walk, nsamples = 50_000, seed = 2)
+    @test abs(r.estimate - permanent(Matrix(Wc))) < 4 * r.stderr + 1e-12
+    # Refusals name the cause, as for dense input.
+    msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
+    @test occursin("finite", msg(() -> permanent_bounds(sparse([1.0 NaN; 0 1]))))
+    @test occursin("non-negative", msg(() -> bethe_permanent(sparse([1.0 -1; 0 1]))))
+    @test occursin("finite", msg(() -> permanent_estimate(sparse([1.0 Inf; 0 1]); method = :walk)))
+    @test occursin("finite", msg(() -> MP.dominance(sparse([1.0 Inf; 0 1]))))
+    # Memory proportional to the nonzeros at n = 10⁵ (one dense copy would be 80 GB).
+    n = 100_000
+    T3 = spdiagm(0 => 4 .+ rand(rng, n), 1 => rand(rng, n - 1), -1 => rand(rng, n - 1))
+    for f in (() -> bethe_permanent(T3; maxiter = 20), () -> permanent_bounds(T3; maxiter = 20),
+              () -> MP.sinkhorn(T3; maxiter = 20), () -> MP.dominance(T3),
+              () -> permanent_estimate(T3; method = :walk, nsamples = 1000, seed = 1))
+        @test (@allocated f()) < 4000 * nnz(T3)
+    end
+    # :auto on a block above SPARSE_PLAN_MAX rows never makes it dense: walk when
+    # dominant, else SIS, each with its certified bracket.
+    m = MP.SPARSE_PLAN_MAX + 50
+    D = spdiagm(0 => 5 .+ rand(rng, m), 1 => rand(rng, m - 1), -1 => rand(rng, m - 1))
+    r = permanent_estimate(D; method = :auto, nsamples = 2000, seed = 1)
+    @test r.method === :walk && r.status === :ok && r.loglower <= r.logvalue <= r.logupper
+    G = spdiagm(0 => 1 .+ rand(rng, m), 1 => 1 .+ rand(rng, m - 1), -1 => 1 .+ rand(rng, m - 1))
+    r = permanent_estimate(G; method = :auto, nsamples = 50, seed = 1, marginals = true)
+    @test r.method === :sis && r.marginals isa SparseMatrixCSC && r.status === :ok
+    @test all(x -> isapprox(x, 1; atol = 1e-8), sum(r.marginals; dims = 2))
+    Sg = spdiagm(0 => 1 .+ rand(rng, m), 1 => -1 .- rand(rng, m - 1), -1 => 1 .+ rand(rng, m - 1))
+    @test occursin("not made dense", msg(() -> permanent_estimate(Sg; method = :auto, seed = 1)))
 end
 
 @testset "degenerate walk samples and dominance" begin
@@ -2423,6 +2531,25 @@ end
     gb = MP._sis_graph([abs(i - j) <= 2 ? 1.0 + i / j : 0.0 for i in 1:20, j in 1:20]; bp = true)
     @test_opt target_modules = (MatrixPermanents,) MP._sis_block(gb, UInt64(1), 1, 10, zeros(length(gb.w)))
     @test_opt target_modules = (MatrixPermanents,) MP._sis_graph(rand(Xoshiro(1), 8, 8); bp = true)
+    # Sparse input: the compressed-row walk and the sparse entry points.
+    for A in (sparse([i == j ? 1.0 : (abs(i - j) == 1 ? 0.05 : 0.0) for i in 1:8, j in 1:8]),
+              sparse([i == j ? 1.0im : (abs(i - j) == 1 ? 0.05 + 0im : 0.0im) for i in 1:8, j in 1:8]))
+        B = MP._sparse_estimate_input(A)
+        μ, π, Bd = MP._best_dominance(B)
+        W = MP._walk_tables(Bd, π)
+        @test_opt target_modules = (MatrixPermanents,) MP._walk_block(W, UInt64(1), 1, 100)
+        @test_opt target_modules = (MatrixPermanents,) MP._walk_estimate(Bd, π, 100, UInt64(1), false)
+        for m in (:walk, :auto)
+            @test_call permanent_estimate(A; method = m, nsamples = 100, seed = 1)
+            @inferred permanent_estimate(A; method = m, nsamples = 100, seed = 1)
+        end
+    end
+    Sp = sparse([i == j ? 2.0 : (abs(i - j) == 1 ? 1.0 : 0.0) for i in 1:8, j in 1:8])
+    @test_opt target_modules = (MatrixPermanents,) MP._nonnegative_support(Sp, "x")
+    @test_call bethe_permanent(Sp)
+    @test_call permanent_bounds(Sp)
+    @test_call permanent_estimate(Sp; method = :sis, nsamples = 100, marginals = true)
+    @inferred permanent_estimate(Sp; method = :sis, nsamples = 100, marginals = true)
 end
 
 @testset "Code quality (Aqua.jl)" begin

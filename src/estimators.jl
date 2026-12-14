@@ -66,7 +66,7 @@ struct PermanentEstimate{T <: Number}
     conf::Float64
     blocks::Union{Nothing, Vector{PermanentEstimate{T}}}
     ess::Float64
-    marginals::Union{Nothing, Matrix{Float64}}
+    marginals::Union{Nothing, AbstractMatrix{Float64}}
 end
 
 const _ESTIMATE_METHODS = (:auto, :gurvits, :walk, :sis, :bethe, :exact)
@@ -110,9 +110,9 @@ function _gurvits_result(A, nsamples, atol, conf, seed64, threads)
 end
 
 # Mann's walk estimator for the Float64 or ComplexF64 matrix B (no zero row or column).
-function _walk_result(B::Matrix{T}, nsamples, rtol, conf::Float64, seed64::UInt64,
-                      threads::Bool, mumin::Float64, what::String) where {T}
-    n = size(B, 1)
+function _walk_result(B::Union{Matrix{T}, _CSRMatrix{T}}, nsamples, rtol, conf::Float64,
+                      seed64::UInt64, threads::Bool, mumin::Float64, what::String) where {T}
+    n = _order(B)
     μ, π, Bd = _best_dominance(B)
     if π === nothing
         throw(ArgumentError(
@@ -177,20 +177,20 @@ end
 
 # Sequential importance sampling for a fully indecomposable non-negative block (n ≥ 2),
 # with the certified bracket of `permanent_bounds`.
-function _sis_result(B::Matrix{Float64}, nsamples, conf::Float64, seed64::UInt64,
+_sis_result(B::Matrix{Float64}, nsamples, conf::Float64, seed64::UInt64, threads::Bool,
+            marginals::Bool, proposal::Symbol = :sinkhorn) =
+    _sis_result(_nonnegative_support(B, "permanent_estimate"), nsamples, conf, seed64,
+                threads, marginals, proposal)
+
+function _sis_result(sb::_Support, nsamples, conf::Float64, seed64::UInt64,
                      threads::Bool, marginals::Bool, proposal::Symbol = :sinkhorn)
-    g = _sis_graph(B; bp = proposal === :bp)
+    g = _sis_graph(sb; bp = proposal === :bp)
     N = nsamples === nothing ? SIS_DEFAULT_SAMPLES : Int(nsamples)
     r = _sis_estimate(g, N, seed64, threads, marginals)
-    lo, hi = _bounds(_nonnegative_support(B, "permanent_estimate"), 1e-12, 10_000, true)
+    lo, hi = _bounds(sb, 1e-12, 10_000, true)
     M = nothing
     rm = r.marginals              # read once: Julia 1.10 does not narrow a field's type
-    if rm !== nothing
-        M = zeros(size(B))
-        for e in eachindex(g.w)
-            M[g.erow[e], g.ecol[e]] = rm[e]
-        end
-    end
+    rm === nothing || (M = _result_matrix(sb.sparse, g.n, g.erow, g.ecol, rm))
     if r.logmean == -Inf
         return PermanentEstimate{Float64}(:sis, :general, NaN, -Inf, 0.0, lo, hi, NaN, N,
                                           seed64, :no_completed_trajectory, 0.0, NaN, NaN,
@@ -217,12 +217,29 @@ end
 function _assemble_marginals(n::Int, blocks, parts::Vector{PermanentEstimate{Float64}})
     M = zeros(n, n)
     for ((r, c), p) in zip(blocks, parts)
-        p.marginals === nothing && return nothing
-        M[r, c] = p.marginals
+        pm = p.marginals
+        pm === nothing && return nothing
+        M[r, c] = pm::Matrix{Float64}          # dense input: every block's is dense
     end
     return M
 end
 _assemble_marginals(n::Int, blocks, parts) = nothing
+
+# The same for sparse input, as a SparseMatrixCSC (blocks' marginals dense or sparse).
+function _assemble_marginals_sparse(n::Int, blocks, parts::Vector{PermanentEstimate{Float64}})
+    I = Int[]; J = Int[]; V = Float64[]
+    for ((r, c), p) in zip(blocks, parts)
+        pm = p.marginals
+        pm === nothing && return nothing
+        _foreach_stored(pm) do i, j, x
+            if !iszero(x)
+                push!(I, r[i]); push!(J, c[j]); push!(V, x)
+            end
+        end
+    end
+    return _result_matrix(true, n, I, J, V)
+end
+_assemble_marginals_sparse(n::Int, blocks, parts) = nothing
 
 # An exact block, with its marginals if asked (non-negative real blocks only).
 function _exact_block(::Type{T}, A::Matrix, threads::Bool, marginals::Bool) where {T}
@@ -238,26 +255,38 @@ end
 # method = :sis on the whole matrix: by blocks of the fine decomposition.
 function _sis_whole(A::AbstractMatrix, nsamples, conf::Float64, seed64::UInt64,
                     threads::Bool, marginals::Bool, proposal::Symbol = :sinkhorn)
-    s = _nonnegative_support(A, "permanent_estimate(method = :sis)")
-    n = s.n
+    fname = "permanent_estimate(method = :sis)"
+    n, I, J, X = _nonnegative_entries(A, fname)
+    s = _support_from_entries(n, I, J, Float64[_logpos(x) for x in X], _is_sparse(A))
     n == 0 && return _exact_estimate(Float64, 0.0, 1.0)
     s.matched || return _exact_estimate(Float64, -Inf, 0.0)
-    D = Matrix{Float64}(undef, n, n)
-    for (jj, j) in enumerate(axes(A, 2)), (ii, i) in enumerate(axes(A, 1))
-        D[ii, jj] = Float64(A[i, j])
-    end
+    # Each block is sampled from its entries converted to Float64.
+    ptr, perm = _csr_order(n, I, J)
     nb = length(s.blocks)
     parts = PermanentEstimate{Float64}[]
+    loc = zeros(Int, n)
     for (k, (r, c)) in enumerate(s.blocks)
+        for (q, j) in enumerate(c)
+            loc[j] = q
+        end
+        bI = Int[]; bJ = Int[]; bV = Float64[]
+        for (p, i) in enumerate(r), t in ptr[i]:(ptr[i + 1] - 1)
+            j = J[perm[t]]
+            s.colblock[j] == k || continue
+            push!(bI, p); push!(bJ, loc[j]); push!(bV, Float64(X[perm[t]]))
+        end
         if length(r) == 1
-            push!(parts, _exact_block(Float64, D[r, c], threads, marginals))
+            push!(parts, _exact_block(Float64, fill(bV[1], 1, 1), threads, marginals))
         else
             bseed = nb == 1 ? seed64 : last(_splitmix64(seed64 + UInt64(k)))
-            push!(parts, _sis_result(D[r, c], nsamples, conf, bseed, threads, marginals,
+            sb = _support_from_entries(length(r), bI, bJ, Float64[_logpos(x) for x in bV],
+                                       s.sparse)
+            push!(parts, _sis_result(sb, nsamples, conf, bseed, threads, marginals,
                                      proposal))
         end
     end
-    M = marginals ? _assemble_marginals(n, s.blocks, parts) : nothing
+    M = !marginals ? nothing : s.sparse ? _assemble_marginals_sparse(n, s.blocks, parts) :
+        _assemble_marginals(n, s.blocks, parts)
     return _combine_estimates(parts, conf, seed64, M)
 end
 
@@ -315,6 +344,8 @@ function _auto_estimate(A::AbstractMatrix, nsamples, rtol, conf::Float64, seed64
     S <: Union{Real, Complex} || throw(ArgumentError(
         "permanent_estimate needs real or complex entries; element type $S is not supported"))
     T = S <: Complex ? ComplexF64 : Float64
+    _is_sparse(A) && return _auto_sparse(T, A, nsamples, rtol, conf, seed64, threads, mumin,
+                                         maxwork, allow_random, marginals, proposal)
     D = Matrix(A)
     m, n = size(D)
     m == n || throw(ArgumentError("permanent_estimate needs a square matrix; got $m×$n " *
@@ -337,6 +368,100 @@ function _auto_estimate(A::AbstractMatrix, nsamples, rtol, conf::Float64, seed64
                                  for (k, (r, c)) in enumerate(blocks)]
     M = marginals ? _assemble_marginals(n, blocks, parts) : nothing
     return _combine_estimates(parts, conf, seed64, M)
+end
+
+# :auto for sparse input. The fine blocks come from the stored entries; a block of at most
+# SPARSE_PLAN_MAX rows is made dense and handled exactly as for dense input, a larger one
+# by `_auto_block_sparse`, which never computes it exactly (the cost model and the exact
+# methods need a dense matrix).
+function _auto_sparse(::Type{T}, A::AbstractMatrix, nsamples, rtol, conf::Float64,
+                      seed64::UInt64, threads::Bool, mumin::Float64, maxwork::Float64,
+                      allow_random::Bool, marginals::Bool, proposal::Symbol) where {T}
+    m, n = size(A)
+    m == n || throw(ArgumentError("permanent_estimate needs a square matrix; got $m×$n " *
+                                  "(rectangular matrices are not supported yet)"))
+    C = _csr_matrix(A, identity, "permanent_estimate")
+    n == 0 && return _exact_estimate(T, 0.0, 1)
+    blocks = [(collect(1:n), collect(1:n))]
+    if n >= 2 && length(C.col) < n * n
+        dm = _fine_decomposition(C.ptr, C.col, n)
+        dm.matched || return _exact_estimate(T, -Inf, 0)
+        blocks = dm.blocks
+    end
+    nb = length(blocks)
+    E = eltype(A)
+    loc = zeros(Int, n)
+    parts = PermanentEstimate{T}[]
+    for (k, (r, c)) in enumerate(blocks)
+        for (q, j) in enumerate(c)
+            loc[j] = q
+        end
+        bI = Int[]; bJ = Int[]; bV = eltype(C.val)[]
+        for (p, i) in enumerate(r), t in C.ptr[i]:(C.ptr[i + 1] - 1)
+            q = loc[C.col[t]]
+            q == 0 && continue
+            push!(bI, p); push!(bJ, q); push!(bV, C.val[t])
+        end
+        for j in c
+            loc[j] = 0
+        end
+        mb = length(r)
+        if mb <= SPARSE_PLAN_MAX
+            D = Matrix{E}(undef, mb, mb)
+            fill!(D, zero(E))
+            for t in eachindex(bI)
+                D[bI[t], bJ[t]] = bV[t]
+            end
+            push!(parts, _auto_block(T, D, k, nb, rtol, nsamples, conf, seed64, threads,
+                                     mumin, maxwork, allow_random, marginals, proposal))
+        else
+            push!(parts, _auto_block_sparse(T, mb, bI, bJ, bV, k, nb, rtol, nsamples, conf,
+                                            seed64, threads, mumin, allow_random,
+                                            marginals, proposal))
+        end
+    end
+    M = marginals ? _assemble_marginals_sparse(n, blocks, parts) : nothing
+    return _combine_estimates(parts, conf, seed64, M)
+end
+
+# A fully indecomposable block of more than SPARSE_PLAN_MAX rows (entries bV at (bI, bJ)),
+# as `_auto_block` without the exact value.
+function _auto_block_sparse(::Type{T}, mb::Int, bI::Vector{Int}, bJ::Vector{Int}, bV,
+                            k::Int, nblocks::Int, rtol, nsamples, conf::Float64,
+                            seed64::UInt64, threads::Bool, mumin::Float64,
+                            allow_random::Bool, marginals::Bool,
+                            proposal::Symbol) where {T}
+    what = nblocks == 1 ? "the matrix" : "block $k ($mb×$mb)"
+    F = T
+    ptr, perm = _csr_order(mb, bI, bJ)
+    B = _CSRMatrix(mb, ptr, bJ[perm], F[convert(F, x) for x in bV[perm]])
+    μ, π, _ = _best_dominance(B)
+    nonneg = all(x -> isreal(x) && real(x) >= 0, bV)
+    bseed = nblocks == 1 ? seed64 : last(_splitmix64(seed64 + UInt64(k)))
+    sb() = _support_from_entries(mb, bI, bJ, Float64[_logpos(Float64(real(x))) for x in bV],
+                                 true)
+    if allow_random && π !== nothing && μ >= mumin
+        r = _walk_result(B, nsamples, rtol, conf, bseed, threads, mumin, what)
+        if nonneg
+            lo, hi = _bounds(sb(), 1e-12, 10_000, true)
+            r = _with_bracket(r, lo, hi)
+        end
+        return r
+    end
+    if nonneg
+        allow_random && return _sis_result(sb(), nsamples, conf, bseed, threads, marginals,
+                                           proposal)
+        return _bethe_result(sb())
+    end
+    why = π === nothing ? "it is not permutationally dominant" :
+          "its dominance factor μ = $(_sig(μ, 4)) is below mumin = $mumin"
+    allow_random || (why *= " (and allow_random = false rules out the walk)")
+    throw(ArgumentError(
+        "permanent_estimate(method = :auto) has no method for $what of a sparse matrix: " *
+        "it has more than $SPARSE_PLAN_MAX rows, so it is not made dense for an exact " *
+        "value; the walk estimator does not apply because $why; and the sampling and " *
+        "Bethe methods need non-negative real entries. Lower mumin, or call permanent " *
+        "on Matrix(A) for an exact value"))
 end
 
 # The permanent is the product of the blocks': logs and bounds add, standard errors
@@ -453,7 +578,17 @@ An estimate of the permanent of the square matrix `A`, for matrices too large fo
   standard errors combine as a root sum of squares; `blocks` holds each block's result.
   `rtol` applies to each walk block, `nsamples` to each sampled block, and
   `marginals = true` assembles the marginals when every block has them. Its sampled
-  blocks use `proposal = :bp` unless `proposal = :sinkhorn` is given.
+  blocks use `proposal = :bp` unless `proposal = :sinkhorn` is given. For a
+  `SparseMatrixCSC`, a block of more than 2048 rows is never made dense, so it is not
+  computed exactly: it goes to the walk or `:sis` (call `permanent` on `Matrix(A)` for
+  an exact value).
+
+Sparse input: with SparseArrays loaded, a `SparseMatrixCSC` is read through its stored
+entries by `:walk`, `:sis`, `:bethe` and `:auto` (stored zeros are ignored), in memory
+proportional to its nonzeros, and `marginals` is then a `SparseMatrixCSC`. The values
+are those of `Matrix(A)`, bit for bit, except that the walk draws from per-row tables of
+nonzeros (the same distribution, different samples) and `:auto` does not compute blocks
+of more than 2048 rows exactly. `:gurvits` and `:exact` make the matrix dense.
 
 **Reproducibility.** `seed` seeds the built-in generator (xoshiro256++). A result
 depends only on `A`, the keywords and `seed`: it is the same for any number of threads
@@ -549,20 +684,55 @@ function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
         return Base.inferencebarrier(_sis_whole)(A, nsamples, c, seed64, threads,
                                                  marginals, prop)::PermanentEstimate{T}
     if method === :walk
+        _is_sparse(A) && return Base.inferencebarrier(_walk_sparse)(
+            A, nsamples, rtol, c, seed64, threads, Float64(mumin))::PermanentEstimate{T}
         B = _estimate_input(A)
-        T = eltype(B)
+        TB = eltype(B)
         n = size(B, 1)
-        n == 0 && return _exact_estimate(T, 0.0, 1, :walk)
+        n == 0 && return _exact_estimate(TB, 0.0, 1, :walk)
         if any(i -> all(iszero, view(B, i, :)), 1:n) || any(j -> all(iszero, view(B, :, j)), 1:n)
-            return _exact_estimate(T, -Inf, 0, :walk)
+            return _exact_estimate(TB, -Inf, 0, :walk)
         end
-        n == 1 && return _exact_estimate(T, _log_phase(B[1, 1])..., :walk)
+        n == 1 && return _exact_estimate(TB, _log_phase(B[1, 1])..., :walk)
         return _walk_result(B, nsamples, rtol, c, seed64, threads, Float64(mumin), "the matrix")
     end
     return Base.inferencebarrier(_auto_estimate)(A, nsamples, rtol, c, seed64, threads,
                                                  Float64(mumin), Float64(maxwork),
                                                  allow_random, marginals,
                                                  prop)::PermanentEstimate{T}
+end
+
+# method = :walk for sparse input: the same checks as `_estimate_input`, on the stored
+# entries only.
+function _sparse_estimate_input(A::AbstractMatrix)
+    T = eltype(A)
+    T <: Union{BigFloat, Complex{BigFloat}} && throw(ArgumentError(
+        "permanent_estimate samples in Float64; a BigFloat matrix would lose its " *
+        "precision. Use permanent for an exact or full-precision value"))
+    T <: Union{Real, Complex} || throw(ArgumentError(
+        "permanent_estimate needs real or complex entries; element type $T is not supported"))
+    m, n = size(A)
+    m == n || throw(ArgumentError("permanent_estimate needs a square matrix; got $m×$n " *
+                                  "(rectangular matrices are not supported yet)"))
+    F = _estimate_type(T)
+    return _csr_matrix(A, x -> convert(F, x), "permanent_estimate")
+end
+
+function _walk_sparse(A::AbstractMatrix, nsamples, rtol, c::Float64, seed64::UInt64,
+                      threads::Bool, mumin::Float64)
+    B = _sparse_estimate_input(A)
+    T = eltype(B.val)
+    n = B.n
+    n == 0 && return _exact_estimate(T, 0.0, 1, :walk)
+    hascol = falses(n)
+    for j in B.col
+        hascol[j] = true
+    end
+    if any(i -> B.ptr[i + 1] == B.ptr[i], 1:n) || !all(hascol)
+        return _exact_estimate(T, -Inf, 0, :walk)
+    end
+    n == 1 && return _exact_estimate(T, _log_phase(B.val[1])..., :walk)
+    return _walk_result(B, nsamples, rtol, c, seed64, threads, mumin, "the matrix")
 end
 
 _bethe_whole(A) = _bethe_result(_nonnegative_support(A, "permanent_estimate(method = :bethe)"))

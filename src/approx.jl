@@ -21,7 +21,8 @@ _logpos(x::Real) = log(Float64(x))
 
 # The kept support of A: CSR (rowptr, col) and CSC (colptr, cedge: edge ids) over the
 # entries that lie on some perfect matching, with their logarithms `la`. `matched` is
-# false when A has no perfect matching (then the rest is empty).
+# false when A has no perfect matching (then the rest is empty). `sparse`: n × n results
+# are returned sparse (the input was).
 struct _Support
     n::Int
     matched::Bool
@@ -35,36 +36,71 @@ struct _Support
     rowblock::Vector{Int}
     colblock::Vector{Int}
     matching::Vector{Int}           # column matched to each row (a perfect matching)
+    sparse::Bool
 end
 
-function _nonnegative_support(A::AbstractMatrix, fname::String)
+# The nonzero entries of a non-negative real square matrix, validated: coordinates in
+# column order and the entries themselves.
+function _nonnegative_entries(A::AbstractMatrix, fname::String)
     m, n = size(A)
     m == n || throw(ArgumentError("$fname requires a square matrix; got $m×$n"))
     S = _concrete_eltype(A)
     S <: Real || throw(ArgumentError(
         "$fname requires a non-negative real matrix; got element type $S. For signed or " *
         "complex matrices use permanent or logpermanent"))
-    L = fill(-Inf, n, n)
-    for (jj, j) in enumerate(axes(A, 2)), (ii, i) in enumerate(axes(A, 1))
-        x = A[i, j]
+    I = Int[]
+    J = Int[]
+    X = S[]
+    _foreach_stored(A) do i, j, x
         (x isa Number && isreal(x)) || throw(ArgumentError("$fname requires real entries; got $(typeof(x))"))
         isfinite(x) || throw(ArgumentError("$fname requires finite entries; A[$i, $j] = $x"))
         x < 0 && throw(ArgumentError(
             "$fname requires a non-negative matrix; A[$i, $j] = $x. For signed matrices use " *
             "permanent or logpermanent"))
-        iszero(x) || (L[ii, jj] = _logpos(x))
+        if !iszero(x)
+            push!(I, i); push!(J, j); push!(X, x)
+        end
     end
-    return _support_from_logs(L)
+    return n, I, J, X
 end
 
+function _nonnegative_support(A::AbstractMatrix, fname::String)
+    n, I, J, X = _nonnegative_entries(A, fname)
+    return _support_from_entries(n, I, J, Float64[_logpos(x) for x in X], _is_sparse(A))
+end
+
+# The support from the logarithms of the entries at (I[k], J[k]) (-Inf: no entry).
+function _support_from_entries(n::Int, I::Vector{Int}, J::Vector{Int}, L::Vector{Float64},
+                               sparse::Bool)
+    ptr, perm = _csr_order(n, I, J)
+    keep = filter(k -> L[k] > -Inf, perm)
+    if length(keep) < length(perm)
+        ptr, perm2 = _csr_order(n, I[keep], J[keep])
+        perm = keep[perm2]
+    end
+    return _support_from_csr(n, ptr, J[perm], L[perm], sparse)
+end
+
+# A dense matrix of logarithms (-Inf: no entry).
 function _support_from_logs(L::Matrix{Float64})
     n = size(L, 1)
+    I = Int[]; J = Int[]; V = Float64[]
+    for j in 1:n, i in 1:n
+        L[i, j] > -Inf && (push!(I, i); push!(J, j); push!(V, L[i, j]))
+    end
+    return _support_from_entries(n, I, J, V, false)
+end
+
+# The support from compressed rows (`ptr`, columns `cols` increasing in each row, logs
+# `L`).
+function _support_from_csr(n::Int, ptr::Vector{Int}, cols::Vector{Int}, L::Vector{Float64},
+                           sparse::Bool)
     empty = _Support(n, false, ones(Int, n + 1), Int[], Int[], Float64[], ones(Int, n + 1), Int[],
-                     Tuple{Vector{Int}, Vector{Int}}[], zeros(Int, n), zeros(Int, n), zeros(Int, n))
+                     Tuple{Vector{Int}, Vector{Int}}[], zeros(Int, n), zeros(Int, n), zeros(Int, n),
+                     sparse)
     n == 0 && return _Support(0, true, [1], Int[], Int[], Float64[], [1], Int[],
-                              Tuple{Vector{Int}, Vector{Int}}[], Int[], Int[], Int[])
-    P = Matrix{Bool}(L .> -Inf)
-    dm = _fine_decomposition(P)
+                              Tuple{Vector{Int}, Vector{Int}}[], Int[], Int[], Int[], sparse)
+    dm = _fine_decomposition(ptr, cols, n)
     dm.matched || return empty
     rowblock = zeros(Int, n)
     colblock = zeros(Int, n)
@@ -76,9 +112,10 @@ function _support_from_logs(L::Matrix{Float64})
     col = Int[]; row = Int[]; la = Float64[]
     rowptr[1] = 1
     for i in 1:n
-        for j in 1:n
-            if P[i, j] && rowblock[i] == colblock[j]
-                push!(col, j); push!(row, i); push!(la, L[i, j])
+        for t in ptr[i]:(ptr[i + 1] - 1)
+            j = cols[t]
+            if rowblock[i] == colblock[j]
+                push!(col, j); push!(row, i); push!(la, L[t])
             end
         end
         rowptr[i + 1] = length(col) + 1
@@ -98,10 +135,13 @@ function _support_from_logs(L::Matrix{Float64})
         cedge[fillp[j]] = e
         fillp[j] += 1
     end
-    ptr, cc = _support_rows(P)
-    rowmate, _ = _hopcroft_karp(ptr, cc, n)
-    return _Support(n, true, rowptr, col, row, la, colptr, cedge, dm.blocks, rowblock, colblock, rowmate)
+    rowmate, _ = _hopcroft_karp(ptr, cols, n)
+    return _Support(n, true, rowptr, col, row, la, colptr, cedge, dm.blocks, rowblock, colblock,
+                    rowmate, sparse)
 end
+
+# An n × n result with value V[e] at each kept edge e: sparse when the input was.
+_edge_matrix(s::_Support, V::Vector{Float64}) = _result_matrix(s.sparse, s.n, s.row, s.col, V)
 
 _rowedges(s::_Support, i::Int) = s.rowptr[i]:(s.rowptr[i + 1] - 1)
 _coledges(s::_Support, j::Int) = (s.cedge[t] for t in s.colptr[j]:(s.colptr[j + 1] - 1))
@@ -168,7 +208,8 @@ Since the permanent is multilinear in the rows and the columns,
 
 for any scaling, converged or not. The scale factors are kept as logarithms and the
 iteration runs in the log domain, so entries of any size are fine. A matrix without a
-perfect matching (zero permanent) cannot be scaled, and gives an `ArgumentError`.
+perfect matching (zero permanent) cannot be scaled, and gives an `ArgumentError`. For a
+`SparseMatrixCSC`, `S` is sparse.
 
 Public but not exported, since `sinkhorn` is a common name.
 
@@ -196,11 +237,7 @@ function sinkhorn(A::AbstractMatrix; tol::Real = 1e-12, maxiter::Integer = 10_00
         "scaled to a doubly stochastic matrix; MatrixPermanents.plan(A).note names the " *
         "rows that violate Hall's condition"))
     logr, logc, it, res = _sinkhorn(s, tol, maxiter)
-    n = s.n
-    S = zeros(n, n)
-    for e in eachindex(s.col)
-        S[s.row[e], s.col[e]] = exp(s.la[e] + logr[s.row[e]] + logc[s.col[e]])
-    end
+    S = _edge_matrix(s, [exp(s.la[e] + logr[s.row[e]] + logc[s.col[e]]) for e in eachindex(s.col)])
     return (S = S, logr = logr, logc = logc, iterations = it, residual = res,
             converged = res <= tol)
 end
@@ -468,7 +505,8 @@ end
 The result of [`bethe_permanent`](@ref). Fields:
 
 * `logbethe`: `F(β)` at the final beliefs, the Bethe approximation of `log per(A)`;
-* `beliefs`: the beliefs `β`, an n×n doubly stochastic matrix supported on `A` (the
+* `beliefs`: the beliefs `β`, an n×n doubly stochastic matrix supported on `A`
+  (sparse for sparse input; the
   approximate marginals: the probability that a random perfect matching, weighted by
   its product of entries, uses each entry);
 * `iterations`, `residual` (largest deviation of a row or column sum of the beliefs
@@ -480,7 +518,7 @@ The result of [`bethe_permanent`](@ref). Fields:
 """
 struct BethePermanent
     logbethe::Float64
-    beliefs::Matrix{Float64}
+    beliefs::AbstractMatrix{Float64}
     iterations::Int
     residual::Float64
     converged::Bool
@@ -510,7 +548,10 @@ The entries on no perfect matching are removed and the matrix is split into its 
 indecomposable blocks (as `permanent` does); each block is balanced by Sinkhorn scaling
 and then belief propagation is run to its fixed point, in the log domain and over the
 nonzero entries only (`O(nnz)` per sweep), with the given `damping` of the messages.
-The result is deterministic and runs on one thread.
+The result is deterministic and runs on one thread. A `SparseMatrixCSC` (with
+SparseArrays loaded) is read through its stored entries, in memory proportional to its
+nonzeros, and `beliefs` is then a `SparseMatrixCSC`; the values are those of
+`Matrix(A)`, bit for bit.
 
 The result carries a certified bracket `loglower ≤ log per(A) ≤ logupper`:
 
@@ -550,12 +591,17 @@ function bethe_permanent(A::AbstractMatrix; tol::Real = 1e-10, maxiter::Integer 
     return _bethe(s, tol, maxiter, damping)
 end
 
-function _bethe(s::_Support, tol::Real, maxiter::Integer, damping::Real)
+_bethe(s::_Support, tol::Real, maxiter::Integer, damping::Real) =
+    first(_bethe_edges(s, tol, maxiter, damping))
+
+# The Bethe result and its beliefs on the kept edges.
+function _bethe_edges(s::_Support, tol::Real, maxiter::Integer, damping::Real)
     n = s.n
-    if !s.matched
-        return BethePermanent(-Inf, zeros(n, n), 0, 0.0, true, -Inf, -Inf, 0.0, Int[])
+    if !s.matched || n == 0
+        l = s.matched ? 0.0 : -Inf
+        return BethePermanent(l, _edge_matrix(s, Float64[]), 0, 0.0, true, l, l, 0.0, Int[]),
+               Float64[]
     end
-    n == 0 && return BethePermanent(0.0, zeros(0, 0), 0, 0.0, true, 0.0, 0.0, 0.0, Int[])
     logr, logc, _, _ = _sinkhorn(s, min(tol, 1e-12), maxiter)
     lB = [s.la[e] + logr[s.row[e]] + logc[s.col[e]] for e in eachindex(s.la)]
     active_row = [length(s.blocks[s.rowblock[i]][1]) > 1 for i in 1:n]
@@ -567,11 +613,8 @@ function _bethe(s::_Support, tol::Real, maxiter::Integer, damping::Real)
     gap = _bethe_gap(s, β, lB, lam, lbm, logr, logc, active_row, active_col)
     lower = polished <= tol ? F : -Inf
     upper = isfinite(lower) ? F + gap + _bethe_factor(s, girths) : Inf
-    B = zeros(n, n)
-    for e in eachindex(β)
-        B[s.row[e], s.col[e]] = β[e]
-    end
-    return BethePermanent(F, B, it, res, res <= tol, lower, upper, gap, girths)
+    return BethePermanent(F, _edge_matrix(s, β), it, res, res <= tol, lower, upper, gap,
+                          girths), β
 end
 
 # ------------------------------------------------------------------ bounds
@@ -609,7 +652,9 @@ entries on no perfect matching removed, the bounds are the best of:
   4-cycles).
 
 The certification holds up to floating-point rounding: the doubly stochastic matrices
-used are doubly stochastic to rounding (and to `tol` for `S`).
+used are doubly stochastic to rounding (and to `tol` for `S`). A `SparseMatrixCSC` is
+read through its stored entries, in memory proportional to its nonzeros, with the
+same result as for `Matrix(A)`.
 
 # Examples
 ```jldoctest
@@ -676,8 +721,8 @@ function _bounds(s::_Support, tol::Real, maxiter::Integer, bethe::Bool)
         lower = max(lower, vdw, _bethe_objective(s, Sv))
     end
     if bethe
-        b = _bethe(s, 1e-10, maxiter, 0.5)
-        lower = max(lower, b.loglower, _np_lower(s, b.beliefs, maxiter))
+        b, β = _bethe_edges(s, 1e-10, maxiter, 0.5)
+        lower = max(lower, b.loglower, _np_lower(s, β, maxiter))
         upper = min(upper, b.logupper)
     end
     return (lower, upper)
@@ -700,40 +745,41 @@ end
 # log s_Q among the candidates whose belief leakage out of the block is at most λ
 # (their Definition 1.5), all give valid bounds, and the best is returned. Candidates:
 # two rows whose two largest beliefs are on the same two columns. -Inf if none helps.
-function _np_lower(s::_Support, P::Matrix{Float64}, maxiter::Integer)
+# `β` holds the beliefs on the kept edges of `s`.
+function _np_lower(s::_Support, β::Vector{Float64}, maxiter::Integer)
     n = s.n
     n < 2 && return -Inf
-    LA = fill(-Inf, n, n)
-    for e in eachindex(s.la)
-        LA[s.row[e], s.col[e]] = s.la[e]
-    end
-    # The two columns of largest belief in each row (ties to the smaller index).
+    # The two edges of largest belief in each row (ties to the smaller column).
+    e1 = zeros(Int, n)
+    e2 = zeros(Int, n)
     top = Dict{Tuple{Int, Int}, Vector{Int}}()
     for i in 1:n
-        c1 = c2 = 0
+        f1 = f2 = 0
         for e in _rowedges(s, i)
-            j = s.col[e]
-            if c1 == 0 || P[i, j] > P[i, c1]
-                c2 = c1; c1 = j
-            elseif c2 == 0 || P[i, j] > P[i, c2]
-                c2 = j
+            if f1 == 0 || β[e] > β[f1]
+                f2 = f1; f1 = e
+            elseif f2 == 0 || β[e] > β[f2]
+                f2 = e
             end
         end
-        c2 == 0 && continue
-        push!(get!(top, minmax(c1, c2), Int[]), i)
+        f2 == 0 && continue
+        e1[i], e2[i] = f1, f2
+        push!(get!(top, minmax(s.col[f1], s.col[f2]), Int[]), i)
     end
+    edge(l, r) = s.col[e1[l]] == r ? e1[l] : e2[l]        # l's edge to its top column r
     cands = Tuple{Float64, Float64, Int, Int, Int, Int}[]      # (g, leak, ℓ₁, ℓ₂, r₁, r₂)
     for key in sort!(collect(keys(top)))
         rows = top[key]
         r1, r2 = key
         for x in 1:length(rows), y in (x + 1):length(rows)
             l1, l2 = rows[x], rows[y]
-            lU = LA[l1, r1] + LA[l2, r2]
-            lV = LA[l1, r2] + LA[l2, r1]
+            a11, a12, a21, a22 = edge(l1, r1), edge(l1, r2), edge(l2, r1), edge(l2, r2)
+            lU = s.la[a11] + s.la[a22]
+            lV = s.la[a12] + s.la[a21]
             (isfinite(lU) && isfinite(lV)) || continue
             g = log1p(exp(-abs(lU - lV)))
-            leak = (1 - P[l1, r1] - P[l1, r2]) + (1 - P[l2, r1] - P[l2, r2]) +
-                   (1 - P[l1, r1] - P[l2, r1]) + (1 - P[l1, r2] - P[l2, r2])
+            leak = (1 - β[a11] - β[a12]) + (1 - β[a21] - β[a22]) +
+                   (1 - β[a11] - β[a21]) + (1 - β[a12] - β[a22])
             push!(cands, (g, max(leak, 0.0), l1, l2, r1, r2))
         end
     end
@@ -753,22 +799,24 @@ function _np_lower(s::_Support, P::Matrix{Float64}, maxiter::Integer)
         end
         (isempty(chosen) || chosen in tried) && continue
         push!(tried, chosen)
-        LH = copy(LA)
+        LH = copy(s.la)
         G = 0.0
         for k in chosen
             g, _, l1, l2, r1, r2 = cands[k]
             G += g
-            if LA[l1, r1] + LA[l2, r2] >= LA[l1, r2] + LA[l2, r1]   # keep (ℓ₁r₁, ℓ₂r₂)
-                P[l1, r2] <= P[l2, r1] ? (LH[l1, r2] = -Inf) : (LH[l2, r1] = -Inf)
+            a11, a12, a21, a22 = edge(l1, r1), edge(l1, r2), edge(l2, r1), edge(l2, r2)
+            if s.la[a11] + s.la[a22] >= s.la[a12] + s.la[a21]       # keep (ℓ₁r₁, ℓ₂r₂)
+                β[a12] <= β[a21] ? (LH[a12] = -Inf) : (LH[a21] = -Inf)
             else                                                   # keep (ℓ₁r₂, ℓ₂r₁)
-                P[l1, r1] <= P[l2, r2] ? (LH[l1, r1] = -Inf) : (LH[l2, r2] = -Inf)
+                β[a11] <= β[a22] ? (LH[a11] = -Inf) : (LH[a22] = -Inf)
             end
-            for l in (l1, l2), j in 1:n
+            for l in (l1, l2), e in _rowedges(s, l)
+                j = s.col[e]
                 (j == r1 || j == r2) && continue
-                LH[l, j] -= g
+                LH[e] -= g
             end
         end
-        sH = _support_from_logs(LH)
+        sH = _support_from_entries(n, s.row, s.col, LH, s.sparse)
         sH.matched || continue
         best = max(best, G + _bethe(sH, 1e-10, maxiter, 0.5).loglower)
     end

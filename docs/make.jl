@@ -32,6 +32,8 @@ makedocs(;
         canonical="https://randsley.github.io/MatrixPermanents.jl",
         edit_link="main",
         assets=String["assets/citations.css"],
+        # algorithms.md passed the 100 KiB default; the hard limit stays 200 KiB.
+        size_threshold_warn=150 * 1024,
     ),
     pages=[
         "Home" => "index.md",

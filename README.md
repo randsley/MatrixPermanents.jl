@@ -50,7 +50,10 @@ true
 * `method = :dft`: Fonollosa's discrete-Fourier formula in modular arithmetic, an
   exact cross-check that shares no algebra with Ryser or Glynn.
 * Structure-aware methods, chosen automatically by `:auto` from a calibrated cost model:
-  * block decomposition into connected components;
+  * block decomposition: square matrices with zeros are split into their fully
+    indecomposable blocks (fine Dulmage–Mendelsohn), and a zero permanent is detected
+    from Hall's condition without running any kernel; rectangular ones into connected
+    components;
   * `:multiset` for repeated columns or rows (Π(μ_k+1) terms instead of 2ⁿ);
   * `:frontier` for sparse and banded matrices: a row-by-row DP whose cost is
     exponential in the frontier width and linear in n for fixed bandwidth, with row
@@ -77,14 +80,24 @@ true
   the CPU. Tested on Metal and CUDA; other KernelAbstractions backends (ROCm, oneAPI)
   should work but are untested.
 * Deterministic multithreading: bitwise identical results for any thread count.
-* No dependencies (KernelAbstractions is an optional weak dependency).
+* No dependencies (KernelAbstractions and SparseArrays are optional weak dependencies).
+* `logpermanent(A)` returns `(log|per A|, sign or phase)` with no overflow at any size,
+  and `permanent_minors(A)` returns every permanental minor in one O(n² 2ⁿ) pass.
 * For matrices too large for any exact method, `permanent_estimate(A)` gives a
   randomised estimate with its standard error and a guaranteed bound, reproducible
   from its seed on any number of threads: Gurvits' estimator (additive error) for any
   matrix, Mann's walk estimator (relative error) for diagonally or permutationally
   dominant ones, sequential importance sampling (unbiased, with edge marginals) for
-  non-negative ones, and with `method = :auto` exact, walk, SIS or Bethe values per
-  block, with certified bounds for non-negative matrices.
+  non-negative ones (with Sinkhorn or belief-propagation proposals), and with
+  `method = :auto` exact, walk, SIS or Bethe values per block, with certified bounds
+  for non-negative matrices. `MatrixPermanents.dominance(A)` gives the walk's
+  dominance factor alone.
+* For non-negative matrices, in polynomial time: certified bounds `permanent_bounds(A)`,
+  the Bethe permanent with approximate edge marginals `bethe_permanent(A)`, and
+  Sinkhorn scaling `MatrixPermanents.sinkhorn(A)`.
+* Sparse input: with SparseArrays loaded, a `SparseMatrixCSC` passed to the bounds, the
+  Bethe permanent, Sinkhorn scaling or `permanent_estimate` uses memory proportional
+  to its nonzeros, and n × n results (beliefs, marginals) come back sparse.
 * Hafnians and loop hafnians of symmetric matrices (`hafnian`, `loop_hafnian`), and
   the permanental polynomial `per(xI + A)` (`permanental_polynomial`), exactly for
   exact types.

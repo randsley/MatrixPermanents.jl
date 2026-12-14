@@ -58,18 +58,22 @@ end
 
 # The graph of the Sinkhorn scaling of a fully indecomposable non-negative block B, with
 # the root messages for belief-propagation proposals if `bp`.
-function _sis_graph(B::Matrix{Float64}; bp::Bool = false)
-    n = size(B, 1)
-    sk = sinkhorn(B; tol = 1e-12, maxiter = 10_000)
-    S = sk.S
+_sis_graph(B::Matrix{Float64}; bp::Bool = false) =
+    _sis_graph(_nonnegative_support(B, "sinkhorn"); bp)
+
+# The same from the support of the block (its Sinkhorn scaling, edges in row order).
+function _sis_graph(s::_Support; bp::Bool = false)
+    n = s.n
+    logr, logc, _, _ = _sinkhorn(s, 1e-12, 10_000)
     erow = Int[]
     ecol = Int[]
     w = Float64[]
     rptr = ones(Int, n + 1)
     for i in 1:n
-        for j in 1:n
-            if S[i, j] > 0
-                push!(erow, i); push!(ecol, j); push!(w, S[i, j])
+        for e in _rowedges(s, i)
+            x = exp(s.la[e] + logr[i] + logc[s.col[e]])
+            if x > 0
+                push!(erow, i); push!(ecol, s.col[e]); push!(w, x)
             end
         end
         rptr[i + 1] = length(w) + 1
@@ -91,7 +95,7 @@ function _sis_graph(B::Matrix{Float64}; bp::Bool = false)
         fill_[j] += 1
     end
     g = _SISGraph(n, w, erow, ecol, rptr, redge, cptr, cedge,
-                  -(sum(sk.logr) + sum(sk.logc)), nothing)
+                  -(sum(logr) + sum(logc)), nothing)
     bp || return g
     return _SISGraph(n, w, erow, ecol, rptr, redge, cptr, cedge, g.offset,
                      _sis_bp_root(g, _sis_gamma(g)))

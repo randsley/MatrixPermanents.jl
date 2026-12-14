@@ -37,6 +37,7 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | count perfect matchings of a general (non-bipartite) graph | `hafnian(A)` for symmetric `A`; `loop_hafnian(A)` counts matchings with loops weighted by the diagonal |
 | get the coefficients of per(xI + A), or of per(I + λA) in λ | `permanental_polynomial(A)` (exact entries): `[1, tr A, …, per A]` |
 | sample a large sparse or weighted non-negative matrix with fewer wasted trajectories | `permanent_estimate(A; method = :sis, proposal = :bp)` (what `:auto` uses) |
+| keep a large sparse matrix sparse | `using SparseArrays`, then pass a `SparseMatrixCSC` to `permanent_bounds`, `bethe_permanent`, `MatrixPermanents.sinkhorn`, `MatrixPermanents.dominance` or `permanent_estimate`: memory proportional to the nonzeros, sparse `beliefs`, `S` and `marginals` |
 | estimate the permanent of a large sparse non-negative matrix | `permanent_estimate(A; method = :sis, nsamples = 10^5)`: unbiased sequential importance sampling, with effective sample size and a certified bracket |
 | estimate edge marginals a_ij per(A_ij)/per(A) of a non-negative matrix | `permanent_estimate(A; method = :sis, marginals = true).marginals` |
 | estimate any square permanent with an additive guarantee | `permanent_estimate(A; nsamples = 10^7)` (Gurvits): estimate, standard error and a guaranteed bound |

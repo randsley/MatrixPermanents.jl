@@ -277,6 +277,11 @@ function _fine_decomposition(A::Matrix)
     n = size(A, 1)
     size(A, 2) == n || throw(ArgumentError("_fine_decomposition needs a square matrix"))
     ptr, col = _support_rows(A)
+    return _fine_decomposition(ptr, col, n)
+end
+
+# The same from the nonzeros in compressed row form (`_support_rows`).
+function _fine_decomposition(ptr::Vector{Int}, col::Vector{Int}, n::Int)
     rowmate, colmate = _hopcroft_karp(ptr, col, n)
     blocks = Tuple{Vector{Int}, Vector{Int}}[]
     free = findfirst(iszero, rowmate)
