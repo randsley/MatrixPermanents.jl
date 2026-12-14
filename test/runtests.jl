@@ -1822,6 +1822,17 @@ end
         MP._sis_trajectory!(W, g, st)
     end
     @test allocs(MP._sis_trajectory!, W, g, st) == 0
+    # Dense 40 × 40 blocks filter by Dulmage–Mendelsohn on most steps; the filter reuses
+    # its buffers, with either proposal (issue #5: about 1.2 MB per trajectory before).
+    D = Matrix{Float64}(I + (X = rand(Xoshiro(1), 40, 40); X[diagind(X)] .= 0; X))
+    for bp in (false, true)
+        g = MP._sis_graph(D; bp)
+        W = MP._SISWork(g)
+        for _ in 1:50
+            MP._sis_trajectory!(W, g, st)
+        end
+        @test allocs(MP._sis_trajectory!, W, g, st) == 0
+    end
 end
 
 @testset "permanent_estimate" begin
@@ -2136,6 +2147,20 @@ end
     c = permanent_estimate(big_; method = :auto, maxwork = 1e3, nsamples = 300, seed = 4,
                            proposal = :sinkhorn)
     @test a.method === :sis && a.logvalue === b.logvalue && a.logvalue !== c.logvalue
+    # Exact blocks (at most 12 rows) on a tight certified bound are not flagged when
+    # they fall below it by rounding only (issue #6): 20 of these 682 blocks did.
+    rng2 = Xoshiro(7)
+    flagged = 0
+    for _ in 1:400
+        n = rand(rng2, 2:8)
+        A = [rand(rng2) < 0.5 ? rand(rng2) : 0.0 for i in 1:n, j in 1:n] + I
+        e = permanent_estimate(A; method = :sis, proposal = :bp, nsamples = 10, seed = 1)
+        flagged += count(b -> b.status !== :ok, e.blocks) + (e.status !== :ok)
+    end
+    @test flagged == 0
+    @test MP._bracket_status(-6.938893903907228e-18, 0.0, 1.0) === :ok
+    @test MP._bracket_status(-1e-12, 0.0, 1.0) === :below_certified_lower_bound
+    @test MP._bracket_status(1.0 + 1e-12, 0.0, 1.0) === :above_certified_upper_bound
     # Refusals.
     msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
     @test occursin("unknown proposal", msg(() -> permanent_estimate(S; method = :sis, proposal = :nope)))

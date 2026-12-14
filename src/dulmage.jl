@@ -39,18 +39,52 @@ function _support_rows(A::Matrix)
     return ptr, col
 end
 
+# Reusable buffers for `_hopcroft_karp!` and `_tarjan_scc!`, for graphs of up to `n`
+# rows: results are in the first n entries of `rowmate`, `colmate` and `comp`.
+struct _MatchWork
+    rowmate::Vector{Int}
+    colmate::Vector{Int}
+    dist::Vector{Int}
+    queue::Vector{Int}
+    it::Vector{Int}
+    stack::Vector{Int}
+    index::Vector{Int}
+    low::Vector{Int}
+    onstack::Vector{Bool}
+    comp::Vector{Int}
+    call::Vector{Int}
+end
+
+_MatchWork(n::Int) = _MatchWork(zeros(Int, n), zeros(Int, n), zeros(Int, n), zeros(Int, n),
+                                zeros(Int, n), sizehint!(Int[], n), zeros(Int, n),
+                                zeros(Int, n), zeros(Bool, n), zeros(Int, n),
+                                sizehint!(Int[], n))
+
+function _hopcroft_karp(ptr::Vector{Int}, col::Vector{Int}, n::Int)
+    M = _MatchWork(n)
+    _hopcroft_karp!(M, ptr, col, n)
+    return M.rowmate, M.colmate
+end
+
 """
     _hopcroft_karp(ptr, col, n) -> (rowmate, colmate)
+    _hopcroft_karp!(M::_MatchWork, ptr, col, n)
 
 A maximum matching of the bipartite graph with rows `1:n`, columns `1:n` and the edges
 in compressed row form (`_support_rows`), by Hopcroft and Karp (1973): breadth-first
 layering from the free rows, then vertex-disjoint shortest augmenting paths by an
 iterative depth-first search, O(m√n) in all. `rowmate[i]` is the column matched to row
-`i` (0 if none), `colmate[j]` the row matched to column `j`.
+`i` (0 if none), `colmate[j]` the row matched to column `j`. The in-place form leaves
+them in the first `n` entries of `M.rowmate` and `M.colmate`, allocating nothing once
+`M.stack` has grown.
 """
-function _hopcroft_karp(ptr::Vector{Int}, col::Vector{Int}, n::Int)
-    rowmate = zeros(Int, n)
-    colmate = zeros(Int, n)
+function _hopcroft_karp!(M::_MatchWork, ptr::Vector{Int}, col::Vector{Int}, n::Int)
+    rowmate = M.rowmate
+    colmate = M.colmate
+    @inbounds for i in 1:n
+        rowmate[i] = 0
+        colmate[i] = 0
+    end
     # Greedy start: usually matches most rows, leaving few phases.
     @inbounds for i in 1:n, t in ptr[i]:(ptr[i + 1] - 1)
         j = col[t]
@@ -61,10 +95,11 @@ function _hopcroft_karp(ptr::Vector{Int}, col::Vector{Int}, n::Int)
         end
     end
     INF = typemax(Int)
-    dist = Vector{Int}(undef, n)
-    queue = Vector{Int}(undef, n)
-    it = Vector{Int}(undef, n)
-    stack = Int[]
+    dist = M.dist
+    queue = M.queue
+    it = M.it
+    stack = M.stack
+    empty!(stack)
     @inbounds while true
         # Layers: free rows at distance 0; a matched row one beyond the row that reaches
         # its column. Stop at the first layer that reaches a free column.
@@ -128,7 +163,7 @@ function _hopcroft_karp(ptr::Vector{Int}, col::Vector{Int}, n::Int)
             end
         end
     end
-    return rowmate, colmate
+    return nothing
 end
 
 """
@@ -146,23 +181,40 @@ function _perfect_matching(A::Matrix)
     return any(iszero, rowmate) ? nothing : rowmate
 end
 
+function _tarjan_scc(ptr::Vector{Int}, col::Vector{Int}, colmate::Vector{Int}, n::Int)
+    M = _MatchWork(n)
+    ncomp = _tarjan_scc!(M, ptr, col, colmate, n)
+    return M.comp, ncomp
+end
+
 """
     _tarjan_scc(ptr, col, colmate, n) -> (comp, ncomp)
+    _tarjan_scc!(M::_MatchWork, ptr, col, colmate, n) -> ncomp
 
 Strongly connected components of the digraph on the rows `1:n` with an arc
 `v → colmate[j]` for every nonzero column `j` of row `v` (`_support_rows`), loops left
 out. Tarjan (1972), iterative (an explicit call stack, so deep graphs cannot overflow
 the machine stack). `comp[v]` numbers the components in the order Tarjan completes
-them, which is a reverse topological order.
+them, which is a reverse topological order. The in-place form leaves `comp` in the first
+`n` entries of `M.comp` (`colmate` may be `M.colmate`).
 """
-function _tarjan_scc(ptr::Vector{Int}, col::Vector{Int}, colmate::Vector{Int}, n::Int)
-    index = zeros(Int, n)
-    low = zeros(Int, n)
-    onstack = falses(n)
-    comp = zeros(Int, n)
-    it = Vector{Int}(undef, n)
-    S = Int[]
-    call = Int[]
+function _tarjan_scc!(M::_MatchWork, ptr::Vector{Int}, col::Vector{Int},
+                      colmate::Vector{Int}, n::Int)
+    index = M.index
+    low = M.low
+    onstack = M.onstack
+    comp = M.comp
+    it = M.it
+    S = M.stack
+    call = M.call
+    empty!(S)
+    empty!(call)
+    @inbounds for v in 1:n
+        index[v] = 0
+        low[v] = 0
+        onstack[v] = false
+        comp[v] = 0
+    end
     counter = 0
     ncomp = 0
     @inbounds for s in 1:n
@@ -204,7 +256,7 @@ function _tarjan_scc(ptr::Vector{Int}, col::Vector{Int}, colmate::Vector{Int}, n
             end
         end
     end
-    return comp, ncomp
+    return ncomp
 end
 
 """

@@ -105,6 +105,16 @@
 
 ### Fixed
 
+* `permanent_estimate(method = :sis)` (and `:auto` on non-negative blocks) allocated
+  about 1.2 MB per trajectory on dense blocks: the Dulmage–Mendelsohn filter, run on
+  most steps there, built its graph and matching buffers afresh each time. It now
+  reuses them, and a trajectory allocates nothing (#5). On a dense 40 × 40 matrix,
+  10⁴ trajectories went from 11.6 GiB and 9.4 s to 10 MB and 6.9 s with `:bp`,
+  and from 12.2 GiB and 5.9 s to 3 MB and 3.6 s with `:sinkhorn`.
+* A sampled estimate is flagged `:below_certified_lower_bound` or
+  `:above_certified_upper_bound` only when it lies outside the bracket by more than a
+  few ulps. An exactly computed block on a tight bound was flagged for a rounding
+  difference of 1e-17 (#6).
 * `permanent(ones(ComplexF64, n, n))` was wrong from about ``n = 100`` (220 % off at
   ``n = 100``, `NaN` at ``n = 160``): `:auto` sent complex and signed real matrices with
   repeated columns to the alternating multiset series, which cancels catastrophically,

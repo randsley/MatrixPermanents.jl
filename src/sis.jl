@@ -226,6 +226,12 @@ struct _SISWork
     tailg::Vector{Float64}
     tailc::Vector{Int}
     tailrows::Vector{Int}
+    frows::Vector{Int}                 # Dulmage–Mendelsohn filtering buffers
+    fcidx::Vector{Int}
+    fptr::Vector{Int}
+    fcol::Vector{Int}
+    feid::Vector{Int}
+    match::_MatchWork
 end
 
 function _SISWork(g::_SISGraph)
@@ -236,7 +242,9 @@ function _SISWork(g::_SISGraph)
                     zeros(Int, 2g.n), ones(2g.n), ones(2g.n), zeros(Int, 2g.n),
                     Int[], Int[], zeros(Int, g.n), Ref(0), Ref(0), zeros(nb), zeros(nb),
                     zeros(K, K), zeros(Int, K, K), zeros(K == 0 ? 0 : 1 << K),
-                    zeros(Int, K == 0 ? 0 : g.n), zeros(Int, K))
+                    zeros(Int, K == 0 ? 0 : g.n), zeros(Int, K),
+                    zeros(Int, g.n), zeros(Int, g.n), zeros(Int, g.n + 1),
+                    zeros(Int, length(g.w)), zeros(Int, length(g.w)), _MatchWork(g.n))
 end
 
 @inline function _bucket_insert!(W::_SISWork, x::Int)
@@ -559,29 +567,42 @@ end
 # else every edge on no perfect matching is dropped.
 function _sis_filter!(W::_SISWork, g::_SISGraph, dmin::Int)
     n = g.n
-    rows = [i for i in 1:n if W.act[i]]
-    k = length(rows)
-    cidx = zeros(Int, n)
-    c = 0
-    for j in 1:n
-        W.act[n + j] && (cidx[j] = (c += 1))
+    rows = W.frows
+    cidx = W.fcidx
+    ptr = W.fptr
+    col = W.fcol
+    eid = W.feid
+    k = 0
+    @inbounds for i in 1:n
+        W.act[i] && (rows[k += 1] = i)
     end
-    ptr = ones(Int, k + 1)
-    col = Int[]
-    eid = Int[]
-    for (a, i) in enumerate(rows)
-        for e in g.redge[g.rptr[i]:(g.rptr[i + 1] - 1)]
+    c = 0
+    @inbounds for j in 1:n
+        cidx[j] = W.act[n + j] ? (c += 1) : 0
+    end
+    m = 0
+    ptr[1] = 1
+    @inbounds for a in 1:k
+        i = rows[a]
+        for t in g.rptr[i]:(g.rptr[i + 1] - 1)
+            e = g.redge[t]
             if W.eact[e]
-                push!(col, cidx[g.ecol[e]])
-                push!(eid, e)
+                m += 1
+                col[m] = cidx[g.ecol[e]]
+                eid[m] = e
             end
         end
-        ptr[a + 1] = length(col) + 1
+        ptr[a + 1] = m + 1
     end
-    rowmate, colmate = _hopcroft_karp(ptr, col, k)
-    any(iszero, rowmate) && return false, dmin
-    comp, _ = _tarjan_scc(ptr, col, colmate, k)
-    for a in 1:k, t in ptr[a]:(ptr[a + 1] - 1)
+    M = W.match
+    _hopcroft_karp!(M, ptr, col, k)
+    @inbounds for a in 1:k
+        M.rowmate[a] == 0 && return false, dmin
+    end
+    _tarjan_scc!(M, ptr, col, M.colmate, k)
+    comp = M.comp
+    colmate = M.colmate
+    @inbounds for a in 1:k, t in ptr[a]:(ptr[a + 1] - 1)
         if comp[colmate[col[t]]] != comp[a]
             e = eid[t]
             dmin = _sis_drop_edge!(W, g, e, dmin)

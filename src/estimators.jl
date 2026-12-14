@@ -76,9 +76,13 @@ _log_phase(z::Complex) = (log(abs(ComplexF64(z))), _phase_of(z))
 _bracket_halfwidth(v::Float64, lo::Float64, hi::Float64) =
     max(exp(hi) - exp(v), exp(v) - exp(lo))
 
-# The status of a sampled estimate against a certified bracket.
+# The status of a sampled estimate against a certified bracket. The bounds hold up to
+# floating-point rounding, and an exactly computed block can sit on a tight bound, so
+# only a departure beyond a few ulps is flagged.
+_bracket_tol(x::Float64) = isfinite(x) ? 8 * eps(abs(x)) + 8 * eps() : 0.0
 _bracket_status(v::Float64, lo::Float64, hi::Float64) =
-    v < lo ? :below_certified_lower_bound : v > hi ? :above_certified_upper_bound : :ok
+    v < lo - _bracket_tol(lo) ? :below_certified_lower_bound :
+    v > hi + _bracket_tol(hi) ? :above_certified_upper_bound : :ok
 
 # An exact value (log|per|, phase).
 function _exact_estimate(::Type{T}, l::Real, s::Number, method::Symbol = :exact) where {T}
