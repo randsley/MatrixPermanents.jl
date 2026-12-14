@@ -160,8 +160,8 @@ end
 # Sequential importance sampling for a fully indecomposable non-negative block (n ≥ 2),
 # with the certified bracket of `permanent_bounds`.
 function _sis_result(B::Matrix{Float64}, nsamples, conf::Float64, seed64::UInt64,
-                     threads::Bool, marginals::Bool)
-    g = _sis_graph(B)
+                     threads::Bool, marginals::Bool, proposal::Symbol = :sinkhorn)
+    g = _sis_graph(B; bp = proposal === :bp)
     N = nsamples === nothing ? SIS_DEFAULT_SAMPLES : Int(nsamples)
     r = _sis_estimate(g, N, seed64, threads, marginals)
     lo, hi = _bounds(_nonnegative_support(B, "permanent_estimate"), 1e-12, 10_000, true)
@@ -218,7 +218,7 @@ end
 
 # method = :sis on the whole matrix: by blocks of the fine decomposition.
 function _sis_whole(A::AbstractMatrix, nsamples, conf::Float64, seed64::UInt64,
-                    threads::Bool, marginals::Bool)
+                    threads::Bool, marginals::Bool, proposal::Symbol = :sinkhorn)
     s = _nonnegative_support(A, "permanent_estimate(method = :sis)")
     n = s.n
     n == 0 && return _exact_estimate(Float64, 0.0, 1.0)
@@ -234,7 +234,8 @@ function _sis_whole(A::AbstractMatrix, nsamples, conf::Float64, seed64::UInt64,
             push!(parts, _exact_block(Float64, D[r, c], threads, marginals))
         else
             bseed = nb == 1 ? seed64 : last(_splitmix64(seed64 + UInt64(k)))
-            push!(parts, _sis_result(D[r, c], nsamples, conf, bseed, threads, marginals))
+            push!(parts, _sis_result(D[r, c], nsamples, conf, bseed, threads, marginals,
+                                     proposal))
         end
     end
     M = marginals ? _assemble_marginals(n, s.blocks, parts) : nothing
@@ -254,7 +255,8 @@ end
 # One fully indecomposable block under :auto.
 function _auto_block(::Type{T}, A::Matrix, k::Int, nblocks::Int, rtol, nsamples,
                      conf::Float64, seed64::UInt64, threads::Bool, mumin::Float64,
-                     maxwork::Float64, allow_random::Bool, marginals::Bool) where {T}
+                     maxwork::Float64, allow_random::Bool, marginals::Bool,
+                     proposal::Symbol = :sinkhorn) where {T}
     n = size(A, 1)
     what = nblocks == 1 ? "the matrix" : "block $k ($n×$n)"
     (n == 1 || _exact_cost(A) <= maxwork) && return _exact_block(T, A, threads, marginals)
@@ -273,7 +275,7 @@ function _auto_block(::Type{T}, A::Matrix, k::Int, nblocks::Int, rtol, nsamples,
     end
     if nonneg
         allow_random && return _sis_result(Matrix{Float64}(B), nsamples, conf, bseed, threads,
-                                           marginals)
+                                           marginals, proposal)
         return _bethe_result(_nonnegative_support(B, "permanent_estimate"))
     end
     why = π === nothing ? "it is not permutationally dominant" :
@@ -289,7 +291,7 @@ end
 
 function _auto_estimate(A::AbstractMatrix, nsamples, rtol, conf::Float64, seed64::UInt64,
                         threads::Bool, mumin::Float64, maxwork::Float64, allow_random::Bool,
-                        marginals::Bool)
+                        marginals::Bool, proposal::Symbol = :sinkhorn)
     S = _concrete_eltype(A)
     S <: Union{Real, Complex} || throw(ArgumentError(
         "permanent_estimate needs real or complex entries; element type $S is not supported"))
@@ -311,7 +313,8 @@ function _auto_estimate(A::AbstractMatrix, nsamples, rtol, conf::Float64, seed64
     end
     nb = length(blocks)
     parts = PermanentEstimate{T}[_auto_block(T, D[r, c], k, nb, rtol, nsamples, conf, seed64,
-                                             threads, mumin, maxwork, allow_random, marginals)
+                                             threads, mumin, maxwork, allow_random, marginals,
+                                             proposal)
                                  for (k, (r, c)) in enumerate(blocks)]
     M = marginals ? _assemble_marginals(n, blocks, parts) : nothing
     return _combine_estimates(parts, conf, seed64, M)
@@ -371,7 +374,7 @@ end
     permanent_estimate(A; method = :gurvits, nsamples = nothing, atol = nothing,
                        rtol = nothing, conf = 0.99, seed = nothing, threads = true,
                        mumin = 1.25, maxwork = 1e10, allow_random = true,
-                       marginals = false)
+                       marginals = false, proposal = nothing)
         -> PermanentEstimate
 
 An estimate of the permanent of the square matrix `A`, for matrices too large for
@@ -408,7 +411,14 @@ An estimate of the permanent of the square matrix `A`, for matrices too large fo
   fine block, with the certified bracket of [`permanent_bounds`](@ref). The estimate
   is unbiased; `logstderr` is its relative standard error and `ess` the effective
   sample size. `nsamples` trajectories (default ``10^4``) per block. With
-  `marginals = true`, it also estimates every edge marginal.
+  `marginals = true`, it also estimates every edge marginal. With `proposal = :bp`
+  the proposals come instead from fractional belief propagation carried along each
+  trajectory and repaired around each removed pair, with a defensive mixture that
+  keeps the estimator unbiased and an exact finish on the last 12 rows (after Chen &
+  Liu). It costs more per trajectory but has a far larger effective sample size on
+  sparse and weighted blocks (2× to 70× more per second in our benchmarks on banded,
+  cyclic, 3-regular and grid matrices), where the Sinkhorn proposals can
+  underestimate badly. `:sinkhorn` is the default for `:sis`; `:auto` uses `:bp`.
 * `:bethe`: the Bethe approximation ([`bethe_permanent`](@ref)), with the certified
   bracket of [`permanent_bounds`](@ref). Non-negative real matrices; deterministic. The
   Bethe permanent is a lower bound; where another certified lower bound (van der
@@ -423,7 +433,8 @@ An estimate of the permanent of the square matrix `A`, for matrices too large fo
   `ArgumentError` naming the block. The blocks' logarithms and bounds add and their
   standard errors combine as a root sum of squares; `blocks` holds each block's result.
   `rtol` applies to each walk block, `nsamples` to each sampled block, and
-  `marginals = true` assembles the marginals when every block has them.
+  `marginals = true` assembles the marginals when every block has them. Its sampled
+  blocks use `proposal = :bp` unless `proposal = :sinkhorn` is given.
 
 **Reproducibility.** `seed` seeds the built-in generator (xoshiro256++). A result
 depends only on `A`, the keywords and `seed`: it is the same for any number of threads
@@ -472,7 +483,8 @@ function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
                             rtol::Union{Nothing, Real} = nothing, conf::Real = 0.99,
                             seed::Union{Nothing, Integer} = nothing, threads::Bool = true,
                             mumin::Real = WALK_MU_MIN, maxwork::Real = ESTIMATE_MAX_WORK,
-                            allow_random::Bool = true, marginals::Bool = false)
+                            allow_random::Bool = true, marginals::Bool = false,
+                            proposal::Union{Nothing, Symbol} = nothing)
     method in _ESTIMATE_METHODS || throw(ArgumentError(
         "unknown method $(repr(method)) for permanent_estimate; use one of " *
         join(repr.(_ESTIMATE_METHODS), ", ")))
@@ -496,6 +508,11 @@ function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
         "additive, use atol; :sis has no a-priori sample count, give nsamples"))
     marginals && !(method in (:sis, :auto)) && throw(ArgumentError(
         "marginals = true applies to method = :sis and :auto (non-negative matrices)"))
+    proposal === nothing || proposal in (:sinkhorn, :bp) || throw(ArgumentError(
+        "unknown proposal $(repr(proposal)); use :sinkhorn or :bp"))
+    proposal === nothing || method in (:sis, :auto) || throw(ArgumentError(
+        "proposal applies to the sequential importance sampling of method = :sis and :auto"))
+    prop = proposal !== nothing ? proposal : method === :auto ? :bp : :sinkhorn
     seed64 = seed === nothing ? last(_splitmix64(UInt64(time_ns()))) : seed % UInt64
     c = Float64(conf)
     method === :gurvits && return _gurvits_result(A, nsamples, atol, conf, seed64, threads)
@@ -511,7 +528,7 @@ function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
         return Base.inferencebarrier(_bethe_whole)(A)::PermanentEstimate{T}   # real only
     method === :sis &&
         return Base.inferencebarrier(_sis_whole)(A, nsamples, c, seed64, threads,
-                                                 marginals)::PermanentEstimate{T}
+                                                 marginals, prop)::PermanentEstimate{T}
     if method === :walk
         B = _estimate_input(A)
         T = eltype(B)
@@ -525,7 +542,8 @@ function permanent_estimate(A::AbstractMatrix; method::Symbol = :gurvits,
     end
     return Base.inferencebarrier(_auto_estimate)(A, nsamples, rtol, c, seed64, threads,
                                                  Float64(mumin), Float64(maxwork),
-                                                 allow_random, marginals)::PermanentEstimate{T}
+                                                 allow_random, marginals,
+                                                 prop)::PermanentEstimate{T}
 end
 
 _bethe_whole(A) = _bethe_result(_nonnegative_support(A, "permanent_estimate(method = :bethe)"))

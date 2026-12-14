@@ -603,7 +603,10 @@ entries on no perfect matching removed, the bounds are the best of:
   Bethe upper bound of [`bethe_permanent`](@ref).
 * Lower: the product of the entries of a perfect matching; and, when the scaling has
   converged to `tol`, van der Waerden's `per(S) ≥ n!/nⁿ` per block, Gurvits' bound
-  `log per(A) ≥ F(S)`, and with `bethe = true` the Bethe lower bound `F(β)`.
+  `log per(A) ≥ F(S)`, and with `bethe = true` the Bethe lower bound `F(β)` and its
+  2 × 2 block corrections (Narang & Perkins): the Bethe bound loses up to a factor 2
+  on each nearly isolated 2 × 2 block, and these recover it (exactly for disjoint
+  4-cycles).
 
 The certification holds up to floating-point rounding: the doubly stochastic matrices
 used are doubly stochastic to rounding (and to `tol` for `S`).
@@ -674,8 +677,100 @@ function _bounds(s::_Support, tol::Real, maxiter::Integer, bethe::Bool)
     end
     if bethe
         b = _bethe(s, 1e-10, maxiter, 0.5)
-        lower = max(lower, b.loglower)
+        lower = max(lower, b.loglower, _np_lower(s, b.beliefs, maxiter))
         upper = min(upper, b.logupper)
     end
     return (lower, upper)
+end
+
+# ------------------------------------------------------------------ 2 × 2 corrections
+
+# The Bethe lower bound loses up to a factor 2 on each nearly isolated 2 × 2 block
+# (Anari & Rezaei's extremal case). Narang & Perkins (arXiv:2608.31061, Algorithm 2)
+# recover it. For a vertex-disjoint family C of blocks Q = ({ℓ₁, ℓ₂}, {r₁, r₂}) with
+# four positive entries, orientation weights U = a(ℓ₁r₁) a(ℓ₂r₂), V = a(ℓ₁r₂) a(ℓ₂r₁),
+# and s_Q = 1 + min(U, V)/max(U, V): delete one edge of the lighter orientation
+# (the one of smaller belief) and divide the entries from ℓ₁, ℓ₂ to columns outside
+# {r₁, r₂} by s_Q. For the resulting H, (Π s_Q) per(H) ≤ per(A) (their eq. (3.2):
+# each perfect matching of H spans a flip orbit in A of weight Π_{closed Q} s_Q times
+# its own, and the division charges at least one s_Q to every block it leaves open).
+# With Gurvits' bound for H,
+#     log per(A) ≥ Σ log s_Q + F_H(β_H).
+# The argument holds for any such family, so the families below, chosen greedily by
+# log s_Q among the candidates whose belief leakage out of the block is at most λ
+# (their Definition 1.5), all give valid bounds, and the best is returned. Candidates:
+# two rows whose two largest beliefs are on the same two columns. -Inf if none helps.
+function _np_lower(s::_Support, P::Matrix{Float64}, maxiter::Integer)
+    n = s.n
+    n < 2 && return -Inf
+    LA = fill(-Inf, n, n)
+    for e in eachindex(s.la)
+        LA[s.row[e], s.col[e]] = s.la[e]
+    end
+    # The two columns of largest belief in each row (ties to the smaller index).
+    top = Dict{Tuple{Int, Int}, Vector{Int}}()
+    for i in 1:n
+        c1 = c2 = 0
+        for e in _rowedges(s, i)
+            j = s.col[e]
+            if c1 == 0 || P[i, j] > P[i, c1]
+                c2 = c1; c1 = j
+            elseif c2 == 0 || P[i, j] > P[i, c2]
+                c2 = j
+            end
+        end
+        c2 == 0 && continue
+        push!(get!(top, minmax(c1, c2), Int[]), i)
+    end
+    cands = Tuple{Float64, Float64, Int, Int, Int, Int}[]      # (g, leak, ℓ₁, ℓ₂, r₁, r₂)
+    for key in sort!(collect(keys(top)))
+        rows = top[key]
+        r1, r2 = key
+        for x in 1:length(rows), y in (x + 1):length(rows)
+            l1, l2 = rows[x], rows[y]
+            lU = LA[l1, r1] + LA[l2, r2]
+            lV = LA[l1, r2] + LA[l2, r1]
+            (isfinite(lU) && isfinite(lV)) || continue
+            g = log1p(exp(-abs(lU - lV)))
+            leak = (1 - P[l1, r1] - P[l1, r2]) + (1 - P[l2, r1] - P[l2, r2]) +
+                   (1 - P[l1, r1] - P[l2, r1]) + (1 - P[l1, r2] - P[l2, r2])
+            push!(cands, (g, max(leak, 0.0), l1, l2, r1, r2))
+        end
+    end
+    isempty(cands) && return -Inf
+    sort!(cands; by = c -> (-c[1], c[3], c[4], c[5], c[6]))
+    best = -Inf
+    tried = Vector{Vector{Int}}()
+    for λ in NP_LEAKAGES
+        usedr = falses(n); usedc = falses(n)
+        chosen = Int[]
+        for (k, c) in enumerate(cands)
+            _, leak, l1, l2, r1, r2 = c
+            leak <= λ || continue
+            (usedr[l1] || usedr[l2] || usedc[r1] || usedc[r2]) && continue
+            usedr[l1] = usedr[l2] = usedc[r1] = usedc[r2] = true
+            push!(chosen, k)
+        end
+        (isempty(chosen) || chosen in tried) && continue
+        push!(tried, chosen)
+        LH = copy(LA)
+        G = 0.0
+        for k in chosen
+            g, _, l1, l2, r1, r2 = cands[k]
+            G += g
+            if LA[l1, r1] + LA[l2, r2] >= LA[l1, r2] + LA[l2, r1]   # keep (ℓ₁r₁, ℓ₂r₂)
+                P[l1, r2] <= P[l2, r1] ? (LH[l1, r2] = -Inf) : (LH[l2, r1] = -Inf)
+            else                                                   # keep (ℓ₁r₂, ℓ₂r₁)
+                P[l1, r1] <= P[l2, r2] ? (LH[l1, r1] = -Inf) : (LH[l2, r2] = -Inf)
+            end
+            for l in (l1, l2), j in 1:n
+                (j == r1 || j == r2) && continue
+                LH[l, j] -= g
+            end
+        end
+        sH = _support_from_logs(LH)
+        sH.matched || continue
+        best = max(best, G + _bethe(sH, 1e-10, maxiter, 0.5).loglower)
+    end
+    return best
 end

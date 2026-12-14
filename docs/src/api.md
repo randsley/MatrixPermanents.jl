@@ -36,6 +36,7 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | estimate a diagonally (or permutationally) dominant permanent to a relative error | `permanent_estimate(A; method = :walk, rtol = 0.01)`: Mann's walk estimator, for dominance factor μ ≥ 1.25 |
 | count perfect matchings of a general (non-bipartite) graph | `hafnian(A)` for symmetric `A`; `loop_hafnian(A)` counts matchings with loops weighted by the diagonal |
 | get the coefficients of per(xI + A), or of per(I + λA) in λ | `permanental_polynomial(A)` (exact entries): `[1, tr A, …, per A]` |
+| sample a large sparse or weighted non-negative matrix with fewer wasted trajectories | `permanent_estimate(A; method = :sis, proposal = :bp)` (what `:auto` uses) |
 | estimate the permanent of a large sparse non-negative matrix | `permanent_estimate(A; method = :sis, nsamples = 10^5)`: unbiased sequential importance sampling, with effective sample size and a certified bracket |
 | estimate edge marginals a_ij per(A_ij)/per(A) of a non-negative matrix | `permanent_estimate(A; method = :sis, marginals = true).marginals` |
 | estimate any square permanent with an additive guarantee | `permanent_estimate(A; nsamples = 10^7)` (Gurvits): estimate, standard error and a guaranteed bound |

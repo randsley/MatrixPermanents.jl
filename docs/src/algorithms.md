@@ -663,6 +663,33 @@ Waerden's ``\operatorname{per}(S) \ge n!/n^n`` for each doubly stochastic block,
 ``F(S)``. All bounds are certified up to floating-point rounding (the doubly stochastic
 matrices used are so only to rounding, and to the tolerance for ``S``).
 
+**2 × 2 corrections.** The Bethe lower bound loses a factor up to 2 on each nearly
+isolated 2 × 2 block. A disjoint union of 2 × 2 all-ones blocks attains the
+``2^{n/2}`` of Anari and Rezaei. `permanent_bounds` recovers this loss with the
+correction of [NarangPerkins2026](@citet), their Algorithm 2.
+
+Take a vertex-disjoint family of blocks ``Q = (\{\ell_1, \ell_2\}, \{r_1, r_2\})``
+with four positive entries. Let the orientation weights be
+``U = a_{\ell_1 r_1} a_{\ell_2 r_2}`` and ``V = a_{\ell_1 r_2} a_{\ell_2 r_1}``, and
+let ``s_Q = 1 + \min(U, V)/\max(U, V)``. For each block, delete one edge of the
+lighter orientation (the one of smaller belief), and divide the entries from
+``\ell_1, \ell_2`` to the other columns by ``s_Q``. Call the result ``H``. Then
+``\prod_Q s_Q \operatorname{per}(H) \le \operatorname{per}(A)`` (their eq. (3.2)).
+Each perfect matching of ``H`` spans a flip orbit in ``A``: on every block it closes,
+both orientations are allowed, and the division charges a factor ``s_Q`` to every
+block it leaves open. With Gurvits' bound for ``H``,
+``\log\operatorname{per}(A) \ge \sum_Q \log s_Q + F_H(\beta_H)``.
+
+The argument holds for any family. The paper chooses one with constants it does not
+compute, so the theorem's ``(\sqrt2 - \varepsilon)^n`` guarantee is not used; only
+the bound is. The candidates are pairs of rows whose two largest beliefs lie on the
+same two columns. For each leakage threshold ``\lambda`` in 0.05, 0.1, 0.25, 0.5 and
+``\infty`` (the belief mass leaving the block, their Definition 1.5), blocks are
+chosen greedily by ``\log s_Q``. One Bethe computation on ``H`` follows for each
+distinct family, and the best bound is kept. The bound is exact for disjoint
+weighted 4-cycles. [Anari2026](@citet) proves a similar result with a different,
+paired certificate, which is not implemented.
+
 ## Estimates: `permanent_estimate`
 
 `permanent_estimate` returns a [`PermanentEstimate`](@ref MatrixPermanents.PermanentEstimate):
@@ -758,6 +785,49 @@ of 256 on independent streams, reduced in a fixed order, so results do not depen
 the number of threads. Estimating each block separately avoids the weight dispersion
 that whole-matrix trajectories accumulate across blocks.
 
+**Belief-propagation proposals** (`proposal = :bp`, the choice of `:auto`) follow
+[ChenLiu2026](@citet) (a preprint). Sinkhorn scaling ignores the coupling around
+cycles. On a weighted 6-cycle whose two matchings weigh 2 and 10, it gives the heavier
+branch probability 0.63, where the exact value is 0.83. Their proposal uses fractional
+cavity belief propagation on ``S``, with messages ``a_e`` (row side) and ``b_e``
+(column side):
+
+```math
+a_{ij} = \frac{f_{ij}}{\sum_{k \ne j} S_{ik} b_{ik} f_{ik}}, \quad
+b_{ij} = \frac{f_{ij}}{\sum_{l \ne i} S_{lj} a_{lj} f_{lj}}, \quad
+f_e = (1 + S_e a_e b_e)^{-(1-\gamma_e)/2}.
+```
+
+Its positive fixed points minimise a convex fractional Bethe free energy (their
+Theorem 3.2). ``\gamma_e = 1`` gives standard Bethe belief propagation.
+``\gamma_e \in \{3/4, 1/2\}`` is chosen on edges in many 4-cycles, from the return
+probability of a 4-step non-backtracking walk (their eq. (5)).
+
+- **Root.** The messages are iterated with damping to a fixed point (up to 600 or 800
+  sweeps).
+- **Proposal.** Each trajectory starts from the root messages. A row pivot draws a
+  column with probability
+  ``q = (1-\varepsilon)\,\hat p + \varepsilon\, S_e/\sum S``, where
+  ``\hat p \propto S_e b_e f_e`` (``S_e a_e f_e`` for a column pivot) and
+  ``\varepsilon = 0.005``. The defensive term gives every active entry a positive
+  probability whatever the messages, so the estimator stays unbiased.
+- **Repair.** After the pair is removed, the messages are relaxed outward from the
+  vertices that lost an edge, in FIFO order. A neighbour is queued when an edge's
+  message moved by more than 5%. The repair stops after ``\max(32, 4|E|)`` edge
+  updates.
+- **Exact tail.** Once 12 rows remain, the residual is finished exactly: dynamic
+  programming over column subsets, ``2^{12} \cdot 12`` operations, gives its
+  permanent and draws a completion with the exact conditional probabilities. This is
+  essential. On a small residual such as a single 4-cycle, belief propagation with
+  ``\gamma = 1`` drives its beliefs to 0 and 1, and the weights acquire a heavy tail.
+
+A trajectory costs more than with Sinkhorn proposals, but the effective sample size is
+far larger on sparse and weighted blocks. On blocks of 100 to 300 rows that are
+banded, cyclic, 3-regular or grid-shaped, ESS per second rose by 2× to 70×. On
+3-regular and banded blocks, the Sinkhorn estimate fell several standard errors below
+the value. In those cases its ESS was 1 to 14 out of 2000. Blocks of up to 12 rows are
+computed exactly this way, with zero variance.
+
 **The Bethe approximation** (`:bethe`) is `bethe_permanent` with the bracket of
 `permanent_bounds` (above). The Bethe permanent is itself a lower bound. On dense
 matrices van der Waerden's bound can be larger, and the value is then raised to it.
@@ -766,9 +836,10 @@ matrices van der Waerden's bound can be larger, and the value is then raised to 
 uses the exact value when `plan` estimates at most `maxwork` units of work. Otherwise it
 uses the walk when ``\mu \ge`` `mumin` (and `allow_random`), with the certified bracket
 of `permanent_bounds` for a non-negative real block. Otherwise, for a non-negative real
-block, it uses sequential importance sampling (or the Bethe approximation when
-`allow_random = false`), and otherwise it refuses, naming the block. Logarithms and bounds add over the blocks, and standard errors combine as a root
-sum of squares (each block has its own random stream). A sampled estimate that falls
+block, it uses sequential importance sampling with belief-propagation proposals
+(`proposal = :sinkhorn` selects the Sinkhorn proposals; the Bethe approximation when
+`allow_random = false`), and otherwise it refuses, naming the block. Logarithms and
+bounds add over the blocks, and standard errors combine as a root sum of squares (each block has its own random stream). A sampled estimate that falls
 outside its certified bracket is reported in `status`. `MatrixPermanents.plan(A)`
 reports the regime and ``\mu`` that `:auto` would use.
 

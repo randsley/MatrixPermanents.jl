@@ -459,6 +459,38 @@ a certified bound), then 5d.
 
 ### 5d. Belief-propagation proposals for SIS (Chen & Liu)
 
+> **Status (2026-12-14): implemented** as `permanent_estimate(A; method = :sis,
+> proposal = :bp)` (src/sis.jl: `_SISBP`, `_sis_gamma`, `_sis_bp_root`,
+> `_sis_bp_trajectory!`, `_sis_bp_repair!`, `_sis_tail!`). The C6 check gives
+> 0.8953 for γ = 3/4, the closed form 1/(1 + 5^(−4/3)). With every γ = 1, the root
+> beliefs match `bethe_permanent` to 5e-6.
+>
+> Differences from the plan:
+> - **The exact tail (K = 12) is in, not optional.** Without it, `:bp` lost to
+>   `:sinkhorn` on every small block tried: ESS 1286/5000 against 5000 on a dense
+>   10 × 10. Fractional BP with γ = 1 is poor on small residuals; on a lone 4-cycle
+>   its beliefs go to 0 and 1. Re-solving BP to convergence after every step was
+>   worse still (ESS 101). The paper's repair is not what fails.
+> - **`:auto` uses `:bp`.** It won on every acceptance family (ESS per second, 2000
+>   trajectories, 4 threads):
+>
+>   | family | `:sinkhorn` | `:bp` |
+>   |---|---|---|
+>   | banded n = 100 | 142 | 809 |
+>   | banded n = 300 | 0.7 | 51 |
+>   | cycle n = 200 | 90 | 200 |
+>   | 3-regular n = 200 | 6.7 | 289 |
+>   | grid 16 × 16 | 2.1 | 10.6 |
+>   | random sparse n = 40–100, degree 4–64 | 40–1900 | 330–9500 |
+>
+>   `:sinkhorn` fell well below the value. On banded n = 100 it was 0.86 log units
+>   (3.2 standard errors) below the exact value. On 3-regular n = 200 it was 14 log
+>   units below the `:bp` estimate, whose standard error is 0.06. The grid failure the paper reports did not appear: the grid is the
+>   weakest case, with an ESS of 13 out of 2000, but `:bp` still wins, and the exact
+>   tail removes the heavy tails at the end of each trajectory. `:sis` keeps
+>   `:sinkhorn` as its default, so existing results do not change.
+> - The degree-1 and degree-2 contractions at the root were not done.
+
 Z. Chen and G. Liu, *Unbiased permanent estimation via wavefront belief
 propagation*, arXiv:2612.17129v1 (10 Dec 2026; preprint). The paper declares AI help
 with implementation, drafting and debugging. Statements below were read in the paper
@@ -529,6 +561,20 @@ Make `:bp` the `:auto` choice only for the families where it wins, and document 
 grid failure.
 
 ### 5e. Narang–Perkins correction to the Bethe lower bound
+
+> **Status (2026-12-14): implemented** in `permanent_bounds` (src/approx.jl,
+> `_np_lower`). It is exact on disjoint weighted 4-cycles. On 16 × 16 gadget chains
+> it is within 1e-4 of the exact value, where plain Bethe is 5.5 below. On 150
+> noisy 4-cycle-rich test matrices it never exceeds the permanent. On banded
+> matrices it costs about 2 extra Bethe solves (n = 300: 3.4 s against 1.5 s).
+> Differences from the plan:
+> - It is not added to `BethePermanent`. That struct stays the plain Bethe result;
+>   the corrected bound lives in `permanent_bounds`, and through it in the brackets
+>   of `permanent_estimate`.
+> - λ = ∞ is tried as well, and repeated families are skipped.
+>
+> Anari's paired certificate (arXiv:2608.28031, Theorem 6) is a possible later
+> addition, not planned.
 
 I. Narang and W. Perkins, *Structural corrections to the Bethe approximation of the
 permanent*, arXiv:2608.31061v1 (31 Aug 2026; preprint). The paper declares AI help

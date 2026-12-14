@@ -1214,6 +1214,8 @@ end
               repr(bethe_permanent(B).beliefs), repr(permanent_minors(A[1:12, 1:12])),
               repr(permanent_estimate(W; method = :walk, nsamples = 50_000, seed = 1)),
               repr(permanent_estimate(B; method = :sis, nsamples = 2000, seed = 1).logvalue),
+              repr(permanent_estimate(B; method = :sis, proposal = :bp, nsamples = 500,
+                                      seed = 1, marginals = true)),
               repr(loop_hafnian(A[1:16, 1:16] + transpose(A[1:16, 1:16]))))
     """
     project = dirname(Base.active_project())
@@ -1679,6 +1681,37 @@ end
     lo, hi = permanent_bounds(Q)
     @test lo <= Float64(log(big(permanent(Q)))) <= hi
     @test permanent_bounds(rand(rng, 0:3, 6, 6) .> 0) isa Tuple{Float64, Float64}
+    # Narang–Perkins 2 × 2 corrections of the Bethe lower bound: exact for disjoint
+    # weighted 4-cycles (where Bethe loses up to a factor 2 per block), close to exact on
+    # gadget chains (all-ones 2 × 2 blocks joined in a cycle by weak connectors), and
+    # never above the permanent on 4-cycle-rich matrices with noise.
+    D = zeros(8, 8)
+    for k in 0:3
+        D[2k+1:2k+2, 2k+1:2k+2] = rand(rng, 2, 2) .+ 0.1
+    end
+    p, q = randperm(rng, 8), randperm(rng, 8)
+    @test permanent_bounds(D[p, q])[1] ≈ log(permanent(D)) rtol = 1e-9
+    @test bethe_permanent(D[p, q]).loglower < log(permanent(D)) - 0.5
+    chain = zeros(16, 16)
+    for k in 0:7
+        chain[2k+1:2k+2, 2k+1:2k+2] .= 1
+        chain[2k+2, mod(2k + 2, 16) + 1] = 1e-3
+    end
+    lp = log(permanent(chain))
+    @test lp - 1e-4 <= permanent_bounds(chain)[1] <= lp
+    @test bethe_permanent(chain).loglower < lp - 5
+    for t in 1:150
+        m = rand(rng, 2:6); n = 2m
+        A = zeros(n, n)
+        for k in 0:m-1
+            A[2k+1:2k+2, 2k+1:2k+2] = rand(rng, 2, 2) .+ 0.05
+        end
+        A .+= rand(rng, (0.0, 1e-3, 0.05, 0.3)) .* rand(rng, n, n) .* (rand(rng, n, n) .< 0.3)
+        A = A[randperm(rng, n), randperm(rng, n)]
+        lp = log(permanent(A))
+        lo = permanent_bounds(A)[1]
+        @test bethe_permanent(A).loglower - 1e-12 <= lo <= lp + 1e-9 * (1 + abs(lp))
+    end
     # Bregman's bound is exact for a disjoint union of all-ones blocks.
     J = kron(Matrix(1.0I, 2, 2), ones(3, 3))
     @test permanent_bounds(J; bethe = false)[2] ≈ 2 * log(6)
@@ -1757,6 +1790,13 @@ end
     W = MP._SISWork(g)
     st = MP._xoshiro_stream(UInt64(1), 1)
     MP._sis_trajectory!(W, g, st)
+    @test (@allocated MP._sis_trajectory!(W, g, st)) == 0
+    # The same with belief-propagation proposals (repair queue and exact tail warm).
+    g = MP._sis_graph([abs(i - j) <= 1 ? 1.0 + (i + j) / 10 : 0.0 for i in 1:20, j in 1:20]; bp = true)
+    W = MP._SISWork(g)
+    for _ in 1:3
+        MP._sis_trajectory!(W, g, st)
+    end
     @test (@allocated MP._sis_trajectory!(W, g, st)) == 0
 end
 
@@ -2011,6 +2051,73 @@ end
     @test occursin("regime", sprint(show, MIME"text/plain"(), MP.plan(W)))
 end
 
+@testset "SIS with belief-propagation proposals (proposal = :bp)" begin
+    MP = MatrixPermanents
+    rng = Xoshiro(20261214)
+    # Chen & Liu's Fig. 2a: a weighted 6-cycle whose matchings weigh U = 2 and V = 10.
+    # The exact first-step probability of the heavier branch is 10/12; fractional BP with
+    # γ = 3/4 gives 0.90 (their figure), as the closed form 1/(1 + 5^(-4/3)) predicts.
+    C6 = [2.0 1 0; 0 1 10; 1 0 1]
+    g = MP._sis_graph(C6)
+    bp = MP._sis_bp_root(g, fill(0x01, length(g.w)))
+    sc = [g.w[e] * bp.b0[e] * MP._bp_f(1 + g.w[e] * bp.a0[e] * bp.b0[e], 0x01) for e in g.rptr[1]:(g.rptr[2] - 1)]
+    @test sc[2] / sum(sc) ≈ 1 / (1 + 5^(-4 / 3)) rtol = 1e-4
+    @test sc[2] / sum(sc) ≈ 0.8952792878385298 rtol = 1e-6
+    # Four-cycle scores: none on the 6-cycle (γ = 1), an isolated 4-cycle gets γ = 1/2.
+    @test all(iszero, MP._sis_graph(C6; bp = true).bp.gam)
+    @test all(==(0x02), MP._sis_graph(rand(rng, 2, 2) .+ 0.1; bp = true).bp.gam)
+    # With every γ = 1 the root beliefs are the Bethe beliefs.
+    A = rand(rng, 10, 10)
+    g = MP._sis_graph(A; bp = true)
+    @test all(iszero, g.bp.gam)
+    β = zeros(10, 10)
+    for e in eachindex(g.w)
+        t = g.w[e] * g.bp.a0[e] * g.bp.b0[e]
+        β[g.erow[e], g.ecol[e]] = t / (1 + t)
+    end
+    @test maximum(abs.(β .- bethe_permanent(A).beliefs)) < 1e-4
+    # Blocks of at most 12 rows are finished exactly: no variance.
+    B4 = [1.0 2 0 1; 0 1 3 1; 2 0 1 1; 1 1 0 2]
+    r = permanent_estimate(B4; method = :sis, proposal = :bp, nsamples = 100, seed = 1,
+                           marginals = true)
+    @test r.logvalue ≈ log(45) && r.logstderr < 1e-12 && r.ess ≈ 100
+    @test r.marginals ≈ MP._exact_marginals(B4) atol = 0.2     # sampled matchings, not exact
+    # Coverage and unbiasedness on a sparse 24 × 24 block (exact value known).
+    S = [abs(i - j) <= 2 || rand(rng) < 0.08 ? exp(randn(rng)) : 0.0 for i in 1:24, j in 1:24]
+    lp = logpermanent(S)[1]
+    zs = Float64[]
+    ests = Float64[]
+    for seed in 1:120
+        r = permanent_estimate(S; method = :sis, proposal = :bp, nsamples = 200, seed)
+        push!(zs, (r.logvalue - lp) / r.logstderr)
+        push!(ests, exp(r.logvalue - lp))
+        @test r.status === :ok && r.loglower <= lp <= r.logupper
+    end
+    @test count(z -> abs(z) <= 4, zs) >= 118
+    m̄ = sum(ests) / length(ests)
+    sd = sqrt(sum((ests .- m̄) .^ 2) / (length(ests) - 1))
+    @test abs(m̄ - 1) < 4 * sd / sqrt(length(ests))
+    # Marginals against the exact ones.
+    r = permanent_estimate(S; method = :sis, proposal = :bp, nsamples = 4000, seed = 3,
+                           marginals = true)
+    @test maximum(abs.(r.marginals .- MP._exact_marginals(S))) < 0.05
+    @test all(sum(r.marginals; dims = 2) .≈ 1)
+    # Thread-count invariance, and :auto (which uses :bp) agrees with :sis + :bp.
+    @test permanent_estimate(S; method = :sis, proposal = :bp, nsamples = 600, seed = 9).logvalue ===
+          permanent_estimate(S; method = :sis, proposal = :bp, nsamples = 600, seed = 9,
+                             threads = false).logvalue
+    big_ = [abs(i - j) <= 3 ? exp(randn(rng)) : 0.0 for i in 1:60, j in 1:60]
+    a = permanent_estimate(big_; method = :auto, maxwork = 1e3, nsamples = 300, seed = 4)
+    b = permanent_estimate(big_; method = :sis, proposal = :bp, nsamples = 300, seed = 4)
+    c = permanent_estimate(big_; method = :auto, maxwork = 1e3, nsamples = 300, seed = 4,
+                           proposal = :sinkhorn)
+    @test a.method === :sis && a.logvalue === b.logvalue && a.logvalue !== c.logvalue
+    # Refusals.
+    msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
+    @test occursin("unknown proposal", msg(() -> permanent_estimate(S; method = :sis, proposal = :nope)))
+    @test occursin(":sis and :auto", msg(() -> permanent_estimate(S; method = :walk, proposal = :bp)))
+end
+
 @testset "sequential importance sampling (:sis)" begin
     MP = MatrixPermanents
     rng = Xoshiro(20261214)
@@ -2218,6 +2325,9 @@ end
     g = MP._sis_graph(rand(Xoshiro(1), 8, 8))
     @test_opt target_modules = (MatrixPermanents,) MP._sis_block(g, UInt64(1), 1, 10, zeros(length(g.w)))
     @test_opt target_modules = (MatrixPermanents,) MP._sis_estimate(g, 100, UInt64(1), false, true)
+    gb = MP._sis_graph([abs(i - j) <= 2 ? 1.0 + i / j : 0.0 for i in 1:20, j in 1:20]; bp = true)
+    @test_opt target_modules = (MatrixPermanents,) MP._sis_block(gb, UInt64(1), 1, 10, zeros(length(gb.w)))
+    @test_opt target_modules = (MatrixPermanents,) MP._sis_graph(rand(Xoshiro(1), 8, 8); bp = true)
 end
 
 @testset "Code quality (Aqua.jl)" begin

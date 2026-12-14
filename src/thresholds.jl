@@ -171,3 +171,18 @@ const SIS_DEFAULT_SAMPLES = 10_000
 # hafnian, loop_hafnian: subsets of the pairing per block (one task each; the blocks
 # are summed in order, so the result does not depend on the thread count).
 const HAFNIAN_BLOCK = 64
+
+# permanent_bounds: leakage thresholds λ tried for the Narang–Perkins 2 × 2 block
+# correction of the Bethe lower bound (every λ gives a valid bound; the best is kept).
+const NP_LEAKAGES = (0.05, 0.1, 0.25, 0.5, Inf)
+
+# permanent_estimate(method = :sis, proposal = :bp): Chen & Liu's defaults (arXiv:
+# 2612.17129, eq. (1), Algorithm 2 and Appendix B.1): defensive mixture weight, relative
+# message change that propagates a repair, message clipping, root tolerance.
+const SIS_BP_DEFENSIVE = 0.005
+const SIS_BP_TAU = 0.05
+const SIS_BP_CLIP_LO = exp(-35.0)
+const SIS_BP_CLIP_HI = exp(35.0)
+const SIS_BP_ROOT_TOL = 1e-5
+# Rows left when the trajectory finishes the residual exactly (2^K K work).
+const SIS_BP_TAIL = 12

@@ -61,6 +61,16 @@
   certified bracket), `method = :exact`, and **`method = :auto`**, which takes each fine
   Dulmage–Mendelsohn block exactly within `maxwork`, else by the walk (with the
   certified bracket for a non-negative block), else by Bethe, and combines the blocks.
+* **`permanent_estimate(A; method = :sis, proposal = :bp)`**: sequential importance
+  sampling with fractional belief-propagation proposals repaired along each trajectory,
+  a defensive mixture that keeps it unbiased, and an exact finish on the last 12 rows
+  (after Chen & Liu). It has a far larger effective sample size than the Sinkhorn
+  proposals on sparse and weighted matrices (2× to 70× per second on banded, cyclic,
+  3-regular and grid matrices), and `method = :auto` now uses it for sampled blocks.
+* **`permanent_bounds`**: the lower bound adds the 2 × 2 block corrections of Narang &
+  Perkins to the Bethe bound. These recover the factor up to 2 per nearly isolated
+  2 × 2 block that the Bethe bound loses; the bound is exact for disjoint 4-cycles. It
+  also tightens the brackets of `permanent_estimate`.
 * **`hafnian(A)`** and **`loop_hafnian(A)`** for symmetric matrices: perfect matchings
   of general graphs, with loops weighted by the diagonal for `loop_hafnian`. They use
   the power-trace formula of Björklund, Gupt and Quesada, with traces from matrix
