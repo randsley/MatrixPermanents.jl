@@ -162,6 +162,10 @@
   representable: `Diagonal([1f-30, 1f-30, 1f30, 1f30])` gave 0, and the reverse order
   `Inf32`. Blocks are now multiplied in `Float64` and the product is rounded once, on the
   CPU and on accelerators, and likewise in `permanent_minors`.
+* The same for `Float64` and `ComplexF64`, where there is no wider machine type:
+  `Diagonal([1e-200, 1e-200, 1e200, 1e200])` gave 0, and the reverse order `Inf`. Under
+  `:auto`, a product of blocks now overflows or underflows only if the permanent does (in
+  `permanent_minors`, the minor). Values computed without leaving the range are unchanged.
 
 ### Changed results
 

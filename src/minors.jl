@@ -232,6 +232,22 @@ end
 @inline _rsub(r::_ModRing, a::Int64, b::Int64) = (d = a - b; d < 0 ? d + r.p : d)
 @inline _rmul(r::_ModRing, a::Int64, b::Int64) = (a * b) % r.p
 
+# Plain arithmetic in machine floats that records whether a product overflowed or
+# underflowed (`_minors_float`).
+mutable struct _WatchedRing
+    lost::Bool
+end
+@inline _radd(::_WatchedRing, a, b) = a + b
+@inline _rsub(::_WatchedRing, a, b) = a - b
+@inline _rmul(r::_WatchedRing, a, b) = _watch(r, a * b, iszero(a) || iszero(b))
+
+# `x`, noting a lost value: out of range, unless it is a true zero.
+@inline _watch(::_PlainRing, x, ::Bool) = x
+@inline function _watch(r::_WatchedRing, x, truezero::Bool)
+    truezero || _in_range(x) || (r.lost = true)
+    return x
+end
+
 # ------------------------------------------------------------------ kernels
 
 # P[i] = Π_{k≠i} v[k], by prefix and suffix products.
@@ -393,8 +409,9 @@ end
 # Minors of a floating-point (or other exact-halving) block: Glynn's sum on the matrix
 # balanced by powers of two (`_balance!`), B = 2^-r_i A 2^-c_j, then
 # D_A[i, j] = 2^(Σr - r_i + Σc - c_j) · D_B[i, j], with Glynn's 2^-(n-1) folded into the
-# same exponent.
-function _glynn_minors(A::Matrix{T}, threads::Bool) where {T}
+# same exponent. The result has element type W, which may have a wider exponent range
+# than T; `ring` notes values lost in the final scaling.
+function _glynn_minors(A::Matrix{T}, threads::Bool, ring = _PlainRing(), ::Type{W} = T) where {T, W}
     n = size(A, 1)
     if _equilibrable(T) && all(isfinite, A)
         r = [_row_exponent(A, i, n) for i in 1:n]
@@ -403,10 +420,11 @@ function _glynn_minors(A::Matrix{T}, threads::Bool) where {T}
             if all(!=(typemin(Int)), c) && _balance!(r, c, A, n)
                 S = _minors_series(_scaled(A, r, c), _PlainRing(), true, threads)
                 e = sum(r) + sum(c) - (n - 1)
+                D = W === T ? S : convert(Matrix{W}, S)
                 @inbounds for j in 1:n, i in 1:n
-                    S[i, j] = _ldexp(S[i, j], e - r[i] - c[j])
+                    D[i, j] = _watch(ring, _ldexp(D[i, j], e - r[i] - c[j]), iszero(D[i, j]))
                 end
-                return S
+                return D
             end
         end
     end
@@ -415,7 +433,7 @@ function _glynn_minors(A::Matrix{T}, threads::Bool) where {T}
     @inbounds for k in eachindex(S)
         S[k] = S[k] / h
     end
-    return S
+    return W === T ? S : convert(Matrix{W}, S)
 end
 
 # ------------------------------------------------------------------ block assembly
@@ -506,9 +524,23 @@ end
 function _minors_typed(A::Matrix{T}, ::Type{R}, blocks, threads::Bool) where {T, R}
     C = _compute_type(T)
     C === T || return convert(Matrix{R}, _minors_typed(convert(Matrix{C}, A), C, blocks, threads))
+    T <: Union{Float64, ComplexF64} && return convert(Matrix{R}, _minors_float(A, blocks, threads))
     D = exact_halving(T) ? _assemble_minors(A, blocks, _PlainRing(), B -> _glynn_minors(B, threads)) :
                            _ring_minors(A, blocks, _PlainRing(), threads)
     return convert(Matrix{R}, D)
+end
+
+# Machine floats: assembled in T; if a product across blocks (or a block's minor) left the
+# range of T, assembled again in BigFloat, whose exponent range is practically unlimited,
+# from the same kernels in T, and rounded once.
+function _minors_float(A::Matrix{T}, blocks, threads::Bool) where {T}
+    ring = _WatchedRing(false)
+    D = _assemble_minors(A, blocks, ring, B -> _glynn_minors(B, threads, ring))
+    (ring.lost && all(isfinite, A)) || return D
+    W = _big_type(T)
+    Db = _assemble_minors(convert(Matrix{W}, A), blocks, _PlainRing(),
+                          B -> _glynn_minors(convert(Matrix{T}, B), threads, _PlainRing(), eltype(B)))
+    return convert(Matrix{T}, Db)
 end
 
 # Integers and Gaussian integers: wrapping words when the bound on every minor allows,

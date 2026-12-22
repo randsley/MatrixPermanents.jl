@@ -157,7 +157,8 @@ primes below ``2^{31}``).
   `Rational` of the input's integer type. An `OverflowError` is thrown if it does not fit.
 * **Floating point** (`Float16/32/64`, `BigFloat` and complex versions). The result type
   is the input type. `Float16`/`Float32` are accumulated in `Float64`,
-  including products of blocks, and rounded once at the end. Ryser and Glynn
+  including products of blocks, and rounded once at the end. Under `:auto`, a product of
+  blocks overflows or underflows only if the permanent itself does. Ryser and Glynn
   are alternating sums whose rounding error scales with the sum of the absolute values
   of their terms. This is small for random signed matrices without repeats, but it can
   exceed the permanent of a large matrix with repeated columns (`ones(n, n)`, real or
@@ -409,12 +410,9 @@ end
 function _backend_blocks(A::Matrix, comps, ::Type{R}, backend) where {R}
     any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
     W = _wide_result(R)
-    p = one(W)
-    for (r, c) in comps
-        sub = A[r, c]
-        p *= length(c) <= BACKEND_CPU_MAX_N ? _dispatch(sub, W, :auto, true) :
-                                              _backend_dispatch(sub, W, :auto, backend)
-        iszero(p) && return zero(R)
+    p = _block_product(A, comps, W, true) do B, V
+        size(B, 2) <= BACKEND_CPU_MAX_N ? _dispatch(B, V, :auto, true) :
+                                          _backend_dispatch(B, V, :auto, backend)
     end
     return W === R ? p : _checked_result(R, p)
 end
@@ -512,16 +510,86 @@ end
 # decomposition of a square matrix factorise per(A) in the same way. The factors are
 # computed in a wide type (BigInt for integers, Float64 for Float16/Float32), so a large
 # factor of a zero or small product cannot overflow; the product is range-checked, or
-# rounded, once.
+# rounded, once. Machine floats keep the exponent apart where needed (`_block_product`).
 function _permanent_blocks(A::Matrix, comps, ::Type{R}, threads::Bool) where {R}
     any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
     W = _wide_result(R)
+    p = _block_product((B, V) -> _dispatch(B, V, :auto, threads), A, comps, W, threads)
+    return W === R ? p : _checked_result(R, p)
+end
+
+# Product of the blocks' permanents `per(B, W)`, each computed in W. (W is an argument of
+# `per`, not captured: Julia 1.10 infers a captured type only as `DataType`.)
+function _block_product(per::F, A::Matrix, comps, ::Type{W}, threads::Bool) where {F, W}
     p = one(W)
     for (r, c) in comps
-        p *= _dispatch(A[r, c], W, :auto, threads)
-        iszero(p) && return zero(R)
+        p *= per(A[r, c], W)
+        iszero(p) && return zero(W)
     end
-    return W === R ? p : _checked_result(R, p)
+    return p
+end
+
+# Machine floats: a factor or a partial product may leave the range of W although the
+# product is representable. The plain product is returned when nothing did; otherwise
+# the factors are multiplied with their exponents kept apart, and scaled back once.
+function _block_product(per::F, A::Matrix, comps, ::Type{W},
+                        threads::Bool) where {F, W <: Union{Float64, ComplexF64}}
+    parts = Tuple{W, Int}[]                    # block permanents S·2^e
+    p = one(W)
+    plain = true
+    for (r, c) in comps
+        S, e = _block_parts(per, A[r, c], W, threads)
+        iszero(S) && all(x -> isfinite(x[1]), parts) && return zero(W)
+        push!(parts, (S, e))
+        p *= S
+        plain &= iszero(e) && _in_range(p)
+    end
+    plain && return p
+    p = one(W)
+    k = 0
+    for (S, e) in parts
+        S, a = _split_exponent(S)
+        p, b = _split_exponent(p * S)
+        k += e + a + b
+    end
+    return _ldexp(p, k)
+end
+
+# Finite, and neither zero nor subnormal (a complex number: in its larger component).
+_in_range(x) = isfinite(x) && _absmax(x) >= floatmin(Float64)
+
+# x = y·2^k with the larger component of y in [1, 2).
+function _split_exponent(x)
+    (iszero(x) || !isfinite(x)) && return x, 0
+    k = exponent(_absmax(x))
+    return _ldexp(x, -k), k
+end
+
+# The permanent of one block as S·2^e, S in W. Out of the range of W, it is computed
+# again from a matrix balanced and range-scaled by powers of two, and if that underflows
+# as well (entries spread over more than about 1670 bits), in BigFloat.
+function _block_parts(per::F, B::Matrix, ::Type{W}, threads::Bool) where {F, W}
+    S = per(B, W)
+    (_in_range(S) || !all(isfinite, B) || (iszero(S) && !_may_underflow(B))) && return S, 0
+    m, n = size(B)
+    Bw = convert(Matrix{W}, B)
+    Bs, e = m == n ? _equilibrate(Bw) : (Bw, 0)
+    Bs, k = _range_scale(Bs)
+    S = per(Bs, W)
+    (_in_range(S) || (iszero(S) && !_may_underflow(Bs))) && return S, e + k
+    V = _big_type(W)
+    Sb, b = _split_exponent(_dispatch(convert(Matrix{V}, Bw), V, :auto, threads))
+    return convert(W, Sb), b
+end
+
+# Whether some product of entries from different rows can fall below the normal range of
+# Float64. If not, a zero permanent is a true cancellation, not an underflow.
+function _may_underflow(B::Matrix)
+    k = 0
+    for i in axes(B, 1)
+        k += minimum(x -> iszero(x) ? 0 : min(0, exponent(_absmax(x))), view(B, i, :))
+    end
+    return k < -1000
 end
 
 _wide_result(::Type{<:Integer}) = BigInt
