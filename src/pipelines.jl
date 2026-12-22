@@ -210,6 +210,8 @@ function _checked_result(::Type{R}, P) where {R}
         "permanent(BigInt, A) or permanent(Int128, A)"))
     return convert(R, P)
 end
+# Floating point has no range error: out-of-range values round to ±Inf or 0.
+_checked_result(::Type{R}, P) where {R <: Union{AbstractFloat, Complex{<:AbstractFloat}}} = convert(R, P)
 
 function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool,
                           backend = nothing) where {T <: Union{Integer, Complex{<:Integer}}, R}

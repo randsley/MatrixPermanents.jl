@@ -1,7 +1,7 @@
 using MatrixPermanents
 using Test
 using Random
-using LinearAlgebra: I, transpose
+using LinearAlgebra: Diagonal, I, transpose
 using Aqua
 using JET
 
@@ -393,6 +393,24 @@ end
         # Rectangular: isolated columns are free.
         R = [1 1 0 0 0; 0 0 1 1 0]
         @test permanent(R) == 4
+        # Reduced-precision block products are accumulated in Float64 and rounded once:
+        # partial products outside the range of the input type do no harm, in any order.
+        for (T, d) in ((Float32, [1f-30, 1f-30, 1f30, 1f30]),
+                       (Float16, Float16[1e-4, 1e-4, 1e4, 1e4])), S in (T, Complex{T})
+            for e in (d, reverse(d))
+                A = Matrix{S}(Diagonal(e))
+                p = permanent(A)
+                @test p isa S
+                @test p == S(prod(Float64.(e)))
+                @test p ≈ 1 rtol = 8eps(T)     # four rounded entries
+            end
+        end
+        F = zeros(Float32, 12, 12)
+        for b in 1:3
+            F[4b-3:4b, 4b-3:4b] = randn(rng, Float32, 4, 4)
+        end
+        @test permanent(F) === Float32(permanent(Float64.(F)))
+        @test permanent(Matrix(Diagonal(fill(1f30, 4)))) === Inf32   # truly out of range
     end
     @testset "limits" begin
         @test_throws ArgumentError permanent(randn(70, 70); method = :frontier)
@@ -451,6 +469,12 @@ end
     Bf[1:18, 1:18] = randn(rng, 18, 18); Bf[19:22, 19:22] = randn(rng, 4, 4)
     Bf[23:40, 23:40] = randn(rng, 18, 18)
     @test isapprox(permanent(Bf; backend = be), permanent(Bf); rtol = 1e-10)
+    # Float32 block products are accumulated in Float64 here too.
+    for d in ([1f-30, 1f-30, 1f30, 1f30], [1f30, 1f30, 1f-30, 1f-30])
+        A = Matrix(Diagonal(d))
+        @test permanent(A; backend = be) === permanent(A)
+        @test permanent(complex(A); backend = be) === permanent(complex(A))
+    end
     @test_throws ArgumentError permanent(randn(4, 4); backend = be, method = :multiset)
     @test_throws ArgumentError permanent(big.(randn(4, 4)); backend = be)
     # A backend without Float64 (as Metal) refuses floats but still takes exact input.
