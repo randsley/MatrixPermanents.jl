@@ -1,8 +1,8 @@
 # Element-type pipelines. Each takes a dense m×n matrix with 1 ≤ m ≤ n, picks a method,
 # runs it in a suitable computation type and converts the result to the result type R.
 
-const METHODS = (:auto, :naive, :ryser, :glynn, :dft, :multiset, :multiset_dp, :frontier)
-const STRUCTURED = (:multiset, :multiset_dp, :frontier)
+const METHODS = (:auto, :naive, :ryser, :glynn, :dft, :multiset, :multiset_dp, :frontier, :treewidth)
+const STRUCTURED = (:multiset, :multiset_dp, :frontier, :treewidth)
 
 # ------------------------------------------------------------------ cost model
 
@@ -56,13 +56,29 @@ _feasible(alg::Symbol, m::Int, n::Int, halved::Bool) =
 # costs more than STRUCTURE_MIN_COST (so small matrices skip the O(mn) analysis).
 # `wcost(alg)` is the relative cost of the accumulator for that method, and `glynn`
 # whether the multiset series runs in its Glynn form (floating point). Returns the
-# cheaper of (best, cost) and the structured methods.
-function _consider_structured(A::Matrix, best::Symbol, cost::Float64, wcost, glynn::Bool)
+# cheaper of (best, cost) and the structured methods. When `:frontier` or `:treewidth`
+# wins, its plan is stored in `dec.plan`, so the run does not plan again; every cost
+# compared is recorded in `dec.costs`.
+function _consider_structured(A::Matrix, best::Symbol, cost::Float64, wcost, glynn::Bool,
+                              dec::_Decision = _Decision())
     cost <= STRUCTURE_MIN_COST && return best, cost
     c = _multiset_cost(A, glynn) * wcost(:multiset)
+    push!(dec.costs, :multiset => c)
     c < cost && ((best, cost) = (:multiset, c))
-    c = _frontier_cost(A) * wcost(:frontier)
-    c < cost && ((best, cost) = (:frontier, c))
+    c, fp = _frontier_cost(A)
+    c *= wcost(:frontier)
+    push!(dec.costs, :frontier => c)
+    if c < cost
+        best, cost = :frontier, c
+        dec.plan = fp
+    end
+    w = wcost(:treewidth)
+    c, td = _treewidth_cost(A, cost / w)    # Inf when not planned (cannot win)
+    push!(dec.costs, :treewidth => c * w)
+    if c * w < cost
+        best, cost = :treewidth, c * w
+        dec.plan = td
+    end
     return best, cost
 end
 
@@ -98,7 +114,8 @@ _exact_shift(alg::Symbol, m::Int, n::Int) = alg === :glynn ? _glynn_shift(m, n) 
 # Choose method and accumulator width. `split` is whether the split-word Int128 kernel
 # applies. It is evaluated lazily, only when some candidate needs 128 bits. `K` is the
 # number of primes for the wide tier (`nothing`: beyond the prime table, use GMP).
-function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, Int})
+function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, Int},
+                       dec::_Decision = _Decision())
     m, n = size(A)
     if method !== :auto
         method in STRUCTURED && return method, 0, _required_width(B, 0)
@@ -111,6 +128,7 @@ function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, 
     k = 0
     bits = _required_width(B, 0)
     cost = _base_cost(:naive, m, n, false) * _width_cost(bits, false, nothing)
+    push!(dec.costs, :naive => cost)
     for alg in (:glynn, :ryser)
         _feasible(alg, m, n, false) || continue
         ka = _exact_shift(alg, m, n)
@@ -119,23 +137,24 @@ function _select_exact(method::Symbol, A::Matrix, B::Float64, K::Union{Nothing, 
             split = _lane_layout(A) === nothing ? 1 : 2
         end
         ca = _base_cost(alg, m, n, false) * _width_cost(ba, split == 2, K)
+        push!(dec.costs, alg => ca)
         if ca < cost
             best, k, bits, cost = alg, ka, ba, ca
         end
     end
     b0 = _required_width(B, 0)
-    s, _ = _consider_structured(A, best, cost, alg -> _structured_width_cost(alg, b0, K), false)
+    s, _ = _consider_structured(A, best, cost, alg -> _structured_width_cost(alg, b0, K), false, dec)
     s === best || return s, 0, b0
     return best, k, bits
 end
 
 # The structured kernels run in plain wrapping Int64/Int128 (no split-word variant).
 # Beyond 128 bits the multiset series runs in the multi-modular lanes (K primes; GMP
-# only beyond the prime table) and the frontier DP in BigInt. The frontier DP is
-# dominated by hashing, so a wider word costs it relatively little.
+# only beyond the prime table) and the frontier and tree DPs in BigInt. Both DPs are
+# dominated by hashing, so a wider word costs them relatively little.
 function _structured_width_cost(alg::Symbol, bits::Int, K::Union{Nothing, Int})
     bits == 64 && return 1.0
-    if alg === :frontier
+    if alg === :frontier || alg === :treewidth
         return bits == 128 ? FRONTIER_INT128_COST : FRONTIER_BIGINT_COST
     end
     return bits == 128 ? INT128_COST : _width_cost(0, false, K)
@@ -170,7 +189,8 @@ _exact_quotient(S::BigInt, k::Int, o::Union{Nothing, BigInt}) = o === nothing ? 
 _exact_quotient(S::Complex, k::Int, o::Union{Nothing, BigInt}) =
     complex(_exact_quotient(real(S), k, o), _exact_quotient(imag(S), k, o))
 
-function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool) where {W}
+function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool,
+                    plan::StructuredPlan = nothing) where {W}
     Aw = Matrix{W}(undef, size(A))
     @inbounds for idx in eachindex(A, Aw)
         Aw[idx] = _wrap(W, A[idx])
@@ -179,7 +199,8 @@ function _run_exact(::Type{W}, A::Matrix, alg::Symbol, k::Int, threads::Bool) wh
     alg === :naive && return _naive(Aw)
     alg === :multiset && return _run_multiset(Aw, threads)
     alg === :multiset_dp && return _run_multiset_dp(Aw)
-    alg === :frontier && return _run_frontier(Aw, threads)
+    alg === :frontier && return _run_frontier(Aw, threads, plan isa FrontierPlan ? plan : nothing)
+    alg === :treewidth && return _run_treewidth(Aw, threads, plan isa TreeDecomposition ? plan : nothing)
     if alg === :glynn
         D, v0, w, nbits = _glynn_parts(Aw)
         o = m == n ? nothing : _glynn_odd_factor(m, n)
@@ -203,6 +224,8 @@ end
 _fits(::Type{R}, x::Integer) where {R <: Integer} = R === BigInt || typemin(R) <= x <= typemax(R)
 _fits(::Type{Complex{R}}, z::Complex) where {R <: Integer} = _fits(R, real(z)) && _fits(R, imag(z))
 _fits(::Type{Rational{R}}, q::Rational) where {R <: Integer} = _fits(R, numerator(q)) && _fits(R, denominator(q))
+# Floating point has no range error: out-of-range values round to ±Inf or 0.
+_fits(::Type{<:Union{AbstractFloat, Complex{<:AbstractFloat}}}, x) = true
 
 function _checked_result(::Type{R}, P) where {R}
     _fits(R, P) || throw(OverflowError(
@@ -210,8 +233,6 @@ function _checked_result(::Type{R}, P) where {R}
         "permanent(BigInt, A) or permanent(Int128, A)"))
     return convert(R, P)
 end
-# Floating point has no range error: out-of-range values round to ±Inf or 0.
-_checked_result(::Type{R}, P) where {R <: Union{AbstractFloat, Complex{<:AbstractFloat}}} = convert(R, P)
 
 function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool,
                           backend = nothing) where {T <: Union{Integer, Complex{<:Integer}}, R}
@@ -226,18 +247,30 @@ function _permanent_exact(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool
     method === :dft && return _checked_result(R, _run_dft(A, lB, threads))
     B = exp2(lB)
     K = _mod_prime_count(lB)
-    alg, k, bits = _select_exact(method, A, B, K)
-    if bits == 64
-        return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads))
-    elseif bits == 128
-        return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads))
-    elseif (alg === :ryser || alg === :glynn) && K !== nothing
+    dec = _Decision()
+    alg, k, bits = _select_exact(method, A, B, K, dec)
+    arith = _exact_arithmetic(alg, bits, K)
+    if arith === :int64
+        return _checked_result(R, _run_exact(_with_word(T, Int64), A, alg, k, threads, dec.plan))
+    elseif arith === :int128
+        return _checked_result(R, _run_exact(_with_word(T, Int128), A, alg, k, threads, dec.plan))
+    elseif arith === :modular && K !== nothing     # (always true here; narrows K for the compiler)
+        alg === :multiset && return _checked_result(R, _run_modular_multiset(A, K, threads))
         return _checked_result(R, _run_modular(A, alg, K, threads))
-    elseif alg === :multiset && K !== nothing
-        return _checked_result(R, _run_modular_multiset(A, K, threads))
     else
-        return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads))
+        return _checked_result(R, _run_exact(_with_word(T, BigInt), A, alg, k, threads, dec.plan))
     end
+end
+
+# Arithmetic of the exact CPU pipeline for method `alg` with accumulator width `bits`
+# (64, 128, or 0: wide) and `K` primes for the wide tier (`nothing`: beyond the prime
+# table): wrapping `:int64` or `:int128`, `:modular` (the dense series and `:multiset`
+# in residue lanes), or `:bigint` (the other methods, and everything beyond the table).
+function _exact_arithmetic(alg::Symbol, bits::Int, K::Union{Nothing, Int})
+    bits == 64 && return :int64
+    bits == 128 && return :int128
+    K !== nothing && alg in (:ryser, :glynn, :multiset) && return :modular
+    return :bigint
 end
 
 # --------------------------------------------------------------- rationals
@@ -246,8 +279,8 @@ end
 # d_i of its denominators gives an integer matrix, whose permanent is computed exactly by
 # the integer pipeline (machine words when the bound allows) and then divided by Π d_i.
 
-function _permanent_rational(A::Matrix{Rational{T}}, ::Type{Rational{U}}, method::Symbol,
-                             threads::Bool, backend = nothing) where {T, U}
+# Row i scaled by the lcm d_i of its denominators: the integer matrix Z and Π d_i.
+function _rational_to_integer(A::Matrix{<:Rational})
     m, n = size(A)
     Z = Matrix{BigInt}(undef, m, n)
     dprod = big(1)
@@ -262,6 +295,12 @@ function _permanent_rational(A::Matrix{Rational{T}}, ::Type{Rational{U}}, method
         end
         dprod *= d
     end
+    return Z, dprod
+end
+
+function _permanent_rational(A::Matrix{Rational{T}}, ::Type{Rational{U}}, method::Symbol,
+                             threads::Bool, backend = nothing) where {T, U}
+    Z, dprod = _rational_to_integer(A)
     q = _permanent_exact(Z, BigInt, method, threads, backend) // dprod
     if !(_fits(U, numerator(q)) && _fits(U, denominator(q)))
         throw(OverflowError("the permanent $q does not fit in Rational{$U}; compute it " *
@@ -277,12 +316,186 @@ end
 
 Whether `x / 2` is exact in `T` (up to underflow). This enables the Nijenhuis–Wilf form
 of Ryser and Glynn's formula, which both divide by powers of two. It is true for binary
-floating point, rationals and their complex versions. Other number types may opt in by
-adding a method.
+floating point, rationals and their complex versions.
+
+Other number types may opt in by adding a method, for example
+`MatrixPermanents.exact_halving(::Type{MyType}) = true`. Such a type must also define
+`x / d` for an integer `d` (2, or a power of two as a `BigInt`), returning the exact
+quotient in `MyType`; a prime field of odd characteristic, for instance, multiplies by
+the inverse of `d`. For a rectangular matrix, Glynn's formula also divides by
+``(n-m)!``, which can be zero in such a type, so opted-in types use these formulas for
+square matrices only, and Ryser's division-free formula for rectangular ones.
 """
 exact_halving(::Type) = false
 exact_halving(::Type{<:Union{Base.IEEEFloat, BigFloat, Rational}}) = true
 exact_halving(::Type{Complex{T}}) where {T <: Real} = exact_halving(T)
+
+# Rectangular Glynn (dense and multiset) divides by (n-m)!, exact only in characteristic
+# zero: floating point, rationals and their complex versions.
+_exact_factorial_division(::Type) = false
+_exact_factorial_division(::Type{<:Union{AbstractFloat, Rational}}) = true
+_exact_factorial_division(::Type{Complex{T}}) where {T <: Real} = _exact_factorial_division(T)
+
+# ------------------------------------------------ power-of-two equilibration
+#
+# Ryser's and Glynn's formulas (and the multiset series) sum over subsets of columns.
+# Their rounding error is relative to the largest terms, which are dominated by the
+# largest columns, so a matrix whose columns differ in scale loses digits to
+# cancellation: with column scales spread over 8 bits, a random 18×18 Float64 permanent
+# kept about 5 correct digits; over 30 bits, none. For square A,
+# per(D₁·A·D₂) = per(A)·Π D₁·Π D₂, and scaling by powers of two is exact in binary
+# floating point (barring underflow of entries far below their row's largest). Row
+# scaling alone changes no rounding, so the matrix is left as it is when, after its rows
+# are scaled to put their largest |entry| in [1, 2), the largest entries of its columns
+# span at most EQUILIBRATE_MIN_SPREAD bits. Otherwise it is balanced (`_balance!`):
+# Sinkhorn's iteration in powers of two, which scales the rows and then the columns so
+# that each sum of |entries| lies in [1, 2), and repeats until nothing moves. A single
+# sweep putting the largest entries in [1, 2) is not enough: when one column is much
+# larger than the rest it holds every row's largest entry, the row factors then follow
+# that column's entries, and the other columns are left with one or two rows far above
+# the others (Glynn's sum of a random 8×8 matrix with columns 2^±40 apart lost up to 6
+# digits, permanent_minors up to 13). Balancing removes any diagonal scaling, since
+# D₁·A·D₂ and A balance to the same matrix up to the rounding to powers of two. The
+# other methods add products that use every column exactly once, so column scales cannot
+# cause cancellation there.
+
+_equilibrable(::Type) = false
+_equilibrable(::Type{<:AbstractFloat}) = true
+_equilibrable(::Type{Complex{T}}) where {T <: AbstractFloat} = true
+
+_absmax(x::Real) = abs(x)
+_absmax(z::Complex) = max(abs(real(z)), abs(imag(z)))
+_ldexp(x::Real, k::Int) = ldexp(x, k)
+_ldexp(z::Complex, k::Int) = complex(ldexp(real(z), k), ldexp(imag(z), k))
+
+# Exponent of |x| (of the larger part for complex x), for nonzero finite x. For Float64
+# it is read from the bits: the biased exponent field minus 1023, which is exact for
+# normal numbers, -1023 for subnormals (still a valid power of two to scale by), and
+# 1024 for Inf and NaN, which `_glynn_small_equilibrated` checks for instead of a
+# separate isfinite pass.
+_absexp(x) = exponent(_absmax(x))
+_absexp(x::Float64) = Int((reinterpret(UInt64, x) >> 52) & 0x7ff) - 1023
+_absexp(z::ComplexF64) = max(_absexp(real(z)), _absexp(imag(z)))
+
+"""
+    _equilibrate(A) -> (B, e)
+
+For a square floating-point `A`: `B = D₁·A·D₂` with power-of-two diagonal scalings that
+balance `A` (`_balance!`: every column's sum of |entries| in [1, 2), the rows' close to
+it), and `e` with per(A) = 2^e · per(B). Returns `(A, 0)` unchanged when the column
+exponents, after scaling each row's largest |entry| into [1, 2), span at most
+EQUILIBRATE_MIN_SPREAD bits, where scaling gains nothing, and when an entry is not
+finite or a row or column is zero (the methods handle those). Exponents are compared as
+integers: exponent(x·2^k) = exponent(x) + k.
+"""
+function _equilibrate(A::Matrix{T}) where {T}
+    n = size(A, 1)
+    all(isfinite, A) || return A, 0
+    r = Vector{Int}(undef, n)
+    @inbounds for i in 1:n
+        r[i] = _row_exponent(A, i, n)
+        r[i] == typemin(Int) && return A, 0
+    end
+    c = Vector{Int}(undef, n)
+    @inbounds for j in 1:n
+        c[j] = _column_exponent(A, j, n, i -> r[i])
+        c[j] == typemin(Int) && return A, 0
+    end
+    maximum(c) - minimum(c) <= EQUILIBRATE_MIN_SPREAD && return A, 0
+    _balance!(r, c, A, n) || return A, 0
+    return _scaled(A, r, c), sum(r) + sum(c)
+end
+
+"""
+    _balance!(r, c, A, n) -> Bool
+
+Sinkhorn's iteration in powers of two. On entry, `r` and `c` hold exponents that put the
+largest |entry| of each row, then of each column, of 2^-r_i·A·2^-c_j in [1, 2) (so no
+entry exceeds 2 and no sum can overflow). Each sweep adds to r_i the exponent of row
+i's sum of |entries| (of the larger part, for complex entries), then does the same for
+the columns, so that each sum lies in [1, 2); sweeps stop when none moves, or after
+EQUILIBRATE_SWEEPS. The columns go last, so every column sum ends in [1, 2). Returns
+`false`, leaving `A` to be used as it is, if a sum underflows to zero.
+"""
+function _balance!(r::AbstractVector{Int}, c::AbstractVector{Int}, A::Matrix, n::Int)
+    z = zero(_absmax(A[1, 1]))
+    for _ in 1:EQUILIBRATE_SWEEPS
+        moved = false
+        @inbounds for i in 1:n
+            s = z
+            for j in 1:n
+                s += ldexp(_absmax(A[i, j]), -(r[i] + c[j]))
+            end
+            iszero(s) && return false
+            k = exponent(s)
+            k == 0 || (r[i] += k; moved = true)
+        end
+        @inbounds for j in 1:n
+            s = z
+            for i in 1:n
+                s += ldexp(_absmax(A[i, j]), -(r[i] + c[j]))
+            end
+            iszero(s) && return false
+            k = exponent(s)
+            k == 0 || (c[j] += k; moved = true)
+        end
+        moved || break
+    end
+    return true
+end
+
+# Largest exponent in row i (typemin(Int) for a zero row).
+@inline function _row_exponent(A::Matrix, i::Int, n::Int)
+    e = typemin(Int)
+    @inbounds for j in 1:n
+        x = A[i, j]
+        iszero(x) || (e = max(e, _absexp(x)))
+    end
+    return e
+end
+
+# Largest exponent in column j after scaling row i by 2^-rexp(i).
+@inline function _column_exponent(A::Matrix, j::Int, n::Int, rexp::F) where {F}
+    e = typemin(Int)
+    @inbounds for i in 1:n
+        x = A[i, j]
+        iszero(x) || (e = max(e, _absexp(x) - rexp(i)))
+    end
+    return e
+end
+
+function _scaled(A::Matrix, r, c)
+    n = size(A, 1)
+    B = similar(A)
+    @inbounds for j in 1:n, i in 1:n
+        B[i, j] = _ldexp(A[i, j], -(r[i] + c[j]))
+    end
+    return B
+end
+
+# The small-matrix Glynn kernel (n ≤ SMALL_GLYNN_MAX_N ≤ 8) on the equilibrated matrix,
+# with the same rule as `_equilibrate` but without allocating when nothing is scaled.
+function _glynn_small_equilibrated(A::Matrix{<:Union{Float64, ComplexF64}})
+    n = size(A, 1)
+    r = ntuple(i -> i <= n ? _row_exponent(A, i, n) : 0, Val(8))
+    any(e -> e == typemin(Int) || e >= 1024, r) && return _glynn_small(A)   # zero row, Inf/NaN
+    lo, hi = typemax(Int), typemin(Int)
+    for j in 1:n
+        cj = _column_exponent(A, j, n, i -> r[i])
+        cj == typemin(Int) && return _glynn_small(A)
+        lo, hi = min(lo, cj), max(hi, cj)
+    end
+    hi - lo <= EQUILIBRATE_MIN_SPREAD && return _glynn_small(A)
+    rv = [r[i] for i in 1:n]
+    c = [_column_exponent(A, j, n, i -> r[i]) for j in 1:n]
+    _balance!(rv, c, A, n) || return _glynn_small(A)
+    return _ldexp(_glynn_small(_scaled(A, rv, c)), sum(rv) + sum(c))
+end
+
+# Whether the halving formulas (Glynn, Nijenhuis–Wilf, multiset Glynn) may run on an m×n
+# matrix of compute type C.
+_halving_usable(::Type{C}, m::Int, n::Int) where {C} =
+    exact_halving(C) && (m == n || _exact_factorial_division(C))
 
 # Reduced-precision floats are accumulated in Float64 and rounded once at the end.
 _compute_type(::Type{T}) where {T} = T
@@ -298,13 +511,49 @@ _pow2_scale(x::AbstractFloat, k::Int) = ldexp(x, -k)
 _pow2_scale(z::Complex{<:AbstractFloat}, k::Int) = complex(ldexp(real(z), -k), ldexp(imag(z), -k))
 _pow2_scale(x, k::Int) = x / big(2)^k
 
-function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T}) where {T}
+"""
+    _subtractive(T) -> Bool
+
+Whether `T` defines its own `-`. A type that only reaches Julia's generic fallbacks for
+`Number` (which throw "not defined"), such as a max-plus semiring, does not; for it `:auto` chooses among the methods that only add products
+(`:naive`, `:frontier`, `:treewidth`, `:multiset_dp`), and the methods that subtract
+refuse it by name.
+"""
+_subtractive(::Type{<:Union{Real, Complex}}) = true
+function _subtractive(::Type{T}) where {T}
+    M = try
+        which(-, Tuple{T, T})
+    catch
+        return false
+    end
+    # A Number subtype with no `-` of its own reaches the same fallback as this one.
+    return M !== which(-, Tuple{_NoSubtraction, _NoSubtraction}) &&
+           M !== which(-, Tuple{Number, Number})
+end
+struct _NoSubtraction <: Number end
+
+# The methods whose formulas subtract (signed sums over subsets or Fourier terms).
+const SUBTRACTING = (:ryser, :glynn, :multiset, :dft)
+
+function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T},
+                       dec::_Decision = _Decision()) where {T}
     m, n = size(A)
+    subtractive = _subtractive(eltype(A))
     if method !== :auto
+        if !subtractive && method in SUBTRACTING
+            throw(ArgumentError("method = :$method subtracts, and element type $T defines " *
+                                "no `-`; use :naive, :frontier, :treewidth or :multiset_dp, " *
+                                "or method = :auto"))
+        end
         if method === :dft
             throw(ArgumentError("method = :dft is implemented in modular arithmetic, for " *
                                 "integer, Gaussian-integer and rational matrices only; " *
                                 "element type $T is not supported"))
+        end
+        if method === :glynn && !halving && exact_halving(_compute_type(T))
+            throw(ArgumentError("method = :glynn on a rectangular matrix divides by " *
+                                "(n-m)!, which is exact only for floating-point and " *
+                                "rational types; element type $T uses method = :ryser"))
         end
         if method === :glynn && !halving
             throw(ArgumentError("method = :glynn divides by 2^(n-1), which is not exact " *
@@ -316,36 +565,53 @@ function _select_field(method::Symbol, A::Matrix, halving::Bool, ::Type{T}) wher
     end
     best = :naive
     cost = _base_cost(:naive, m, n, halving)
-    candidates = halving ? (:glynn, :ryser) : (:ryser,)
+    push!(dec.costs, :naive => cost)
+    candidates = !subtractive ? () : halving ? (:glynn, :ryser) : (:ryser,)
     for alg in candidates
         _feasible(alg, m, n, halving) || continue
         c = _base_cost(alg, m, n, halving)
+        push!(dec.costs, alg => c)
         if c < cost
             best, cost = alg, c
         end
     end
     dense = cost
-    best, cost = _consider_structured(A, best, cost, _ -> 1.0, halving)
-    # Nonnegative real floating point with repeated columns or rows: the alternating
-    # series (dense or multiset) can cancel catastrophically, so the cancellation-free
-    # `:multiset_dp` is used whenever its states fit, even where the multiset series
-    # would be cheaper (it runs on all threads, the DP on one).
-    if dense > STRUCTURE_MIN_COST && eltype(A) <: AbstractFloat && _nonnegative(A)
+    best, cost = _consider_structured(A, best, cost,
+                                      alg -> !subtractive && alg === :multiset ? Inf : 1.0,
+                                      halving, dec)
+    # Floating point (real or complex) with repeated columns or rows: the alternating
+    # series (dense or multiset) has a rounding error relative to the sum of its absolute
+    # terms, which can exceed the permanent by any factor (per(J_n) in ComplexF64 was
+    # 220 % off at n = 100 and NaN at n = 160). The DP adds products of entries, so its
+    # error is relative to per(|A|): no larger than the series' in any measured case
+    # (signed and complex too), and exact up to rounding for nonnegative A. So the
+    # cancellation-free `:multiset_dp` is used whenever its states fit, even where the
+    # multiset series would be cheaper (it runs on all threads, the DP on one).
+    if dense > STRUCTURE_MIN_COST && _float_entries(A)
         c = _multiset_dp_cost(A)
+        push!(dec.costs, :multiset_dp => c)
         c < Inf && (best === :multiset || c < cost) && (best = :multiset_dp)
+    elseif dense > STRUCTURE_MIN_COST && !subtractive
+        # Without subtraction the multiset series is out, but its cancellation-free DP
+        # serves repeated columns.
+        c = _multiset_dp_cost(A)
+        push!(dec.costs, :multiset_dp => c)
+        c < cost && (best = :multiset_dp)
     end
     return best
 end
 
-# All entries ≥ 0 (false for NaN).
-_nonnegative(A::Matrix{<:Real}) = all(x -> x >= 0, A)
+_float_entries(::Matrix{<:Union{AbstractFloat, Complex{<:AbstractFloat}}}) = true
+_float_entries(::Matrix) = false
 
-function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool) where {T}
+function _run_field(A::Matrix{T}, alg::Symbol, halving::Bool, threads::Bool,
+                    plan::StructuredPlan = nothing) where {T}
     m, n = size(A)
     alg === :naive && return _naive(A)
     alg === :multiset && return halving ? _run_multiset_glynn(A, threads) : _run_multiset(A, threads)
     alg === :multiset_dp && return _run_multiset_dp(A)
-    alg === :frontier && return _run_frontier(A, threads)
+    alg === :frontier && return _run_frontier(A, threads, plan isa FrontierPlan ? plan : nothing)
+    alg === :treewidth && return _run_treewidth(A, threads, plan isa TreeDecomposition ? plan : nothing)
     return _dense_field(A, alg, halving) do D, v0, w, nbits
         _gray_sum(D, v0, w, nbits, threads)
     end
@@ -380,10 +646,11 @@ function _permanent_backend_float(A::Matrix{T}, ::Type{R}, method::Symbol, backe
     Ac = C === T ? A : convert(Matrix{C}, A)
     alg = method === :auto ? :glynn : method
     _check_gray_size(alg, m, n, true)
-    S = _dense_field(Ac, alg, true) do D, v0, w, nbits
+    B, e = m == n ? _equilibrate(Ac) : (Ac, 0)
+    S = _dense_field(B, alg, true) do D, v0, w, nbits
         _float_sum_backend(backend, D, v0, w, nbits)
     end
-    return convert(R, S)
+    return convert(R, _ldexp(S, e))
 end
 
 """
@@ -405,14 +672,66 @@ _backend_float64(backend) = true
 function _permanent_field(A::Matrix{T}, ::Type{R}, method::Symbol, threads::Bool) where {T, R}
     m, n = size(A)
     C = _compute_type(T)
-    halving = exact_halving(C)
-    Ac = C === T ? A : convert(Matrix{C}, A)
     if (method === :auto || method === :glynn) && m == n &&
        SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && C <: Union{Float64, ComplexF64}
-        return convert(R, _glynn_small(Ac))
+        return convert(R, _glynn_small_equilibrated(C === T ? A : convert(Matrix{C}, A)))
     end
-    alg = _select_field(method, Ac, halving, T)
-    return convert(R, _run_field(Ac, alg, halving, threads))
+    S, e = _field_parts(A, method, threads, false)
+    return convert(R, iszero(e) ? S : _ldexp(S, e))
+end
+
+# The permanent of a field matrix as `(S, e)` with per(A) = S·2^e, S in the compute
+# type. With `ranged`, the rows are also scaled by powers of two (`_range_scale`) so
+# that no partial sum can overflow, whatever per(A) is; `logpermanent` uses this.
+function _field_parts(A::Matrix{T}, method::Symbol, threads::Bool, ranged::Bool) where {T}
+    m, n = size(A)
+    C = _compute_type(T)
+    halving = _halving_usable(C, m, n)
+    Ac = C === T ? A : convert(Matrix{C}, A)
+    dec = _Decision()
+    alg = _select_field(method, Ac, halving, T, dec)
+    B, e = m == n && _equilibrable(C) && alg in (:glynn, :ryser, :multiset) ? _equilibrate(Ac) : (Ac, 0)
+    if ranged && _equilibrable(C)
+        B, k = _range_scale(B)
+        e += k
+    end
+    return _run_field(B, alg, halving, threads, dec.plan), e
+end
+
+# Rows scaled by powers of two, `(B, k)` with per(A) = 2^k·per(B), so that each row's
+# sum of absolute values lies in [2^(h-1), 2^h) with h ≈ RANGE_HEADROOM_BITS / m. Every
+# Gray-code term, and every partial sum of the methods that add products (a sum over
+# some rows of products of entries), is then at most 2^(h·m) ≤ 2^RANGE_HEADROOM_BITS
+# times the number of terms, far from overflow. Scaling a row by a power of two scales
+# every term of every method exactly, so the digits of the result do not change. A
+# zero row, or one with an entry that is not finite, is left as it is.
+function _range_scale(A::Matrix{T}) where {T}
+    m, n = size(A)
+    # Rectangular Glynn weights its terms by (n - 2c)^(n-m) ≤ n^(n-m) before dividing
+    # by (n-m)!: keep that much more room (the Gray methods have n ≤ 64).
+    h = fld(RANGE_HEADROOM_BITS - (n <= 64 ? ceil(Int, (n - m) * log2(n)) : 0), m)
+    t = zeros(Int, m)
+    @inbounds for i in 1:m
+        emax = typemin(Int)
+        finite = true
+        for j in 1:n
+            x = A[i, j]
+            isfinite(x) || (finite = false)
+            iszero(x) || (emax = max(emax, exponent(_absmax(x))))
+        end
+        (finite && emax != typemin(Int)) || continue
+        s = zero(real(T))
+        for j in 1:n
+            s += abs(_ldexp(A[i, j], -emax))         # ≤ √2·2 per entry: no overflow
+        end
+        t[i] = emax + exponent(s) + 1 - h            # row sum · 2^-t[i] ∈ [2^(h-1), 2^h)
+    end
+    all(iszero, t) && return A, 0
+    B = similar(A)
+    @inbounds for j in 1:n, i in 1:m
+        B[i, j] = _ldexp(A[i, j], -t[i])
+    end
+    return B, sum(t)
 end
 
 """

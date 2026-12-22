@@ -109,7 +109,7 @@ permanents in Julia}
 \author{Nigel Randsley\\[2pt]
 \small Independent Researcher\\
 \small ORCID: \href{https://orcid.org/0000-0001-5291-8938}{0000-0001-5291-8938}}
-\date{8 December 2026}
+\date{11 December 2026}
 
 \begin{document}
 \maketitle
@@ -124,18 +124,23 @@ using wrapping 64/128-bit or multi-modular arithmetic. A wrong value is
 never returned silently. The package is competitive with the fastest
 dense codes for floating-point inputs. A calibrated cost model chooses
 among Ryser, Nijenhuis--Wilf and Glynn series, block decomposition, a
-multiset series for repeated rows or columns, and a frontier dynamic
-programme for sparse and banded matrices. For nonnegative floating-point
-matrices with repeated columns, where the alternating Ryser and Glynn
-sums can lose every digit, it uses a cancellation-free dynamic programme
-over class counts that keeps relative errors near 1e-13 up to n = 400.
-Results are bitwise reproducible across thread counts, and an optional
-KernelAbstractions extension runs the exact kernels on GPUs. On an Apple
-M1, a 28 × 28 Float64 permanent takes 0.18 s on 8 threads, 1.7× faster
-than the fastest other package measured, and exact 0/1 permanents are
-computed where all compared floating-point and fixed-width codes fail.
-Worked examples from boson sampling, chemistry, statistical physics and
-statistics are checked against published and closed-form results.
+multiset series for repeated rows or columns, a frontier dynamic
+programme for sparse and banded matrices, and a matching dynamic
+programme on tree decompositions for tree-like sparse matrices. For
+nonnegative floating-point matrices with repeated columns, where the
+alternating Ryser and Glynn sums can lose every digit, it uses a
+cancellation-free dynamic programme over class counts that keeps
+relative errors near 1e-13 up to n = 400, and square floating-point
+matrices are scaled exactly by powers of two so that columns of very
+different scales do not cancel. Results are bitwise reproducible across
+thread counts, and an optional KernelAbstractions extension runs the
+exact kernels on GPUs. On an Apple M1, a 28 × 28 Float64 permanent takes
+0.18 s on 8 threads, 1.7× faster than the fastest other package
+measured, and exact 0/1 permanents are computed where all compared
+floating-point and fixed-width codes fail. Worked examples from boson
+sampling, chemistry, statistical physics, statistics and forensic
+genetics are checked against published, closed-form and brute-force
+results.
 \end{abstract}
 
 \section{Summary}\label{summary}
@@ -157,9 +162,9 @@ exact result in the input's type or raise an \texttt{OverflowError},
 never a silently wrong value. The default method, \texttt{:auto},
 selects an algorithm with a calibrated cost model. That model also
 considers methods that exploit block structure, repeated rows or
-columns, and sparsity or bandedness, and it avoids cancellation-prone
-formulas where they would lose accuracy. An optional KernelAbstractions
-extension runs the exact kernel on GPUs.
+columns, and banded or tree-like sparsity, and it avoids
+cancellation-prone formulas where they would lose accuracy. An optional
+KernelAbstractions extension runs the exact kernel on GPUs.
 
 \section{Statement of need}\label{statement-of-need}
 
@@ -179,11 +184,12 @@ which far cheaper algorithms exist, but few packages offer them without
 manual preparation. A third gap is floating-point accuracy. Ryser's and
 Glynn's formulas are alternating sums, and for large nonnegative
 matrices with repeated columns, such as those of the Bapat--Beg formula
-for order statistics (Bapat and Beg 1989), they can lose every
-significant digit without any warning. \texttt{MatrixPermanents.jl} aims
-to be a default choice: it is exact when the input is exact, competitive
-with the fastest dense codes, aware of structure without user effort,
-and reproducible across thread counts.
+for order statistics (Bapat and Beg 1989), or with columns of very
+different scales, they can lose every significant digit without any
+warning. \texttt{MatrixPermanents.jl} aims to be a default choice: it is
+exact when the input is exact, competitive with the fastest dense codes,
+aware of structure without user effort, and reproducible across thread
+counts.
 
 \section{State of the field}\label{state-of-the-field}
 
@@ -223,7 +229,7 @@ remainder theorem (Garner 1959). The discrete-Fourier formula of
 Fonollosa (2026) is available as \texttt{method\ =\ :dft}, an exact
 cross-check that shares no algebra with Ryser or Glynn.
 
-Structured inputs are handled by four methods that \texttt{:auto} costs
+Structured inputs are handled by five methods that \texttt{:auto} costs
 alongside the dense ones:
 
 \begin{itemize}
@@ -241,8 +247,21 @@ alongside the dense ones:
   nonnegative floating-point inputs with repeated columns;
 \item
   \texttt{:frontier}, a dynamic programme over the open columns of
-  sparse and banded matrices, linear in \(n\) for fixed bandwidth.
+  sparse and banded matrices, linear in \(n\) for fixed bandwidth;
+\item
+  \texttt{:treewidth}, a matching dynamic programme on a tree
+  decomposition of the bipartite graph of nonzeros (Cifuentes and
+  Parrilo 2016), for sparse matrices that are tree-like but not banded.
 \end{itemize}
+
+Square floating-point matrices are scaled by powers of two, which is
+exact, so that their rows and columns have comparable magnitudes before
+an alternating series is summed. The methods that never subtract also
+work over semirings such as max-plus, and \texttt{:auto} restricts
+itself to them for types without subtraction.
+\texttt{MatrixPermanents.plan(A)} reports the method, arithmetic and
+estimated cost that \texttt{permanent(A)} would use, without computing
+it.
 
 Work is split into blocks whose number depends only on the problem size,
 and partial sums are reduced in a fixed order. Floating-point results
@@ -253,7 +272,7 @@ been tested on Apple (Metal) and NVIDIA (CUDA) GPUs.
 
 The cost-model constants were fitted on the development machine with a
 calibration script that ships with the package. The test suite has over
-24,000 tests run on Julia 1.10 and 1.13. They check results against the
+29,000 tests run on Julia 1.10 and 1.13. They check results against the
 definition, independent formulas and BigFloat references, and include
 allocation and JET type-stability checks.
 
@@ -300,13 +319,15 @@ complex permanents with repeated rows; combinatorialists and
 statisticians, who need exact counts or accurate probabilities; and
 developers of other permanent codes, who need exact reference values.
 Its deterministic threading and exactness policy suit it to that last
-role. The documentation has four worked examples, also as Jupyter
-notebooks, each checked against published or closed-form results:
-photon-counting probabilities and the Hong--Ou--Mandel effect (Hong et
-al. 1987), Kekulé structures of benzenoids (Cyvin and Gutman 1988),
-domino tilings (Kasteleyn 1961; Temperley and Fisher 1961), and order
+role. The documentation has five worked examples, also as Jupyter
+notebooks, each checked against published, closed-form or brute-force
+results: photon-counting probabilities and the Hong--Ou--Mandel effect
+(Hong et al. 1987), Kekulé structures of benzenoids (Cyvin and Gutman
+1988), domino tilings (Kasteleyn 1961; Temperley and Fisher 1961), order
 statistics of non-identically distributed variables (Bapat and Beg
-1989).
+1989), and identification probabilities in disaster victim
+identification (Narahara et al. 2013). Six tutorials cover exact
+arithmetic, floating-point accuracy, structure, performance and GPUs.
 
 \section{AI usage disclosure}\label{ai-usage-disclosure}
 
@@ -324,7 +345,7 @@ The author has no external funding to declare.
 
 \section{Applications}\label{applications}
 
-The documentation contains four worked examples, also distributed as
+The documentation contains five worked examples, also distributed as
 executed Jupyter notebooks in \texttt{examples/notebooks}. Each one
 checks its results against an independent source.
 
@@ -418,6 +439,23 @@ dynamic programme stays within a few hundred units in the last place.
 \texttt{permanent(M)} selects it automatically for nonnegative
 floating-point matrices with repeated columns.
 
+\textbf{Disaster victim identification.} After a mass-fatality incident,
+\(m\) sets of remains are matched to \(n \ge m\) missing persons from
+DNA likelihood ratios \(L_{ij}\). Treating identification as an
+assignment problem (Narahara et al. 2013), the posterior probability
+that remains \(i\) belong to person \(j\) is
+\(L_{ij}\operatorname{per}L^{(i,j)}/\operatorname{per}L\), a ratio of
+rectangular permanents. The example checks the posteriors exactly
+against a sum over all injective maps. In a simulated incident with 45
+remains and 60 missing persons, the exclusions split \(L\) into
+independent blocks, the largest \(13\times 15\), which \texttt{:auto}
+detects; exact rational posteriors identify 44 remains at probability
+0.999 or more, all correctly, against 42 when each remains are
+considered alone. In \texttt{Float64}, rectangular likelihood matrices
+whose ratios span twenty orders of magnitude can lose digits to
+cancellation (one of twelve test problems is wrong in the first
+decimal), which is why the example computes exactly.
+
 \section{Software and data
 availability}\label{software-and-data-availability}
 
@@ -426,8 +464,8 @@ availability}\label{software-and-data-availability}
 \item
   \textbf{Source code:}
   \url{https://github.com/randsley/MatrixPermanents.jl}, MIT license.
-  Version 0.1.0 is archived on Zenodo,
-  doi:\href{https://doi.org/10.5281/zenodo.24972525}{10.5281/zenodo.24972525}.
+  Version 0.2.0 is archived on Zenodo,
+  doi:\href{https://doi.org/10.5281/zenodo.25107338}{10.5281/zenodo.25107338}.
 \item
   \textbf{Documentation:}
   \url{https://randsley.github.io/MatrixPermanents.jl/stable/},
@@ -438,9 +476,9 @@ availability}\label{software-and-data-availability}
   descriptions are in the repository under \texttt{benchmark/}.
   \texttt{benchmark/run\_all.sh} reproduces them.
 \item
-  \textbf{Version described:} 0.1.0, released on 8 December 2026 (git
-  tag \texttt{v0.1.0},
-  \url{https://github.com/randsley/MatrixPermanents.jl/releases/tag/v0.1.0}).
+  \textbf{Version described:} 0.2.0, released on 11 December 2026 (git
+  tag \texttt{v0.2.0},
+  \url{https://github.com/randsley/MatrixPermanents.jl/releases/tag/v0.2.0}).
   It is registered in the Julia General registry and installs with
   \texttt{using\ Pkg;\ Pkg.add("MatrixPermanents")}.
 \end{itemize}
@@ -483,6 +521,12 @@ Letters} 60 (4): 171--76.
 Bezanson, Jeff, Alan Edelman, Stefan Karpinski, and Viral B. Shah. 2017.
 {``Julia: A Fresh Approach to Numerical Computing.''} \emph{SIAM Review}
 59 (1): 65--98. \url{https://doi.org/10.1137/141000671}.
+
+\bibitem[\citeproctext]{ref-CifuentesParrilo2016}
+Cifuentes, Diego, and Pablo A. Parrilo. 2016. {``An Efficient Tree
+Decomposition Method for Permanents and Mixed Discriminants.''}
+\emph{Linear Algebra and Its Applications} 493: 45--81.
+\url{https://doi.org/10.1016/j.laa.2015.12.004}.
 
 \bibitem[\citeproctext]{ref-CyvinGutman1988}
 Cyvin, Sven J., and Ivan Gutman. 1988. \emph{Kekul{é} Structures in
@@ -574,6 +618,12 @@ Morse, Gregory, Tomasz Rybotycki, Ágoston Kaposi, et al. 2024. {``High
 Performance Boson Sampling Simulation via Data-Flow Engines.''}
 \emph{New Journal of Physics} 26 (3): 033033.
 \url{https://doi.org/10.1088/1367-2630/ad313b}.
+
+\bibitem[\citeproctext]{ref-Narahara2013}
+Narahara, M., K. Tamaki, and R. Yamada. 2013. {``Application of
+Permanents of Square Matrices for {DNA} Identification in
+Multiple-Fatality Cases.''} \emph{BMC Genetics} 14: 72.
+\url{https://doi.org/10.1186/1471-2156-14-72}.
 
 \bibitem[\citeproctext]{ref-NijenhuisWilf1978}
 Nijenhuis, Albert, and Herbert S. Wilf. 1978. \emph{Combinatorial

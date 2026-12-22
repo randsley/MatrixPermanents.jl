@@ -1,6 +1,39 @@
 # Randomised permanent estimator (Gurvits / Glynn sampling)
 
-Status (2026-12-08): **plan, not started.** It came out of Permanents.jl issue #9
+Status (2026-12-12): **square matrices done** (`src/estimate.jl`, exported as
+`permanent_estimate`, commit d4e2921; in NEWS.md under "Unreleased", so it ships with
+the next release). Next steps, in order of value:
+
+1. **Repeated rows or columns** (see Later): the largest gain, for bunched
+   boson-sampling outputs.
+2. **Rectangular matrices** (see Open questions); refused with a message for now.
+3. **Data-dependent stopping** with an empirical Bernstein bound (Maurer & Pontil 2009),
+   so `atol` need not use the worst-case Hoeffding count.
+4. Positive semidefinite matrices, nonnegative matrices (FPRAS) and a GPU version (see
+   Later).
+
+Where it works, measured (10⁶ samples, seed 1, in the Performance tutorial): near the
+identity, I + 0.2·G/√n, the standard error is 0.1 % at n = 24 (estimate 1.23607 ±
+0.00144 against the exact 1.23590) and 0.3 % at n = 60, in a fraction of a second. For
+a Gaussian G/√n at n = 20 it is 2.3e-4 against a permanent of 3.7e-7: useless, as the
+additive error predicts. The guaranteed `bound` is typically 10²–10⁴ times the standard
+error.
+
+Decisions taken in the implementation, against the design below:
+* No `Random`/`LinearAlgebra` dependency: a built-in xoshiro256++ (checked against
+  `Random.Xoshiro` from the same state in the tests) with one stream per block of
+  `ESTIMATE_BLOCK` samples, a `seed` keyword instead of `rng` (the seed is returned;
+  without one it is drawn from the clock), and a vectorised per-sample product (eight
+  samples share each column load) instead of BLAS: 6.5e6 samples/s at n = 20, 6e5 at
+  n = 100, one thread.
+* Rows are scaled by powers of two (exact; a constant factor on every sample) so the
+  products stay in `Float64` range for large n.
+* `bound` uses R = min(‖A‖₂ⁿ, Π‖row‖₁), with ‖A‖₂ bounded above via λ_max(AᴴA) ≤
+  (tr (AᴴA)^p)^{1/p}, p = 2^Q by repeated squaring (within 1e-5 of the true norm from
+  n = 5; 0.3 s at n = 600).
+* Rectangular input is refused with a message (open question below).
+
+Originally: **plan, not started.** It came out of Permanents.jl issue #9
 ("Glynn precision"), which `glynn` and `glynn_precision` there never resolved.
 
 ## Why
@@ -43,7 +76,7 @@ The prototype is the `gurvits` function below: batched, sign matrix times A with
   n = 24 in about 0.03 s.
 * Throughput is about 10⁷ samples per second at n = 20 (0.05–0.13 s per 10⁶).
 
-## Design
+## Design (as planned; the Status section lists what the implementation changed)
 
 1. **A separate function.** `permanent_estimate(A; nsamples, rng = Random.default_rng(),
    threads = true)` returning a named tuple `(estimate, stderr, bound, nsamples)`. It is
@@ -71,7 +104,7 @@ The prototype is the `gurvits` function below: batched, sign matrix times A with
 5. **Input types.** Float and complex inputs. Integer and rational inputs are converted
    to Float64, since the result is approximate anyway. `BigFloat` is refused.
 
-## Tests
+## Tests (done, in `test/runtests.jl`, testset "permanent_estimate")
 
 * Unbiasedness: for n = 4–14 and fixed seeds, |estimate − permanent(A)| ≤ 5 · stderr,
   for real, complex, nonnegative and unitary matrices.
@@ -98,8 +131,7 @@ The prototype is the `gurvits` function below: batched, sign matrix times A with
 
 * Rectangular m × n: pad to square ([A; J] / (n − m)!) or use the rectangular Glynn
   formula already in `src/formulas.jl`. Padding increases ‖A‖₂, so the bound gets worse.
-* Name: `permanent_estimate` or `approx_permanent`. It should be clearly separate from
-  `permanent`.
+* ~~Name~~: `permanent_estimate` (decided 2026-12-11).
 
 ## Prototype
 

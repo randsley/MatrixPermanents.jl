@@ -26,6 +26,7 @@ entries of `A` to `T` first, e.g. `permanent(BigInt, A)`.
 | `:multiset` | Ryser/Glynn over classes of repeated columns (or rows) | ``\\prod_k (\\mu_k+1)`` | ring operations only |
 | `:multiset_dp` | row expansion over used-column counts per class; no cancellation | ``K\\prod_k (\\min(\\mu_k,m)+1)`` | ring operations only |
 | `:frontier` | row expansion memoised on the used open columns (sparse, banded) | ``\\lesssim m\\,2^{f}`` | ring operations only |
+| `:treewidth` | matching DP on a tree decomposition of the bipartite graph of nonzeros | ``\\lesssim (m+n)\\,3^{\\omega}`` | ring operations only |
 | `:auto`  | block decomposition, then the cheapest method by a calibrated cost model | | |
 
 Each Gray-code step updates the m running row sums with one column and forms their
@@ -70,7 +71,14 @@ Ryser (they use only ring operations):
 * **Block decomposition** (`:auto`). If the bipartite graph of nonzero entries splits
   into connected components, the permanent is the product of the components'
   permanents (zero if a component has more rows than columns). Each component is then
-  computed by `:auto` on its own.
+  computed by `:auto` on its own. Square matrices are split further, into the fully
+  indecomposable blocks of the fine Dulmage–Mendelsohn decomposition: a perfect
+  matching of the nonzeros (Hopcroft–Karp; if there is none the permanent is exactly
+  zero, and no kernel runs), then the strongly connected components of the digraph it
+  induces on the rows. The matrix is block triangular in these blocks, so the
+  permanent is the product of theirs, and entries outside them, which lie on no
+  perfect matching, drop out. For ``I + \\lambda A`` with ``A`` a directed network, this
+  splits the network into its strongly connected parts.
 * **Repeated columns or rows** (`:multiset`). If the columns fall into ``K`` classes of
   identical columns with multiplicities ``\\mu_k``, the subsets in Ryser's formula that
   pick the same number ``s_k`` from each class contribute equally, so
@@ -96,9 +104,22 @@ Ryser (they use only ring operations):
   partial sums are indexed by the set of used columns that still occur in later rows
   (the *frontier*, at most 64 columns). For bandwidth ``w`` the frontier has at most
   ``2w+1`` columns, so the cost is linear in ``n``: a 200×200 matrix of bandwidth 4
-  takes about 2 ms. Two row orders (as given, and sorted by first nonzero column) and,
-  for square matrices, ``A^{\\mathsf T}`` are tried, and the cheapest is used. This
+  takes about 2 ms. Four row orders (as given, sorted by first nonzero column, and the
+  Cuthill–McKee order of the bipartite graph and its reverse, which undo row and column
+  permutations) and, for square matrices, ``A^{\\mathsf T}`` are tried, and the
+  cheapest is used. This
   method runs on one thread.
+* **Tree-like sparsity** (`:treewidth`). Some patterns have no good row order but a
+  good tree decomposition: an arrowhead (a band with a dense first row and column) keeps
+  about ``n`` columns open in every row order, but its bipartite graph of nonzeros has
+  treewidth about ``2w+3``. The planner eliminates that graph's vertices greedily (by
+  minimum degree and minimum fill, keeping the cheaper) and runs a matching DP over
+  subsets of each bag, after Cifuentes & Parrilo (2016) and van Rooij, Bodlaender &
+  Rossmanith (2009). Bags hold at most 64 vertices; otherwise it throws an
+  `ArgumentError`. It adds only products of entries (no cancellation); passes over
+  large tables run on all threads, with a result independent of the thread count.
+  `:auto` plans it only when its planning cost is below the best cost found so far,
+  and then hands the plan to the run.
 
 `:dft` is an independent exact method, intended for cross-checking, and is never chosen
 by `:auto`. With ``\\omega`` of order ``N = 2^n`` it evaluates
@@ -138,12 +159,19 @@ primes below ``2^{31}``).
   is the input type. `Float16`/`Float32` are accumulated in `Float64`,
   including products of blocks, and rounded once at the end. Ryser and Glynn
   are alternating sums whose rounding error scales with the sum of the absolute values
-  of their terms. This is small for random signed matrices, but it can exceed the
-  permanent of a large nonnegative matrix with repeated columns, the case `:auto`
-  sends to `:multiset_dp`.
+  of their terms. This is small for random signed matrices without repeats, but it can
+  exceed the permanent of a large matrix with repeated columns (`ones(n, n)`, real or
+  complex), the case `:auto` sends to `:multiset_dp`, whose error is relative to
+  ``\\operatorname{per}(|A|)``. Columns of very different scales cause the same kind of
+  cancellation; square matrices are therefore first scaled by powers of two (exactly)
+  so that their rows, then their columns, have their largest entry in [1, 2).
 * **Other `Number` types** use only `+`, `-`, `*`, `zero` and `one` (Ryser, naive), so
-  any commutative ring works. Glynn is available when
-  `MatrixPermanents.exact_halving(T)` is true.
+  any commutative ring works. Glynn is available for square matrices when
+  `MatrixPermanents.exact_halving(T)` is true. `:naive`, `:frontier` and `:treewidth`
+  add products of entries without subtracting, as does `:multiset_dp`, so they also work
+  over a commutative semiring such as max-plus. For a type that defines no `-` of its
+  own, `:auto` chooses among these, and the methods that subtract (`:ryser`, `:glynn`,
+  `:multiset`, `:dft`) throw an `ArgumentError`.
 
 # Threads
 
@@ -163,17 +191,18 @@ is the multi-modular kernel above: Glynn (`:auto`, `:glynn`) or Ryser (`:ryser`)
 31-bit primes in 32-bit Montgomery arithmetic, one work-item per prime and block of
 Gray-code indices. The residues are recombined on the CPU. The result is therefore
 exact and identical to the CPU result, for integer, Gaussian-integer and rational
-matrices. With `method = :auto` the matrix is first split into connected components
-(components with at most 16 columns are computed on the CPU, the others on the device),
-and each device component uses dense Glynn or the `:multiset` series, whichever the
-cost model prefers; `method = :multiset` can also be requested. `:frontier` and `:naive`
-run on the CPU only.
+matrices. With `method = :auto` the matrix is first split into blocks, as on the CPU
+(fine Dulmage–Mendelsohn blocks for a square matrix, connected components otherwise;
+blocks with at most 16 columns are computed on the CPU, the others on the device),
+and each device block uses dense Glynn or the `:multiset` series, whichever the
+cost model prefers; `method = :multiset` can also be requested. `:frontier`, `:treewidth` and
+`:naive` run on the CPU only.
 
 Floating-point matrices (`Float16`/`32`/`64`, real or complex) run on backends that
 support `Float64` (CUDA, ROCm, `KernelAbstractions.CPU()`; not Metal, which refuses them
 with an `ArgumentError`). They are computed in `Float64`/`ComplexF64` with dense Glynn
 (`:auto`, `:glynn`) or `:ryser` (Nijenhuis–Wilf when square, as on the CPU); the
-structure-aware float methods stay on the CPU, apart from the split into components
+structure-aware float methods stay on the CPU, apart from the split into blocks
 under `:auto`. Each work-item sums one block of the Gray code, and the block sums are
 added on the CPU in block order, so the result is reproducible for a given matrix size.
 It differs from the CPU result by rounding only (about 1e-10 relative at n = 28 for
@@ -189,20 +218,100 @@ permanent(BigInt, rand(-2^62:2^62, 26, 26); backend = MetalBackend())
 
 # Examples
 
+The basics, and the result type, which follows the element type:
+
 ```jldoctest
-julia> permanent([1 2; 3 4])
+julia> permanent([1 2; 3 4])                    # 1·4 + 2·3
 10
 
 julia> permanent(ones(Int, 20, 20)) == factorial(20)
 true
 
-julia> permanent([1 2 3; 4 5 6])          # 2×3: sum over injective maps
-58
-
 julia> permanent([1//2 1//3; 1//5 1//7])
 29//210
 
+julia> permanent([1+2im 3; 4 5-1im])            # Gaussian integers
+19 + 9im
+
+julia> permanent(Bool[1 1 0; 0 1 1; 1 0 1])     # counts perfect matchings, as an Int
+2
+
+julia> permanent(Float32[1 2; 3 4])
+10.0f0
+```
+
+Rectangular and empty matrices:
+
+```jldoctest
+julia> permanent([1 2 3; 4 5 6])                # 2×3: sum over injective maps
+58
+
+julia> permanent([1 2; 3 4; 5 6]) == permanent([1 3 5; 2 4 6])   # m > n: the transpose
+true
+
+julia> permanent(zeros(Int, 0, 3))
+1
+```
+
+Integer results that do not fit throw instead of wrapping; ask for a wider type:
+
+```jldoctest
+julia> permanent(ones(Int, 21, 21))
+ERROR: OverflowError: the permanent 51090942171709440000 does not fit in Int64; compute it in a wider type, e.g. permanent(BigInt, A) or permanent(Int128, A)
+[...]
+
+julia> permanent(Int128, ones(Int, 21, 21))
+51090942171709440000
+
 julia> permanent(BigInt, ones(Int, 25, 25)) == factorial(big(25))
+true
+```
+
+Choosing a method. All give the same value; `:dft` is an independent exact check for
+integer matrices. [`MatrixPermanents.plan`](@ref) shows what `:auto` would choose.
+
+```jldoctest
+julia> A = [3 1 4; 1 5 9; 2 6 5];
+
+julia> [permanent(A; method = m) for m in (:naive, :ryser, :glynn, :dft)]
+4-element Vector{Int64}:
+ 324
+ 324
+ 324
+ 324
+
+julia> MatrixPermanents.plan(rand(20, 20)).method
+:glynn
+```
+
+Structure: sparse matrices far beyond the dense methods' reach, here a 200×200
+tridiagonal matrix (a Fibonacci number) and a 1000×1000 arrowhead:
+
+```jldoctest
+julia> T = [abs(i - j) <= 1 ? 1 : 0 for i in 1:200, j in 1:200];
+
+julia> MatrixPermanents.plan(BigInt, T).method
+:frontier
+
+julia> permanent(BigInt, T) == 453973694165307953197296969697410619233826
+true
+
+julia> A = [i == j ? 2 : (i == 1 || j == 1 ? 1 : 0) for i in 1:1000, j in 1:1000];
+
+julia> permanent(BigInt, A) == big(2)^1000 + 999 * big(2)^998   # :treewidth
+true
+
+julia> permanent(rand(70, 70); method = :frontier)
+ERROR: ArgumentError: method = :frontier supports at most 64 simultaneously open columns; this matrix needs more in every row order tried
+[...]
+```
+
+Threads change the speed, never the value:
+
+```jldoctest
+julia> A = rand(16, 16);
+
+julia> permanent(A; threads = false) === permanent(A)
 true
 ```
 
@@ -239,27 +348,29 @@ true
 """
 function permanent(A::AbstractMatrix; method::Symbol = :auto, threads::Bool = true,
                    backend = nothing)
-    method in METHODS ||
-        throw(ArgumentError("unknown method :$method; expected one of $(join(map(repr, METHODS), ", "))"))
+    _check_method(method)
     backend === nothing || return _permanent_backend(_dense_wide(A), method, backend)
     # Small dense float matrices: `_glynn_small` reads A without modifying it, so the
     # defensive copy (a large share of the time at these sizes) is skipped. The result
     # is the same as through `_permanent`, which uses the same kernel.
+    # Under `:auto` a matrix with a zero entry first goes through the structural
+    # decomposition in `_permanent` (which uses the same kernel if it does not split).
     if A isa Matrix{<:Union{Float64, ComplexF64}} && (method === :auto || method === :glynn) &&
-       size(A, 1) == size(A, 2) && SMALL_GLYNN_MIN_N <= size(A, 1) <= SMALL_GLYNN_MAX_N
-        return _glynn_small(A)
+       size(A, 1) == size(A, 2) && SMALL_GLYNN_MIN_N <= size(A, 1) <= SMALL_GLYNN_MAX_N &&
+       (method === :glynn || !any(iszero, A))
+        return _glynn_small_equilibrated(A)
     end
     return _permanent(_dense_wide(A), method, threads)
 end
 
-# Accelerator path: exact element types only. `:auto` first splits the matrix into
-# connected components (as on the CPU); components small enough that a device launch
+# Accelerator path. `:auto` first splits the matrix into blocks (fine
+# Dulmage–Mendelsohn blocks or connected components, as on the CPU); blocks small enough that a device launch
 # would cost more than the whole computation (n ≤ BACKEND_CPU_MAX_N) run on the CPU,
 # the others on the device with Glynn or the multiset series. Every path is exact, so
 # the result does not depend on where a component runs.
 function _permanent_backend(A::Matrix{T}, method::Symbol, backend) where {T <: Number}
-    method === :frontier &&
-        throw(ArgumentError("method = :frontier runs on the CPU only; omit `backend`"))
+    method in (:frontier, :treewidth) &&
+        throw(ArgumentError("method = :$method runs on the CPU only; omit `backend`"))
     method in (:auto, :glynn, :ryser, :multiset) ||
         throw(ArgumentError("with a backend, method must be :auto, :glynn, :ryser or :multiset (got :$method)"))
     R = _result_type(T)
@@ -278,23 +389,34 @@ function _permanent_backend(A::Matrix{T}, method::Symbol, backend) where {T <: N
                             "type $T is computed on the CPU (omit `backend`)"))
     end
     # Without a zero entry the bipartite graph of A is complete, hence connected, so
-    # the component search (which allocates) is skipped for dense matrices.
-    if method === :auto && size(A, 1) >= 4 && any(iszero, A)
-        comps = _components(A)
-        if length(comps) > 1
-            any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
-            W = _wide_result(R)
-            p = one(W)
-            for (r, c) in comps
-                sub = A[r, c]
-                p *= length(c) <= BACKEND_CPU_MAX_N ? _dispatch(sub, W, :auto, true) :
-                                                      _backend_dispatch(sub, W, :auto, backend)
-                iszero(p) && return zero(R)
-            end
-            return W === R ? p : _checked_result(R, p)
+    # the structural search (which allocates) is skipped for dense matrices. As on the
+    # CPU: the fine Dulmage–Mendelsohn blocks for square matrices, connected components
+    # otherwise.
+    if method === :auto && any(iszero, A)
+        m, n = size(A)
+        if m == n && n >= 2
+            dm = _fine_decomposition(A)
+            dm.matched || return zero(R)
+            length(dm.blocks) > 1 && return _backend_blocks(A, dm.blocks, R, backend)
+        elseif m >= 4
+            comps = _components(A)
+            length(comps) > 1 && return _backend_blocks(A, comps, R, backend)
         end
     end
     return _backend_dispatch(A, R, method, backend)
+end
+
+function _backend_blocks(A::Matrix, comps, ::Type{R}, backend) where {R}
+    any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
+    W = _wide_result(R)
+    p = one(W)
+    for (r, c) in comps
+        sub = A[r, c]
+        p *= length(c) <= BACKEND_CPU_MAX_N ? _dispatch(sub, W, :auto, true) :
+                                              _backend_dispatch(sub, W, :auto, backend)
+        iszero(p) && return zero(R)
+    end
+    return W === R ? p : _checked_result(R, p)
 end
 
 _backend_dispatch(A::Matrix{<:Union{Integer, Complex{<:Integer}}}, ::Type{R}, method, backend) where {R} =
@@ -332,6 +454,9 @@ _numeric_type(::Type{<:AbstractIrrational}) = Float64
 # Dense copy with m ≤ n (transposing if needed). The copy costs O(mn), negligible next
 # to the exponential computation, and lets every kernel work on `Matrix` with unit-stride
 # columns, whatever the input array type (views, adjoints, sparse, offset axes).
+_check_method(method::Symbol) = method in METHODS ||
+    throw(ArgumentError("unknown method :$method; expected one of $(join(map(repr, METHODS), ", "))"))
+
 function _dense_wide(A::AbstractMatrix)
     S = _concrete_eltype(A)
     S <: Number || throw(ArgumentError("permanent requires a matrix of numbers; got element type $S"))
@@ -354,14 +479,28 @@ _result_type(::Type{Complex{T}}) where {T <: Integer} = Complex{promote_type(T, 
 _result_type(::Type{Rational{T}}) where {T} = Rational{promote_type(T, Int)}
 _result_type(::Type{T}) where {T <: Number} = T
 
-function _permanent(A::Matrix{T}, method::Symbol, threads::Bool) where {T <: Number}
-    R = _result_type(T)
+# `R`: the result type; `logpermanent` passes a wide one (BigInt for integers), which
+# skips the range check.
+function _permanent(A::Matrix{T}, method::Symbol, threads::Bool,
+                    ::Type{R} = _result_type(T)) where {T <: Number, R}
     isempty(A) && return one(R)
-    # Without a zero entry the bipartite graph of A is complete, hence connected, so
-    # the component search (which allocates) is skipped for dense matrices.
-    if method === :auto && size(A, 1) >= 4 && any(iszero, A)
-        comps = _components(A)
-        length(comps) > 1 && return _permanent_blocks(A, comps, R, threads)
+    # Without a zero entry the bipartite graph of A is complete, hence connected and
+    # fully indecomposable, so the structural search (which allocates) is skipped for
+    # dense matrices.
+    if method === :auto && any(iszero, A)
+        m, n = size(A)
+        if m == n && n >= 2
+            # Square: the fine Dulmage–Mendelsohn decomposition (`dulmage.jl`). No
+            # perfect matching means a zero permanent, with no kernel run.
+            dm = _fine_decomposition(A)
+            dm.matched || return zero(R)
+            length(dm.blocks) > 1 && return _permanent_blocks(A, dm.blocks, R, threads)
+            A isa Matrix{<:Union{Float64, ComplexF64}} &&
+                SMALL_GLYNN_MIN_N <= n <= SMALL_GLYNN_MAX_N && return _glynn_small_equilibrated(A)
+        elseif m >= 4
+            comps = _components(A)
+            length(comps) > 1 && return _permanent_blocks(A, comps, R, threads)
+        end
     end
     return _dispatch(A, R, method, threads)
 end
@@ -369,9 +508,11 @@ end
 # Block decomposition. Every injective map from rows to columns maps the rows of each
 # connected component of the nonzero pattern into the columns of the same component, so
 # per(A) is the product of the components' permanents, and it is zero if some component
-# has more rows than columns. The factors are computed in a wide type (BigInt for
-# integers, Float64 for Float16/Float32), so a large factor of a zero or small product
-# cannot overflow; the product is range-checked, or rounded, once.
+# has more rows than columns. The diagonal blocks of the fine Dulmage–Mendelsohn
+# decomposition of a square matrix factorise per(A) in the same way. The factors are
+# computed in a wide type (BigInt for integers, Float64 for Float16/Float32), so a large
+# factor of a zero or small product cannot overflow; the product is range-checked, or
+# rounded, once.
 function _permanent_blocks(A::Matrix, comps, ::Type{R}, threads::Bool) where {R}
     any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
     W = _wide_result(R)

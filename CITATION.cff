@@ -10,7 +10,9 @@ abstract: >-
   cost model chooses among Ryser, Nijenhuis–Wilf and Glynn series, block
   decomposition, a multiset series for repeated rows or columns, a
   cancellation-free dynamic programme for nonnegative floating-point matrices with
-  repeated columns, and a frontier dynamic programme for sparse and banded matrices. Results are bitwise reproducible
+  repeated columns, a frontier dynamic programme for sparse and banded matrices, and a
+  matching dynamic programme on tree decompositions for tree-like sparse matrices.
+  Results are bitwise reproducible
   across thread counts, and an optional KernelAbstractions extension runs the exact
   kernels on GPUs.
 authors:
@@ -21,8 +23,8 @@ authors:
 repository-code: "https://github.com/randsley/MatrixPermanents.jl"
 url: "https://randsley.github.io/MatrixPermanents.jl/stable/"
 license: MIT
-version: 0.1.0
-date-released: "2026-12-08"
+version: 0.2.0
+date-released: "2026-12-11"
 doi: 10.5281/zenodo.24972524
 identifiers:
   - type: doi
@@ -31,6 +33,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24972525
     description: "Version 0.1.0"
+  - type: doi
+    value: 10.5281/zenodo.25107338
+    description: "Version 0.2.0"
 keywords:
   - permanent
   - Julia
@@ -50,9 +55,9 @@ preferred-citation:
       orcid: "https://orcid.org/0000-0001-5291-8938"
   year: 2026
   month: 12
-  date-published: "2026-12-08"
+  date-published: "2026-12-11"
   publisher:
     name: Zenodo
-  doi: 10.5281/zenodo.24973978
-  url: "https://doi.org/10.5281/zenodo.24973978"
+  doi: 10.5281/zenodo.25108031
+  url: "https://doi.org/10.5281/zenodo.25108031"
   license: CC-BY-4.0

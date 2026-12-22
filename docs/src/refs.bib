@@ -131,6 +131,243 @@
     annote = {Linear-time permanents of matrices of limited bandwidth; the regime of method = :frontier. Not benchmarked: no public copy of the code was found.}
 }
 
+@inproceedings{CuthillMcKee1969,
+    author = {Cuthill, E. and McKee, J.},
+    title = {Reducing the Bandwidth of Sparse Symmetric Matrices},
+    booktitle = {Proceedings of the 24th ACM National Conference},
+    pages = {157--172},
+    year = {1969},
+    doi = {10.1145/800195.805928},
+    annote = {Breadth-first ordering by increasing degree. Applied to the bipartite graph of the matrix, it gives two of the row orders tried by the :frontier planner (Cuthill-McKee and its reverse); checked with Scite, 2026-12-11.}
+}
+
+@article{GeorgeLiu1979,
+    author = {George, Alan and Liu, Joseph W. H.},
+    title = {An Implementation of a Pseudoperipheral Node Finder},
+    journal = {ACM Transactions on Mathematical Software},
+    volume = {5},
+    number = {3},
+    pages = {284--295},
+    year = {1979},
+    doi = {10.1145/355841.355845},
+    annote = {Pseudo-peripheral start vertex for the Cuthill-McKee row orders of :frontier; checked with Scite, 2026-12-11.}
+}
+
+@article{CifuentesParrilo2016,
+    author = {Cifuentes, Diego and Parrilo, Pablo A.},
+    title = {An Efficient Tree Decomposition Method for Permanents and Mixed Discriminants},
+    journal = {Linear Algebra and its Applications},
+    volume = {493},
+    pages = {45--81},
+    year = {2016},
+    doi = {10.1016/j.laa.2015.12.004},
+    annote = {Permanents in O(n 2^w) ring operations for a tree decomposition of width w of the bipartite graph of nonzeros. Basis of method = :treewidth, which uses its bipartite setting (Section 4) with the matching DP of van Rooij et al. instead of the inclusion-exclusion recursion of Lemma 10; checked with Scite, 2026-12-11.}
+}
+
+@inproceedings{vanRooij2009,
+    author = {van Rooij, Johan M. M. and Bodlaender, Hans L. and Rossmanith, Peter},
+    title = {Dynamic Programming on Tree Decompositions Using Generalised Fast Subset Convolution},
+    booktitle = {Algorithms -- ESA 2009},
+    series = {Lecture Notes in Computer Science},
+    volume = {5757},
+    pages = {566--577},
+    year = {2009},
+    doi = {10.1007/978-3-642-04128-0_51},
+    annote = {Counting perfect matchings by dynamic programming on a tree decomposition. The cancellation-free matching DP of method = :treewidth; checked with Scite, 2026-12-11.}
+}
+
+@article{HopcroftKarp1973,
+    author = {Hopcroft, John E. and Karp, Richard M.},
+    title = {An $n^{5/2}$ Algorithm for Maximum Matchings in Bipartite Graphs},
+    journal = {SIAM Journal on Computing},
+    volume = {2},
+    number = {4},
+    pages = {225--231},
+    year = {1973},
+    doi = {10.1137/0202019},
+    annote = {Maximum bipartite matching in O(m sqrt(n)). Finds the perfect matching of the nonzeros that the fine Dulmage-Mendelsohn decomposition of :auto starts from, and detects a zero permanent when there is none; checked with Scite, 2026-12-13.}
+}
+
+@article{Tarjan1972,
+    author = {Tarjan, Robert},
+    title = {Depth-First Search and Linear Graph Algorithms},
+    journal = {SIAM Journal on Computing},
+    volume = {1},
+    number = {2},
+    pages = {146--160},
+    year = {1972},
+    doi = {10.1137/0201010},
+    annote = {Strongly connected components in linear time. Run iteratively on the digraph of rows induced by the perfect matching, they are the diagonal blocks of the fine Dulmage-Mendelsohn decomposition; checked with Scite, 2026-12-13.}
+}
+
+@article{DulmageMendelsohn1958,
+    author = {Dulmage, A. L. and Mendelsohn, N. S.},
+    title = {Coverings of Bipartite Graphs},
+    journal = {Canadian Journal of Mathematics},
+    volume = {10},
+    pages = {517--534},
+    year = {1958},
+    doi = {10.4153/CJM-1958-052-0},
+    annote = {The decomposition of a bipartite graph with a perfect matching into irreducible parts: an edge lies on some perfect matching if and only if its ends fall in the same part. Used by :auto to factorise square matrices into fully indecomposable blocks and drop entries on no perfect matching; checked with Scite, 2026-12-13.}
+}
+
+@article{SinkhornKnopp1967,
+    author = {Sinkhorn, Richard and Knopp, Paul},
+    title = {Concerning Nonnegative Matrices and Doubly Stochastic Matrices},
+    journal = {Pacific Journal of Mathematics},
+    volume = {21},
+    number = {2},
+    pages = {343--348},
+    year = {1967},
+    doi = {10.2140/pjm.1967.21.343},
+    annote = {Alternating row and column normalisation converges to a doubly stochastic matrix exactly when the support is total. MatrixPermanents.sinkhorn, after removing the entries on no perfect matching; checked with Scite, 2026-12-13.}
+}
+
+@article{LinialSamorodnitskyWigderson2000,
+    author = {Linial, Nathan and Samorodnitsky, Alex and Wigderson, Avi},
+    title = {A Deterministic Strongly Polynomial Algorithm for Matrix Scaling and Approximate Permanents},
+    journal = {Combinatorica},
+    volume = {20},
+    number = {4},
+    pages = {545--568},
+    year = {2000},
+    doi = {10.1007/s004930070007},
+    annote = {Matrix scaling and the scaled-permanent bounds (van der Waerden below, row sums above) used by permanent_bounds; checked with Scite, 2026-12-13.}
+}
+
+@article{Schrijver1998,
+    author = {Schrijver, Alexander},
+    title = {Counting 1-Factors in Regular Bipartite Graphs},
+    journal = {Journal of Combinatorial Theory, Series B},
+    volume = {72},
+    number = {1},
+    pages = {122--135},
+    year = {1998},
+    doi = {10.1006/jctb.1997.1798},
+    annote = {Schrijver's permanental inequality, from which Gurvits derives the lower bound log per(A) >= F(beta); checked with Scite, 2026-12-13.}
+}
+
+@article{Schrijver1978,
+    author = {Schrijver, Alexander},
+    title = {A Short Proof of Minc's Conjecture},
+    journal = {Journal of Combinatorial Theory, Series A},
+    volume = {25},
+    number = {1},
+    pages = {80--83},
+    year = {1978},
+    doi = {10.1016/0097-3165(78)90036-5},
+    annote = {Proof of Bregman's theorem (Minc's conjecture) per(A) <= prod (r_i!)^(1/r_i) for 0/1 matrices, an upper bound of permanent_bounds. Bregman's 1973 paper has no DOI record; checked with Scite, 2026-12-13.}
+}
+
+@misc{Gurvits2011,
+    author = {Gurvits, Leonid},
+    title = {Unleashing the Power of {S}chrijver's Permanental Inequality with the Help of the {B}ethe Approximation},
+    year = {2011},
+    eprint = {1106.2844},
+    archiveprefix = {arXiv},
+    annote = {Theorem 2.2: log per(P) >= sum (1-Q) log(1-Q) - sum Q log(Q/P) for every non-negative P and doubly stochastic Q, the lower bound of bethe_permanent and permanent_bounds; statement checked against arXiv:1106.2844v11, 2026-12-13.}
+}
+
+@article{Vontobel2013,
+    author = {Vontobel, Pascal O.},
+    title = {The {B}ethe Permanent of a Nonnegative Matrix},
+    journal = {IEEE Transactions on Information Theory},
+    volume = {59},
+    number = {3},
+    pages = {1866--1901},
+    year = {2013},
+    doi = {10.1109/TIT.2012.2227109},
+    annote = {The Bethe permanent, the concavity of the Bethe free energy on the doubly stochastic matrices, and belief propagation for it. Basis of bethe_permanent and of its gap certificate; checked with Scite, 2026-12-13.}
+}
+
+@article{AnariRezaei2025,
+    author = {Anari, Nima and Rezaei, Alireza},
+    title = {A Tight Analysis of {B}ethe Approximation for Permanent},
+    journal = {SIAM Journal on Computing},
+    volume = {54},
+    number = {4},
+    pages = {FOCS19-81--FOCS19-101},
+    year = {2025},
+    doi = {10.1137/19M1306142},
+    annote = {per(A) <= 2^(n/2) Bethe(A), attained by disjoint 4-cycles: the upper factor of bethe_permanent for girth 4. The DOI record gives 2021 (online publication); volume 54 is 2025; checked with Scite, 2026-12-13.}
+}
+
+@misc{DongJain2026,
+    author = {Dong, Dingding and Jain, Vishesh},
+    title = {Optimal Girth-Dependent Bounds for the {B}ethe Approximation of the Permanent},
+    year = {2026},
+    eprint = {2609.02017},
+    archiveprefix = {arXiv},
+    annote = {Theorem 1.3: if the support graph has girth at least an even g >= 4, per(A) <= 2^(2n/g) Bethe(A), attained by disjoint g-cycles. The girth factor of bethe_permanent, per block; statement checked against arXiv:2609.02017v1, 2026-12-13.}
+}
+
+@misc{ChenLiu2026,
+    author = {Chen, Zehao and Liu, Guojun},
+    title = {Unbiased Permanent Estimation via Wavefront Belief Propagation},
+    year = {2026},
+    eprint = {2612.17129},
+    archiveprefix = {arXiv},
+    annote = {Preprint (v1, 10 Dec 2026). Eq. (1) defensive mixture, eq. (4) fractional cavity BP, eq. (5) gamma from four-cycle scores, Algorithms 1-2, Appendix B.1 defaults; proposal = :bp of permanent_estimate. Statements checked against the arXiv text 2026-12-14. The paper declares AI help with implementation and drafting; its code is not yet released.}
+}
+
+@misc{NarangPerkins2026,
+    author = {Narang, Ijay and Perkins, Will},
+    title = {Structural Corrections to the {B}ethe Approximation of the Permanent},
+    year = {2026},
+    eprint = {2608.31061},
+    archiveprefix = {arXiv},
+    annote = {Preprint. Algorithm 2 and eq. (3.2): (prod s_C) per(H) <= per(A) for any vertex-disjoint family of positive 2 x 2 blocks; the lower-bound correction of permanent_bounds. Statements checked against arXiv:2608.31061v1, 2026-12-14. The paper declares AI help with proof checking.}
+}
+
+@misc{Anari2026,
+    author = {Anari, Nima},
+    title = {Beyond the {B}ethe Approximation of the Permanent},
+    year = {2026},
+    eprint = {2608.28031},
+    archiveprefix = {arXiv},
+    annote = {Preprint (v2, 1 Sep 2026). Theorem 6: a paired lower certificate valid for every matching of the rows; independent of Narang and Perkins. Not implemented. Read 2026-12-14; the proof was developed with an AI model and formalised in Lean 4.}
+}
+
+@misc{Mann2026,
+    author = {Mann, Ryan L.},
+    title = {Fast Algorithms for Permanents of Permutationally-Dominant Matrices},
+    year = {2026},
+    eprint = {2611.33485},
+    archiveprefix = {arXiv},
+    annote = {Preprint. Definition 2 (walk estimator), Lemma 4 (E[X] = log Z, E|X|^2 <= n^2(mu^2+1)/(4(mu^2-1)^2), expected O(mu/(mu-1)) steps) and Theorem 5 (N = ceil(6 n^2 eps^-2 (mu^2+1)/(mu^2-1)^2), Chebyshev at deviation eps/2, failure probability 1/6). The :walk method of permanent_estimate; statements checked against arXiv:2611.33485v1 (24 Nov 2026), 2026-12-13.}
+}
+
+@article{Rasmussen1994,
+    author = {Rasmussen, Lars Eilstrup},
+    title = {Approximating the permanent: A simple approach},
+    journal = {Random Structures \& Algorithms},
+    year = {1994},
+    volume = {5},
+    number = {2},
+    pages = {349--361},
+    doi = {10.1002/rsa.3240050208},
+    annote = {The unbiased sequential estimator of method = :sis; checked with Scite 2026-12-14.}
+}
+
+@misc{ElbekEtAl2026,
+    author = {Elbek, Deniz and Manafi, Yi{\u{g}}it and G{\"u}rdal, Zeynep and Y{\i}ld{\i}r{\i}m, Sinan and Kaya, Kamer},
+    title = {The Quick and the Dead: Estimating Sparse-Matrix Permanents with Adaptive Work Filtering},
+    year = {2026},
+    eprint = {2608.15390},
+    archiveprefix = {arXiv},
+    annote = {Preprint. Algorithm 2 with two-sided minimum degree (Algorithm 3), the Local scaling repair (Eq. 5) and the Thrs(0.33) Dulmage-Mendelsohn trigger (variant local_threshold): method = :sis. Checked against arXiv:2608.15390v2 (16 Nov 2026), 2026-12-14.}
+}
+
+@article{BjorklundGuptQuesada2019,
+    author = {Bj{\"o}rklund, Andreas and Gupt, Brajesh and Quesada, Nicol{\'a}s},
+    title = {A Faster Hafnian Formula for Complex Matrices and Its Benchmarking on a Supercomputer},
+    journal = {ACM Journal of Experimental Algorithmics},
+    year = {2019},
+    volume = {24},
+    doi = {10.1145/3325111},
+    annote = {Eqs. (3.17), (3.24)-(3.26): hafnian and loop hafnian. The loop term printed in arXiv:1805.12498v3 eq. (3.26), v(XB)^(k-1)v^T, is wrong (lhaf(diag(2,1)) = 2.5); the package uses v B^(k-1) X v^T, derived from the paper's definition of alternating walks, checked by brute force, and equal to the term of Bulmer et al. (arXiv:2108.01622, eq. B3) and The Walrus. See dev/notes/bgq-loop-hafnian.md. Checked with Scite 2026-12-14.}
+}
+
 @article{Montgomery1985,
     author = {Montgomery, Peter L.},
     title = {Modular Multiplication Without Trial Division},
