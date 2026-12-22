@@ -157,6 +157,11 @@
   built as a NamedTuple of non-concrete type) and in the SIS estimator (a field read
   twice, a comprehension of tasks), and allocation tests that counted the boxing of
   test variables, failed the test suite.
+* `permanent` under `:auto` multiplied the blocks of `Float16`/`Float32` matrices in the
+  input type, so partial products could overflow or underflow although the permanent was
+  representable: `Diagonal([1f-30, 1f-30, 1f30, 1f30])` gave 0, and the reverse order
+  `Inf32`. Blocks are now multiplied in `Float64` and the product is rounded once, on the
+  CPU and on accelerators, and likewise in `permanent_minors`.
 
 ### Changed results
 

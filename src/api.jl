@@ -156,7 +156,8 @@ primes below ``2^{31}``).
   integer permanent is computed exactly, and the result is divided back. The result is a
   `Rational` of the input's integer type. An `OverflowError` is thrown if it does not fit.
 * **Floating point** (`Float16/32/64`, `BigFloat` and complex versions). The result type
-  is the input type. `Float16`/`Float32` are accumulated in `Float64`. Ryser and Glynn
+  is the input type. `Float16`/`Float32` are accumulated in `Float64`,
+  including products of blocks, and rounded once at the end. Ryser and Glynn
   are alternating sums whose rounding error scales with the sum of the absolute values
   of their terms. This is small for random signed matrices without repeats, but it can
   exceed the permanent of a large matrix with repeated columns (`ones(n, n)`, real or
@@ -508,9 +509,10 @@ end
 # connected component of the nonzero pattern into the columns of the same component, so
 # per(A) is the product of the components' permanents, and it is zero if some component
 # has more rows than columns. The diagonal blocks of the fine Dulmage–Mendelsohn
-# decomposition of a square matrix factorise per(A) in the same way. The factors are computed in a wide type (BigInt for
-# integers), so a large factor of a zero or small product cannot overflow; the product
-# is range-checked once.
+# decomposition of a square matrix factorise per(A) in the same way. The factors are
+# computed in a wide type (BigInt for integers, Float64 for Float16/Float32), so a large
+# factor of a zero or small product cannot overflow; the product is range-checked, or
+# rounded, once.
 function _permanent_blocks(A::Matrix, comps, ::Type{R}, threads::Bool) where {R}
     any(rc -> length(rc[1]) > length(rc[2]), comps) && return zero(R)
     W = _wide_result(R)
@@ -525,7 +527,7 @@ end
 _wide_result(::Type{<:Integer}) = BigInt
 _wide_result(::Type{<:Complex{<:Integer}}) = Complex{BigInt}
 _wide_result(::Type{<:Rational}) = Rational{BigInt}
-_wide_result(::Type{R}) where {R} = R
+_wide_result(::Type{R}) where {R} = _compute_type(R)     # Float64 for Float16/Float32
 
 _dispatch(A::Matrix{<:Union{Integer, Complex{<:Integer}}}, ::Type{R}, method, threads) where {R} =
     _permanent_exact(A, R, method, threads)

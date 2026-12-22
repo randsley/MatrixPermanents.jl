@@ -501,8 +501,11 @@ function _minors_blocks(A::Matrix{T}, ::Type{R}, blocks, threads::Bool) where {T
     return _minors_typed(A, R, blocks, threads)
 end
 
-# Floating point and other rings.
+# Floating point and other rings. Float16/Float32 are computed in Float64 throughout,
+# products across blocks included, and rounded once.
 function _minors_typed(A::Matrix{T}, ::Type{R}, blocks, threads::Bool) where {T, R}
+    C = _compute_type(T)
+    C === T || return convert(Matrix{R}, _minors_typed(convert(Matrix{C}, A), C, blocks, threads))
     D = exact_halving(T) ? _assemble_minors(A, blocks, _PlainRing(), B -> _glynn_minors(B, threads)) :
                            _ring_minors(A, blocks, _PlainRing(), threads)
     return convert(Matrix{R}, D)

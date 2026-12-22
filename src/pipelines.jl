@@ -224,6 +224,8 @@ end
 _fits(::Type{R}, x::Integer) where {R <: Integer} = R === BigInt || typemin(R) <= x <= typemax(R)
 _fits(::Type{Complex{R}}, z::Complex) where {R <: Integer} = _fits(R, real(z)) && _fits(R, imag(z))
 _fits(::Type{Rational{R}}, q::Rational) where {R <: Integer} = _fits(R, numerator(q)) && _fits(R, denominator(q))
+# Floating point has no range error: out-of-range values round to ±Inf or 0.
+_fits(::Type{<:Union{AbstractFloat, Complex{<:AbstractFloat}}}, x) = true
 
 function _checked_result(::Type{R}, P) where {R}
     _fits(R, P) || throw(OverflowError(

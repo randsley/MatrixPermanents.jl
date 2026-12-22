@@ -2,7 +2,7 @@ using MatrixPermanents
 using Test
 using Random
 using SparseArrays: SparseMatrixCSC, sparse, spdiagm, nnz
-using LinearAlgebra: I, det, diagind, transpose
+using LinearAlgebra: Diagonal, I, det, diagind, transpose
 using Aqua
 using JET
 
@@ -481,6 +481,24 @@ end
         # Rectangular: isolated columns are free.
         R = [1 1 0 0 0; 0 0 1 1 0]
         @test permanent(R) == 4
+        # Reduced-precision block products are accumulated in Float64 and rounded once:
+        # partial products outside the range of the input type do no harm, in any order.
+        for (T, d) in ((Float32, [1f-30, 1f-30, 1f30, 1f30]),
+                       (Float16, Float16[1e-4, 1e-4, 1e4, 1e4])), S in (T, Complex{T})
+            for e in (d, reverse(d))
+                A = Matrix{S}(Diagonal(e))
+                p = permanent(A)
+                @test p isa S
+                @test p == S(prod(Float64.(e)))
+                @test p ≈ 1 rtol = 8eps(T)     # four rounded entries
+            end
+        end
+        F = zeros(Float32, 12, 12)
+        for b in 1:3
+            F[4b-3:4b, 4b-3:4b] = randn(rng, Float32, 4, 4)
+        end
+        @test permanent(F) === Float32(permanent(Float64.(F)))
+        @test permanent(Matrix(Diagonal(fill(1f30, 4)))) === Inf32   # truly out of range
     end
     @testset "fine Dulmage–Mendelsohn decomposition" begin
         rngd = Xoshiro(1958)
@@ -919,6 +937,12 @@ end
     Bf[1:18, 1:18] = randn(rng, 18, 18); Bf[19:22, 19:22] = randn(rng, 4, 4)
     Bf[23:40, 23:40] = randn(rng, 18, 18)
     @test isapprox(permanent(Bf; backend = be), permanent(Bf); rtol = 1e-10)
+    # Float32 block products are accumulated in Float64 here too.
+    for d in ([1f-30, 1f-30, 1f30, 1f30], [1f30, 1f30, 1f-30, 1f-30])
+        A = Matrix(Diagonal(d))
+        @test permanent(A; backend = be) === permanent(A)
+        @test permanent(complex(A); backend = be) === permanent(complex(A))
+    end
     @test_throws ArgumentError permanent(randn(4, 4); backend = be, method = :multiset)
     @test_throws ArgumentError permanent(big.(randn(4, 4)); backend = be)
     # A backend without Float64 (as Metal) refuses floats but still takes exact input.
@@ -1611,6 +1635,17 @@ end
     @test isapprox(permanent_minors(Ab), ref_minors(Ab); rtol = 1e-60)
     A32 = randn(rng, Float32, 6, 6)
     @test isapprox(permanent_minors(A32), Float32.(ref_minors(Float64.(A32))); rtol = 1e-4)
+    # A maximum matching misses row 5, so D[5, 5] is the only nonzero minor: a product of
+    # blocks, accumulated in Float64 for Float32 and rounded once.
+    for d in ([1f-30, 1f-30, 1f30, 1f30, 0f0], [1f30, 1f30, 1f-30, 1f-30, 0f0]), S in (Float32, ComplexF32)
+        D = permanent_minors(Matrix{S}(Diagonal(d)))
+        @test D isa Matrix{S}
+        @test D[5, 5] ≈ 1 rtol = 8eps(Float32)
+        @test count(!iszero, D) == 1
+        d[5] = 1                           # the same product, in the assembly of blocks
+        @test permanent_minors(Matrix{S}(Diagonal(d)))[5, 5] ≈ 1 rtol = 8eps(Float32)
+        d[5] = 0
+    end
     Cq = Complex.(rand(rng, -3:3, 4, 4) .// 2, rand(rng, -3:3, 4, 4) .// 3)
     @test permanent_minors(Cq) == ref_minors(Cq)
     # Columns on scales 2^±40 apart: equilibration keeps full accuracy.
