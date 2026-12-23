@@ -2,7 +2,7 @@ using MatrixPermanents
 using Test
 using Random
 using SparseArrays: SparseMatrixCSC, sparse, spdiagm, nnz
-using LinearAlgebra: Diagonal, I, det, diagind, transpose
+using LinearAlgebra: Diagonal, I, det, diag, diagind, transpose
 using Aqua
 using JET
 
@@ -499,6 +499,28 @@ end
         end
         @test permanent(F) === Float32(permanent(Float64.(F)))
         @test permanent(Matrix(Diagonal(fill(1f30, 4)))) === Inf32   # truly out of range
+        # Float64: exponents are kept apart when a factor or partial product is out of range.
+        for S in (Float64, ComplexF64), e in ([1e-200, 1e-200, 1e200, 1e200], [1e200, 1e200, 1e-200, 1e-200])
+            @test permanent(Matrix{S}(Diagonal(e))) ≈ 1 rtol = 1e-14
+        end
+        blk(bs...) = cat(bs...; dims = (1, 2))
+        # One block's permanent alone is out of range, in either direction and order.
+        for k in (2, 6), (a, b) in ((-300, 300), (300, -300)), S in (Float64, ComplexF64)
+            X, Y = 2 .+ randn(rng, S, k, k), 2 .+ randn(rng, S, k, k)
+            M = blk(ldexp(1.0, 2a) .* X, ldexp(1.0, 2b) .* Y)
+            @test permanent(M) ≈ permanent(X) * permanent(Y) rtol = 1e-11
+        end
+        # A block that underflows after range scaling too (1e300·1e-300 with every row's
+        # largest entry in one column) is computed in BigFloat.
+        X = [1e300 1e-300; 1e300 1e-300]
+        @test permanent(blk(X, X)) ≈ 4 rtol = 1e-14
+        @test MP._block_parts((_, _) -> 0.0, X, Float64, false)[2] != 0
+        # True zeros, true overflow and underflow, non-finite entries.
+        @test permanent(blk([1.0 1; 1 -1], fill(1e200, 2, 2))) === 0.0
+        @test permanent(Matrix(Diagonal([1e200, 1e200]))) === Inf
+        @test permanent(Matrix(Diagonal([-1e200, 1e200]))) === -Inf
+        @test permanent(Matrix(Diagonal([1e-200, 1e-200]))) === 0.0
+        @test isnan(permanent(Matrix(Diagonal([NaN, 1.0, 1.0]))))
     end
     @testset "fine Dulmage–Mendelsohn decomposition" begin
         rngd = Xoshiro(1958)
@@ -943,6 +965,10 @@ end
         @test permanent(A; backend = be) === permanent(A)
         @test permanent(complex(A); backend = be) === permanent(complex(A))
     end
+    # Float64 blocks on the device whose permanents are out of range.
+    X, Y = 1 .+ rand(rng, 17, 17), 1 .+ rand(rng, 17, 17)
+    Bf = cat(ldexp(1.0, 100) .* X, ldexp(1.0, -100) .* Y; dims = (1, 2))
+    @test permanent(Bf; backend = be) ≈ permanent(X) * permanent(Y) rtol = 1e-10
     @test_throws ArgumentError permanent(randn(4, 4); backend = be, method = :multiset)
     @test_throws ArgumentError permanent(big.(randn(4, 4)); backend = be)
     # A backend without Float64 (as Metal) refuses floats but still takes exact input.
@@ -1646,6 +1672,15 @@ end
         @test permanent_minors(Matrix{S}(Diagonal(d)))[5, 5] ≈ 1 rtol = 8eps(Float32)
         d[5] = 0
     end
+    # Float64: products across blocks are redone in BigFloat when one leaves the range.
+    for d in ([1e-200, 1e-200, 1e200, 1e200, 1.0], [1e200, 1e200, 1e-200, 1e-200, 1.0]), S in (Float64, ComplexF64)
+        M = Matrix{S}(Diagonal(d)); M[1, 5] = 2
+        D = permanent_minors(M)
+        @test D isa Matrix{S}
+        @test D ≈ convert(Matrix{S}, permanent_minors(big.(M))) rtol = 1e-13
+        @test D[5, 5] ≈ 1 rtol = 1e-13
+    end
+    @test all(isnan, diag(permanent_minors(Matrix(Diagonal([NaN, 1.0, 1.0]))))[2:3])
     Cq = Complex.(rand(rng, -3:3, 4, 4) .// 2, rand(rng, -3:3, 4, 4) .// 3)
     @test permanent_minors(Cq) == ref_minors(Cq)
     # Columns on scales 2^±40 apart: equilibration keeps full accuracy.

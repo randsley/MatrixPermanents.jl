@@ -197,6 +197,9 @@ permanents of the components' submatrices (rectangular ones included; columns ou
 every component are never used). `:auto` finds the components by union–find. It
 computes each factor separately, in `BigInt` for integer inputs, so a huge factor
 cannot overflow when another factor is zero, and range-checks the product once.
+`Float16` and `Float32` factors are multiplied in `Float64`. If a factor or a partial
+product leaves the range of `Float64`, the factors are multiplied again with their binary
+exponents kept apart, so the product overflows or underflows only if the permanent does.
 
 ### Fine Dulmage–Mendelsohn decomposition (square matrices)
 
