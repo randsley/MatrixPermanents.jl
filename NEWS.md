@@ -1,5 +1,17 @@
 # News
 
+## Unreleased
+
+### Fixed
+
+* **`logpermanent` of badly scaled non-negative matrices.** For floating-point matrices whose
+  entries differ widely in size, such as `I + λA` with a large `λ` and a sparse `A`,
+  cancellation could cost most or all of the digits: for 8 × 8 examples the logarithm was
+  wrong by up to 1.6·10⁻⁶ at `λ = 10⁶` and by 4 at `λ = 10⁹`. Such blocks are now balanced
+  first by exact powers of two taken from Sinkhorn scaling, and the error stays below 10⁻¹²
+  in the tests. The exact blocks of `permanent_estimate` benefit too. Well-scaled matrices
+  give the same digits as before. `permanent` itself is unchanged.
+
 ## v0.2.1
 
 ### New

@@ -201,3 +201,13 @@ const SIS_BP_TAIL = 12
 # most this many rows is made dense for the cost model and, if cheap enough, an exact
 # value (2048² Float64 entries: 32 MiB); a larger block is only estimated.
 const SPARSE_PLAN_MAX = 2048
+
+# `logpermanent` balances a non-negative floating-point block (`_balance`) when its nonzero
+# entries differ by more than BALANCE_MIN_RATIO and the scale factors found, as powers of
+# two, spread over at least BALANCE_MIN_SPREAD exponents. The Sinkhorn iteration only has
+# to be right to the nearest power of two, so its tolerance is loose; stopping at the
+# iteration limit costs accuracy, never correctness.
+const BALANCE_MIN_RATIO = 32
+const BALANCE_MIN_SPREAD = 3
+const BALANCE_TOL = 1e-2
+const BALANCE_MAXITER = 2_000

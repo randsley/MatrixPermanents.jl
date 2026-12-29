@@ -1569,6 +1569,27 @@ end
         @test logpermanent(A; threads = true) === logpermanent(A; threads = false)
     end
     # Element types without a logarithm.
+    # Badly scaled non-negative matrices against exact arithmetic. Without balancing the
+    # errors reached 1.6e-6 at λ = 1e6 and 4.0 at λ = 1e9.
+    for λ in (1e3, 1e6, 1e9, 1e12), seed in 1:25
+        rng = Xoshiro(seed)
+        A = λ .* (rand(rng, 8, 8) .< 0.4)
+        foreach(i -> A[i, i] = 1, 1:8)
+        t = logpermanent(Rational{BigInt}.(A))[1]
+        @test logpermanent(A)[1] ≈ t atol = 1e-12
+        @test logpermanent(A; method = :ryser)[1] ≈ t atol = 1e-12
+        W = exp10.(20 .* (2 .* rand(rng, 6, 6) .- 1))
+        @test logpermanent(W)[1] ≈ logpermanent(Rational{BigInt}.(W))[1] atol = 1e-12
+    end
+    W32 = Float32[1 1f6 0; 0 1 1f6; 1f6 0 1]                  # 1 + 1e18
+    @test logpermanent(W32)[1] ≈ 18log(10) rtol = 1e-6
+    # Exact scaling; well-scaled, signed and rectangular matrices are left alone.
+    let A = [1.0 1e9 0; 0 1 1e9; 1 1 1], (B, k) = MatrixPermanents._balance(A)
+        @test permanent(BigFloat.(B)) * big(2.0)^k == permanent(BigFloat.(A))
+        for X in (rand(Xoshiro(1), 5, 5) .+ 0.5, -A, A[1:2, :], zeros(3, 3), [1e9 1; 0 0])
+            @test MatrixPermanents._balance(X) === (X, 0)
+        end
+    end
     @test_throws ArgumentError logpermanent(Z8.([1 2; 3 4]))
     @test_throws ArgumentError logpermanent([1 2; 3 4]; method = :laplace)
 end
