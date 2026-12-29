@@ -8,9 +8,7 @@
 #   S·2^e with its rows scaled by powers of two so that nothing can overflow
 #   (`_field_parts` with `_range_scale`); the logarithms of the blocks are added. A block
 #   whose scaled value underflows is recomputed in BigFloat, whose exponent range is
-#   practically unbounded. A non-negative block that is badly scaled is balanced first
-#   (`_balance`): its permanent is a sum of positive products, but the inclusion–exclusion
-#   formulas subtract terms that can exceed it by many orders of magnitude.
+#   practically unbounded.
 
 """
     logpermanent(A::AbstractMatrix; method = :auto, threads = true) -> (logabs, sign)
@@ -32,12 +30,9 @@ This reaches permanents far beyond the range of the element type: `permanent` of
 * **Floating point**: the matrix is split into blocks as `permanent` splits it, and the
   logarithms of the blocks are added. Each block is computed with its rows scaled by
   powers of two, exactly, so that no term or partial sum can overflow. The digits are
-  those `permanent` would compute (the scaling changes exponents only), except for a
-  square non-negative block in `Float64` or narrower whose entries differ widely in size:
-  its rows and columns are then balanced, again by powers of two, so that the result
-  keeps its accuracy where `permanent` can lose it to cancellation. A block whose scaled
-  value underflows is recomputed in `BigFloat`. `logabs` is `Float64` (`BigFloat` for
-  `BigFloat` input).
+  those `permanent` would compute (the scaling changes exponents only). A block whose
+  scaled value underflows is recomputed in `BigFloat`. `logabs` is `Float64`
+  (`BigFloat` for `BigFloat` input).
 
 `method` and `threads` are as for [`permanent`](@ref); the decomposition into blocks is
 part of `:auto`. Other element types (a ring such as ℤ/8ℤ, or a semiring) have no
@@ -132,51 +127,18 @@ _unit(z::Complex) = z / abs(z)
 
 # One block in floating point: S·2^e with the rows range-scaled; recomputed in BigFloat
 # if S underflows (zero or subnormal) in a machine type.
-function _logfield(A0::Matrix{T}, method::Symbol, threads::Bool) where {T}
+function _logfield(A::Matrix{T}, method::Symbol, threads::Bool) where {T}
     C = _compute_type(T)
     L = real(C)
-    A, k = _balance(C === T ? A0 : convert(Matrix{C}, A0))
     S, e = _field_parts(A, method, threads, true)
     if C <: Union{Base.IEEEFloat, Complex{<:Base.IEEEFloat}} && isfinite(S) &&
        (iszero(S) || abs(S) < floatmin(L))
         Sb, eb = _field_parts(convert(Matrix{_big_type(C)}, A), method, threads, true)
         lb, sb = _log_sign(Sb)
-        return L(lb + (eb + k) * log(big(2))), C(sb)
+        return L(lb + eb * log(big(2))), C(sb)
     end
     l, s = _log_sign(S)
-    return l + (e + k) * log(L(2)), s
-end
-
-# A badly scaled non-negative square matrix, balanced: `(B, k)` with per(A) = 2^k·per(B),
-# where B is A with rows and columns multiplied by the powers of two nearest to its
-# Sinkhorn scale factors. B is within a factor 2 per row and column of doubly stochastic,
-# so per(B) is not small against the terms of the inclusion–exclusion formulas. The
-# scaling is exact (an entry that underflows is negligible in per(B)), and equal rows or
-# columns stay equal. Entries on no perfect matching contribute nothing and are dropped.
-# Matrices that need no balancing are returned as they are, so their digits do not change.
-_balance(A::Matrix) = (A, 0)
-function _balance(A::Matrix{T}) where {T <: Base.IEEEFloat}
-    n = size(A, 1)
-    (n == size(A, 2) && n >= 2) || return A, 0
-    lo, hi = T(Inf), zero(T)
-    for x in A
-        (isfinite(x) && x >= 0) || return A, 0
-        iszero(x) || (lo = min(lo, x); hi = max(hi, x))
-    end
-    hi / BALANCE_MIN_RATIO > lo || return A, 0
-    s = _nonnegative_support(A, "logpermanent")
-    s.matched || return A, 0
-    logr, logc, _, _ = _sinkhorn(s, BALANCE_TOL, BALANCE_MAXITER)
-    r = round.(Int, logr ./ log(2))
-    c = round.(Int, logc ./ log(2))
-    spread(t) = maximum(t) - minimum(t)
-    max(spread(r), spread(c)) >= BALANCE_MIN_SPREAD || return A, 0
-    B = zeros(T, n, n)
-    for e in eachindex(s.col)
-        i, j = s.row[e], s.col[e]
-        B[i, j] = _ldexp(A[i, j], r[i] + c[j])
-    end
-    return B, -(sum(r) + sum(c))
+    return l + e * log(L(2)), s
 end
 
 _big_type(::Type{<:Real}) = BigFloat

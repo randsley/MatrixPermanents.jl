@@ -544,12 +544,24 @@ relative errors of random 18×18 `Float64` permanents with column scales spread 
 | without scaling | 4e-13 | 3e-11 | 1e-5 | 6e8 | 2e40 |
 | with scaling | 4e-13 | 9e-13 | 3e-13 | 1e-12 | 1e-11 |
 
-Sparse matrices can still lose digits. Balancing stops once every sum lies within a
+Sparse matrices with signed or complex entries can still lose digits. Balancing stops once every sum lies within a
 factor of 2 of 1, and a nearly decomposable matrix can meet that while far from doubly
 stochastic, so entries that should be of order 1 stay near ``10^{-17}``. Of 300 random
 8×8 matrices with 30 % nonzeros plus the diagonal and columns ``2^{\pm 40}`` apart, 10
 were computed with a relative error above ``10^{-8}`` (163 before balancing); at
 ``n = 14``, none of 40. For such matrices, compare against `BigFloat`.
+
+Real non-negative matrices are balanced more closely when they need it. A matrix such as
+``I + λA`` with a large ``λ`` can have rows and columns of equal size and still be close to
+one whose permanent is zero; its permanent is then far below the terms that the formulas
+subtract. Once the columns of a non-negative matrix sum to 1, a zero permanent forces
+``\sum_i (r_i - 1)^2 \ge 1/n`` for the row sums ``r_i``
+[LinialSamorodnitskyWigderson2000](@cite). So if the entries differ widely in size and two
+sweeps don't bring that sum below ``1/2n``, Sinkhorn's iteration is run in full, as in
+`sinkhorn` below, and the matrix is scaled by the powers of two nearest to its factors.
+Over 8000 random non-negative matrices of up to 8 rows, dense and sparse, with entries
+spread over up to 16 orders of magnitude (zero permanents left out), the largest relative error fell from ``8 \cdot
+10^{-7}`` to ``4 \cdot 10^{-15}``.
 
 Rectangular matrices (``m < n``) can only have their rows scaled, which does not change
 the rounding: a column factor would weight the assignments that use that column. For

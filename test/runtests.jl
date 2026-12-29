@@ -1578,11 +1578,20 @@ end
         t = logpermanent(Rational{BigInt}.(A))[1]
         @test logpermanent(A)[1] ≈ t atol = 1e-12
         @test logpermanent(A; method = :ryser)[1] ≈ t atol = 1e-12
+        for method in (:auto, :glynn, :ryser)
+            @test log(permanent(A; method)) ≈ t atol = 1e-12
+        end
         W = exp10.(20 .* (2 .* rand(rng, 6, 6) .- 1))
         @test logpermanent(W)[1] ≈ logpermanent(Rational{BigInt}.(W))[1] atol = 1e-12
+        @test permanent(W) ≈ Float64(permanent(Rational{BigInt}.(W))) rtol = 1e-12
     end
     W32 = Float32[1 1f6 0; 0 1 1f6; 1f6 0 1]                  # 1 + 1e18
     @test logpermanent(W32)[1] ≈ 18log(10) rtol = 1e-6
+    # One tiny entry in a dense matrix does no harm: left alone, with the same digits.
+    let A = rand(Xoshiro(3), 8, 8) .+ 0.1
+        A[2, 3] = 1e-9
+        @test MatrixPermanents._balance(A) === (A, 0)
+    end
     # Exact scaling; well-scaled, signed and rectangular matrices are left alone.
     let A = [1.0 1e9 0; 0 1 1e9; 1 1 1], (B, k) = MatrixPermanents._balance(A)
         @test permanent(BigFloat.(B)) * big(2.0)^k == permanent(BigFloat.(A))

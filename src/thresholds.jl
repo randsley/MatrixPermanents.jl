@@ -202,11 +202,13 @@ const SIS_BP_TAIL = 12
 # value (2048² Float64 entries: 32 MiB); a larger block is only estimated.
 const SPARSE_PLAN_MAX = 2048
 
-# `logpermanent` balances a non-negative floating-point block (`_balance`) when its nonzero
-# entries differ by more than BALANCE_MIN_RATIO and the scale factors found, as powers of
-# two, spread over at least BALANCE_MIN_SPREAD exponents. The Sinkhorn iteration only has
-# to be right to the nearest power of two, so its tolerance is loose; stopping at the
-# iteration limit costs accuracy, never correctness.
+# A non-negative floating-point matrix is balanced (`_balance`) before the subset-sum
+# methods when its nonzero entries differ by more than BALANCE_MIN_RATIO, two sweeps leave it
+# far from doubly stochastic (`_near_doubly_stochastic`), and the scale factors found, as
+# powers of two, spread over at least BALANCE_MIN_SPREAD exponents. The iteration only has to
+# be right to the nearest power of two, so its tolerance is loose; stopping at the limit
+# costs accuracy only. Largest error of log per(I + λA), 8 × 8, 40 % nonzeros, 60 matrices,
+# without balancing: 1.4e-10 at λ = 1e3, 2.3e-5 at 1e6; with it, below 1e-13.
 const BALANCE_MIN_RATIO = 32
 const BALANCE_MIN_SPREAD = 3
 const BALANCE_TOL = 1e-2

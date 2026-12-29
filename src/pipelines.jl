@@ -377,6 +377,75 @@ _absexp(x) = exponent(_absmax(x))
 _absexp(x::Float64) = Int((reinterpret(UInt64, x) >> 52) & 0x7ff) - 1023
 _absexp(z::ComplexF64) = max(_absexp(real(z)), _absexp(imag(z)))
 
+# A non-negative permanent is a sum of positive products, but the subset-sum formulas
+# subtract terms that can exceed it by many orders of magnitude, even when every row and
+# column has entries of the same largest size, as in I + λA with a large λ. `_balance!`
+# does not see that: it stops as soon as each sum is within a factor 2 of 1.
+#
+# A badly scaled non-negative square matrix, balanced: `(B, k)` with per(A) = 2^k·per(B),
+# where B is A with rows and columns multiplied by the powers of two nearest to its
+# Sinkhorn scale factors. B is within a factor 2 per row and column of doubly stochastic,
+# so per(B) is not small against the terms of the inclusion–exclusion formulas. The
+# scaling is exact (an entry that underflows is negligible in per(B)), and equal rows or
+# columns stay equal. Entries on no perfect matching contribute nothing and are dropped.
+# Matrices that need no balancing are returned as they are, so their digits do not change.
+_balance(A::Matrix) = (A, 0)
+function _balance(A::Matrix{T}) where {T <: Base.IEEEFloat}
+    n = size(A, 1)
+    (n == size(A, 2) && n >= 2) || return A, 0
+    lo, hi = T(Inf), zero(T)
+    for x in A
+        (isfinite(x) && x >= 0) || return A, 0
+        iszero(x) || (lo = min(lo, x); hi = max(hi, x))
+    end
+    hi / BALANCE_MIN_RATIO > lo || return A, 0
+    _near_doubly_stochastic(A) && return A, 0
+    s = _nonnegative_support(A, "permanent")
+    s.matched || return A, 0
+    logr, logc, _, _ = _sinkhorn(s, BALANCE_TOL, BALANCE_MAXITER)
+    r = round.(Int, logr ./ log(2))
+    c = round.(Int, logc ./ log(2))
+    spread(t) = maximum(t) - minimum(t)
+    max(spread(r), spread(c)) >= BALANCE_MIN_SPREAD || return A, 0
+    B = zeros(T, n, n)
+    for e in eachindex(s.col)
+        i, j = s.row[e], s.col[e]
+        B[i, j] = _ldexp(A[i, j], r[i] + c[j])
+    end
+    return B, -(sum(r) + sum(c))
+end
+
+# Whether two sweeps of Sinkhorn's iteration bring a non-negative A close to doubly
+# stochastic. Once the columns sum to 1, a zero permanent forces Σ (row sum - 1)² ≥ 1/n
+# (Linial, Samorodnitsky & Wigderson 2000), so a sum well below that means that the
+# permanent is not small, whatever the sizes of single entries, and the ordinary
+# equilibration is enough. Overflow or a zero sum gives NaN or Inf, hence `false`.
+function _near_doubly_stochastic(A::Matrix{T}) where {T <: Base.IEEEFloat}
+    n = size(A, 1)
+    r, c = ones(T, n), ones(T, n)               # A[i, j] * c[j] / r[i] is the scaled matrix
+    dev = T(Inf)
+    @inbounds for sweep in 1:3
+        dev = zero(T)
+        for i in 1:n
+            t = zero(T)
+            for j in 1:n
+                t += A[i, j] * c[j]
+            end
+            dev += (t / r[i] - 1)^2             # after two sweeps, the columns sum to 1
+            r[i] = t
+        end
+        sweep == 3 && break
+        for j in 1:n
+            t = zero(T)
+            for i in 1:n
+                t += A[i, j] / r[i]
+            end
+            c[j] = 1 / t
+        end
+    end
+    return dev < 1 / (2n)
+end
+
 """
     _equilibrate(A) -> (B, e)
 
@@ -386,11 +455,14 @@ it), and `e` with per(A) = 2^e · per(B). Returns `(A, 0)` unchanged when the co
 exponents, after scaling each row's largest |entry| into [1, 2), span at most
 EQUILIBRATE_MIN_SPREAD bits, where scaling gains nothing, and when an entry is not
 finite or a row or column is zero (the methods handle those). Exponents are compared as
-integers: exponent(x·2^k) = exponent(x) + k.
+integers: exponent(x·2^k) = exponent(x) + k. A real non-negative matrix that is badly scaled
+is balanced more closely, by `_balance`.
 """
 function _equilibrate(A::Matrix{T}) where {T}
     n = size(A, 1)
     all(isfinite, A) || return A, 0
+    B, k = _balance(A)
+    B === A || return B, k
     r = Vector{Int}(undef, n)
     @inbounds for i in 1:n
         r[i] = _row_exponent(A, i, n)
@@ -477,6 +549,8 @@ end
 # with the same rule as `_equilibrate` but without allocating when nothing is scaled.
 function _glynn_small_equilibrated(A::Matrix{<:Union{Float64, ComplexF64}})
     n = size(A, 1)
+    B, k = _balance(A)
+    B === A || return _ldexp(_glynn_small(B), k)
     r = ntuple(i -> i <= n ? _row_exponent(A, i, n) : 0, Val(8))
     any(e -> e == typemin(Int) || e >= 1024, r) && return _glynn_small(A)   # zero row, Inf/NaN
     lo, hi = typemax(Int), typemin(Int)
