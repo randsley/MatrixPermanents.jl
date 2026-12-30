@@ -23,8 +23,8 @@ authors:
 repository-code: "https://github.com/randsley/MatrixPermanents.jl"
 url: "https://randsley.github.io/MatrixPermanents.jl/stable/"
 license: MIT
-version: 0.2.2
-date-released: "2026-12-29"
+version: 0.2.3
+date-released: "2026-12-30"
 doi: 10.5281/zenodo.24972524
 identifiers:
   - type: doi
