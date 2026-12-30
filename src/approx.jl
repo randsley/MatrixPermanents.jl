@@ -333,32 +333,72 @@ end
 # [p 1-p; 1-p p] has them). So `res` is the larger of the deviation of the sums and the
 # change that an undamped sweep of the messages makes to a belief, to first order
 # β(1-β)(|Δlog a| + |Δlog b|).
-function _bethe_bp(s::_Support, lB::Vector{Float64}, active_row, active_col,
+#
+# Sweeps need very many steps when pairs are nearly separate and nearly balanced. After
+# `BETHE_ATTEMPTS[1][1]` of them the iteration is therefore accelerated, on a copy of the
+# messages (`_bethe_accelerate!`). An accelerated result is only a candidate, see
+# `_bethe_confirmed`; if it is refused the sweeps go on from where they were. If those do
+# not converge either, the result of the smallest certified gap is returned. `it` counts all
+# sweeps, those of refused attempts included.
+function _bethe_bp(s::_Support, lB::Vector{Float64}, logr, logc, active_row, active_col,
                    tol::Real, maxiter::Integer, damping::Real)
     ne = length(lB)
     lam = zeros(ne)                       # log a
     lbm = zeros(ne)                       # log b
     β = Vector{Float64}(undef, ne)
+    _beliefs!(β, s, lB, lam, lbm, active_row)
+    it = 0
+    res = Inf
+    best = (Inf, β, lam, lbm, Inf)        # of the refused results: gap, state, `res`
+    for (sweeps, memory) in BETHE_ATTEMPTS
+        k, res = _bethe_sweeps!(β, lam, lbm, s, lB, active_row, active_col, tol,
+                                min(sweeps, maxiter - it), damping)
+        it += k
+        (res <= tol || it >= maxiter) && return β, lam, lbm, it, res
+        β2, lam2, lbm2 = copy(β), copy(lam), copy(lbm)
+        it += _bethe_accelerate!(β2, lam2, lbm2, s, lB, active_row, active_col, tol,
+                                 min(BETHE_ACCELERATED, maxiter - it), memory)
+        k, res2, gap2, ok = _bethe_confirmed(β2, lam2, lbm2, s, lB, logr, logc, active_row,
+                                   active_col, tol, maxiter - it)
+        it += k
+        ok && return β2, lam2, lbm2, it, res2
+        # A refused result with res2 <= tol is not kept: it is no solution but looks like one.
+        res2 > tol && gap2 < best[1] && (best = (gap2, β2, lam2, lbm2, res2))
+    end
+    if it < maxiter
+        k, res = _bethe_sweeps!(β, lam, lbm, s, lB, active_row, active_col, tol,
+                                maxiter - it, damping)
+        it += k
+    end
+    if res > tol && best[1] < Inf
+        gap = _polished_gap(β, lam, lbm, s, lB, logr, logc, active_row, active_col)
+        best[1] < gap && return best[2], best[3], best[4], it, best[5]
+    end
+    return β, lam, lbm, it, res
+end
+
+# The certified gap of β once it is made doubly stochastic.
+function _polished_gap(β, lam, lbm, s::_Support, lB, logr, logc, active_row, active_col)
+    polished = copy(β)
+    _polish!(s, polished)
+    return _bethe_gap(s, polished, lB, lam, lbm, logr, logc, active_row, active_col)
+end
+
+# Damped sweeps until `res <= tol`, at most `maxiter`. Returns their number and `res`.
+function _bethe_sweeps!(β, lam, lbm, s::_Support, lB, active_row, active_col, tol::Real,
+                        maxiter::Integer, damping::Real)
     oldlam = similar(lam)
     oldlbm = similar(lbm)
     res = Inf
     it = 0
-    _beliefs!(β, s, lB, lam, lbm, active_row)
     while it < maxiter
         it += 1
         copyto!(oldlam, lam)
         copyto!(oldlbm, lbm)
-        for i in 1:s.n
-            active_row[i] || continue
-            _exclusive_update!(lam, _rowedges(s, i), e -> lB[e] + lbm[e], damping)
-        end
-        for j in 1:s.n
-            active_col[j] || continue
-            _exclusive_update!(lbm, _coledges(s, j), e -> lB[e] + lam[e], damping)
-        end
+        _bethe_sweep!(lam, lbm, s, lB, active_row, active_col, damping)
         _beliefs!(β, s, lB, lam, lbm, active_row)
         change = 0.0
-        for e in 1:ne
+        for e in eachindex(β)
             active_row[s.row[e]] || continue
             change = max(change, β[e] * (1 - β[e]) *
                                  (abs(lam[e] - oldlam[e]) + abs(lbm[e] - oldlbm[e])))
@@ -366,7 +406,157 @@ function _bethe_bp(s::_Support, lB::Vector{Float64}, active_row, active_col,
         res = max(_ds_residual(s, β), change / (1 - damping))
         res <= tol && break
     end
-    return β, lam, lbm, it, res
+    return it, res
+end
+
+function _bethe_sweep!(lam, lbm, s::_Support, lB, active_row, active_col, damping::Real)
+    for i in 1:s.n
+        active_row[i] || continue
+        _exclusive_update!(lam, _rowedges(s, i), e -> lB[e] + lbm[e], damping)
+    end
+    for j in 1:s.n
+        active_col[j] || continue
+        _exclusive_update!(lbm, _coledges(s, j), e -> lB[e] + lam[e], damping)
+    end
+    return nothing
+end
+
+# Sweeps before each accelerated attempt, and the number of steps it extrapolates from.
+const BETHE_ATTEMPTS = ((300, 40), (1_000, 20))
+const BETHE_ACCELERATED = 1_000              # sweeps of one attempt
+const BETHE_CONFIRM = 20                     # sweeps that must leave its result alone
+const BETHE_CONFIRM_GAP = 1e-5               # largest certified gap of its result
+
+# Anderson acceleration of the undamped sweep x ↦ G(x), x = log b: from the last `memory`
+# differences ΔX of x and ΔF of f = G(x) - x, the next x is G(x) - (ΔX + ΔF) γ, where γ
+# minimises Σ_e w_e (f - ΔF γ)_e². The weight w = β(1-β) is what a change of a message does
+# to its belief. Returns the number of sweeps, and leaves the last ones' messages.
+function _bethe_accelerate!(β, lam, lbm, s::_Support, lB, active_row, active_col, tol::Real,
+                            maxiter::Integer, memory::Int)
+    ne = length(lB)
+    x = copy(lbm)
+    f, w, xold, fold = zeros(ne), zeros(ne), zeros(ne), zeros(ne)
+    DX = [zeros(ne) for _ in 1:memory]
+    DF = [zeros(ne) for _ in 1:memory]
+    G = zeros(memory, memory)
+    γ = zeros(memory)
+    held = 0
+    previous = Inf
+    for it in 1:maxiter
+        copyto!(lbm, x)
+        _bethe_sweep!(lam, lbm, s, lB, active_row, active_col, 0.0)
+        _beliefs!(β, s, lB, lam, lbm, active_row)
+        change = size_f = 0.0
+        for e in 1:ne
+            f[e] = lbm[e] - x[e]
+            w[e] = β[e] * (1 - β[e])
+            change = max(change, w[e] * abs(f[e]))
+            size_f += w[e] * f[e]^2
+        end
+        isfinite(size_f) || return it
+        change <= tol / 10 && _ds_residual(s, β) <= tol && return it
+        if size_f > 9 * previous
+            held = 0                         # the extrapolation misled: forget the history
+        elseif it > 1
+            held += 1
+            j = mod1(held, memory)
+            for e in 1:ne
+                DX[j][e] = x[e] - xold[e]
+                DF[j][e] = f[e] - fold[e]
+            end
+        end
+        previous = size_f
+        copyto!(xold, x)
+        copyto!(fold, f)
+        copyto!(x, lbm)
+        q = min(held, memory)
+        for u in 1:q
+            for v in 1:u
+                G[u, v] = _dot3(w, DF[u], DF[v])
+            end
+            γ[u] = _dot3(w, DF[u], f)
+        end
+        if _solve_scaled!(γ, G, q)
+            for u in 1:q, e in 1:ne
+                x[e] -= γ[u] * (DX[u][e] + DF[u][e])
+            end
+            for e in 1:ne
+                x[e] = clamp(x[e], lbm[e] - 20, lbm[e] + 20)
+            end
+        else
+            held = 0
+        end
+    end
+    return maxiter
+end
+
+function _dot3(w, x, y)
+    t = 0.0
+    @inbounds @simd for i in eachindex(w, x, y)
+        t += w[i] * x[i] * y[i]
+    end
+    return t
+end
+
+# Solves G[1:q, 1:q] z = γ[1:q] in place by Cholesky's method, for a positive semidefinite G
+# given by its lower triangle, scaled to a unit diagonal and with 1e-10 added to that.
+# `false` if it fails. (The package does not depend on LinearAlgebra.)
+function _solve_scaled!(γ::Vector{Float64}, G::Matrix{Float64}, q::Int)
+    d = [sqrt(max(G[u, u], 1e-300)) for u in 1:q]
+    for u in 1:q
+        for v in 1:u
+            t = G[u, v] / (d[u] * d[v]) + (u == v ? 1e-10 : 0.0)
+            for k in 1:(v - 1)
+                t -= G[u, k] * G[v, k]
+            end
+            if u == v
+                t > 0 || return false
+                G[u, u] = sqrt(t)
+            else
+                G[u, v] = t / G[v, v]
+            end
+        end
+    end
+    for u in 1:q
+        t = γ[u] / d[u]
+        for k in 1:(u - 1)
+            t -= G[u, k] * γ[k]
+        end
+        γ[u] = t / G[u, u]
+    end
+    for u in q:-1:1
+        t = γ[u]
+        for k in (u + 1):q
+            t -= G[k, u] * γ[k]
+        end
+        γ[u] = t / G[u, u]
+    end
+    for u in 1:q
+        γ[u] /= d[u]
+    end
+    return all(u -> isfinite(γ[u]), 1:q)
+end
+
+# Accelerated steps can also end where β(1-β) vanishes: at any permutation, right or wrong.
+# So plain sweeps must leave the result alone, and its certified gap must be small. Returns
+# the number of sweeps, their `res`, the gap, and whether the result is accepted.
+function _bethe_confirmed(β, lam, lbm, s::_Support, lB, logr, logc, active_row, active_col,
+                          tol::Real, maxiter::Integer)
+    if maxiter < BETHE_CONFIRM || !all(isfinite, lam) || !all(isfinite, lbm)
+        return 0, Inf, Inf, false
+    end
+    before = copy(β)
+    res = Inf
+    for _ in 1:BETHE_CONFIRM
+        _, res = _bethe_sweeps!(β, lam, lbm, s, lB, active_row, active_col, tol, 1, 0.0)
+    end
+    moved = 0.0
+    for e in eachindex(β)
+        moved = max(moved, abs(β[e] - before[e]))
+    end
+    gap = _polished_gap(β, lam, lbm, s, lB, logr, logc, active_row, active_col)
+    ok = res <= tol && moved <= BETHE_CONFIRM * tol && gap <= BETHE_CONFIRM_GAP
+    return BETHE_CONFIRM, res, gap, ok
 end
 
 # msg[e] ← damping·msg[e] + (1 - damping)·(-log Σ_{f≠e} exp(x_f)) for the edges `es`.
@@ -562,7 +752,9 @@ and then belief propagation is run to its fixed point, in the log domain and ove
 nonzero entries only (`O(nnz)` per sweep), with the given `damping` of the messages.
 It stops when the row and column sums of the beliefs are within `tol` of 1 and a sweep
 changes no belief by more than about `tol`; where convergence is slow, the remaining error
-of a belief can be many times larger than `tol`.
+of a belief can be many times larger than `tol`. If that takes more than 300 sweeps, the
+iteration is accelerated (Anderson), and an accelerated result is used only if further
+sweeps leave it as it is and its `gap` is at most `1e-5`. `maxiter` limits all sweeps together.
 The result is deterministic and runs on one thread. A `SparseMatrixCSC` (with
 SparseArrays loaded) is read through its stored entries, in memory proportional to its
 nonzeros, and `beliefs` is then a `SparseMatrixCSC`; the values are those of
@@ -621,7 +813,8 @@ function _bethe_edges(s::_Support, tol::Real, maxiter::Integer, damping::Real)
     lB = [s.la[e] + logr[s.row[e]] + logc[s.col[e]] for e in eachindex(s.la)]
     active_row = [length(s.blocks[s.rowblock[i]][1]) > 1 for i in 1:n]
     active_col = [length(s.blocks[s.colblock[j]][1]) > 1 for j in 1:n]
-    β, lam, lbm, it, res = _bethe_bp(s, lB, active_row, active_col, tol, maxiter, damping)
+    β, lam, lbm, it, res = _bethe_bp(s, lB, logr, logc, active_row, active_col, tol,
+                                     maxiter, damping)
     polished = _polish!(s, β)
     F = _bethe_objective(s, β)
     girths = _block_girths(s)

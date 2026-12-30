@@ -668,7 +668,14 @@ in the log domain with damped messages, ``O(\mathrm{nnz})`` per sweep. At a fixe
 ``\beta`` is doubly stochastic and ``\partial F/\partial\beta_{ij} = \lambda_i + \mu_j``,
 the optimality condition. The converse fails (every block ``[p, 1-p;\, 1-p, p]`` is doubly
 stochastic), so the iteration stops only when, besides unit row and column sums, a sweep
-no longer changes the beliefs. The beliefs are then made doubly stochastic to rounding by a
+no longer changes the beliefs. Sweeps can need thousands of steps when pairs of rows and columns
+are nearly separate and nearly balanced. After 300 sweeps the undamped iteration
+``x \mapsto G(x)`` of ``x = \log b`` is therefore accelerated by Anderson's method: the next
+``x`` is ``G(x)`` corrected by the combination of up to 40 earlier steps that minimises the
+change, weighted by ``\beta_{ij}(1-\beta_{ij})``, which is what a change of a message does to
+its belief. That weight vanishes at every permutation, right or wrong, so an accelerated result is
+only a candidate: 20 further sweeps must leave it alone, and its gap (below) must be at
+most ``10^{-5}``. Otherwise the sweeps go on from where they were. The beliefs are then made doubly stochastic to rounding by a
 final Sinkhorn pass, and
 
 * ``F(\beta)`` is a certified lower bound on ``\log\operatorname{per}(A)``;

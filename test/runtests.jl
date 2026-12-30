@@ -1817,6 +1817,41 @@ end
     A = [1 1-1e-7 1e-9; 1-1e-7 1 1e-9; 1e-9 1e-9 1]
     b = bethe_permanent(A; maxiter = 50)
     @test !b.converged && b.loglower <= log(permanent(A)) <= b.logupper
+    # Slow cases are accelerated. The sweeps alone (v0.2.3) did not converge on the last of
+    # these in 10,000, and needed 4,361 on the second.
+    slow(n, w, t) = [abs(i - j) <= w ? exp(t * sin(7.0 * i * j + i)) : 0.0 for i in 1:n, j in 1:n]
+    for (n, t) in ((12, 8), (60, 5), (60, 8))
+        A = slow(n, 4, t)
+        b = bethe_permanent(A)
+        @test b.converged && 300 < b.iterations < 1_000 && b.gap < 1e-6
+        @test ds_residual(b.beliefs) <= 1e-10
+        @test b.loglower <= logpermanent(A)[1] <= b.logupper
+        @test Matrix(bethe_permanent(sparse(A)).beliefs) == b.beliefs
+        plain = bethe_permanent(A; maxiter = 300)          # not yet accelerated
+        @test !plain.converged && plain.iterations == 300
+        for m in (301, 310, 330)                           # stops anywhere, with a valid bracket
+            b = bethe_permanent(A; maxiter = m)
+            @test b.iterations <= m && b.loglower <= logpermanent(A)[1] <= b.logupper
+        end
+    end
+    # At a wrong permutation a sweep changes no belief, and the sums are 1. The certificate
+    # refuses it. The maximum is the identity, with logs of the messages of the same size.
+    let s = MP._nonnegative_support([1 0.7; 0.7 1], "test"), on = trues(2)
+        for (x, right) in ((30.0, true), (-30.0, false))
+            m = [s.row[e] == s.col[e] ? x : -x for e in eachindex(s.la)]
+            β = MP._beliefs!(zeros(4), s, s.la, m, m, on)
+            _, res, gap, ok = MP._bethe_confirmed(β, copy(m), copy(m), s, s.la, zeros(2), zeros(2),
+                                                  on, on, 1e-10, 100)
+            @test res <= 1e-10 && ok == right && (gap < 1e-9) == right
+        end
+    end
+    # The small least-squares solver of the acceleration.
+    X = randn(Xoshiro(1), 9, 5)
+    G, y = X' * X, X[1, :]
+    z = copy(y)
+    @test MP._solve_scaled!(z, copy(G), 5)
+    @test G * z ≈ y rtol = 1e-6
+    @test !MP._solve_scaled!([1.0, 1.0], [1.0 0; 2 1], 2)          # not positive semidefinite
     # Exact cases: one perfect matching, or none; empty and 1×1.
     T = [1 2 0 0; 0 3 4 0; 0 0 5 6; 0 0 0 7]
     @test permanent_bounds(T) == (log(105), log(105)) || all(permanent_bounds(T) .≈ log(105))

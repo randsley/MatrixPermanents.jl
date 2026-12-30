@@ -1,5 +1,17 @@
 # News
 
+## Unreleased
+
+### Improved
+
+* **`bethe_permanent` converges on many matrices where it used to give up.** Matrices with
+  nearly separate, nearly balanced pairs could need more than the 10,000 sweeps allowed. After
+  300 sweeps the iteration is now accelerated, and the result is checked before it is used. On
+  2,850 synthetic matrices of 20 and 100 rows, 3 did not converge, instead of 47. Results that
+  took at most 300 sweeps are the same to the last bit; others can change within the
+  accuracy of the iteration (4·10⁻⁸ at most in those tests). `permanent_bounds` and `permanent_estimate`
+  use the same iteration.
+
 ## v0.2.3
 
 ### Fixed
