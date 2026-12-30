@@ -329,17 +329,25 @@ end
 # C_j = Σ_l B_lj a_lj, so β is doubly stochastic, and ∂F/∂β_ij = log a_ij - log β_ij -
 # log(1-β_ij) - 2 = (log R_i - logr_i - 1) + (log C_j - logc_j - 1): the stationarity
 # condition of the concave F on the doubly stochastic matrices (Vontobel 2013).
+# The converse fails: row and column sums of 1 do not make a fixed point (every block
+# [p 1-p; 1-p p] has them). So `res` is the larger of the deviation of the sums and the
+# change that an undamped sweep of the messages makes to a belief, to first order
+# β(1-β)(|Δlog a| + |Δlog b|).
 function _bethe_bp(s::_Support, lB::Vector{Float64}, active_row, active_col,
                    tol::Real, maxiter::Integer, damping::Real)
     ne = length(lB)
     lam = zeros(ne)                       # log a
     lbm = zeros(ne)                       # log b
     β = Vector{Float64}(undef, ne)
+    oldlam = similar(lam)
+    oldlbm = similar(lbm)
     res = Inf
     it = 0
     _beliefs!(β, s, lB, lam, lbm, active_row)
     while it < maxiter
         it += 1
+        copyto!(oldlam, lam)
+        copyto!(oldlbm, lbm)
         for i in 1:s.n
             active_row[i] || continue
             _exclusive_update!(lam, _rowedges(s, i), e -> lB[e] + lbm[e], damping)
@@ -349,7 +357,13 @@ function _bethe_bp(s::_Support, lB::Vector{Float64}, active_row, active_col,
             _exclusive_update!(lbm, _coledges(s, j), e -> lB[e] + lam[e], damping)
         end
         _beliefs!(β, s, lB, lam, lbm, active_row)
-        res = _ds_residual(s, β)
+        change = 0.0
+        for e in 1:ne
+            active_row[s.row[e]] || continue
+            change = max(change, β[e] * (1 - β[e]) *
+                                 (abs(lam[e] - oldlam[e]) + abs(lbm[e] - oldlbm[e])))
+        end
+        res = max(_ds_residual(s, β), change / (1 - damping))
         res <= tol && break
     end
     return β, lam, lbm, it, res
@@ -357,7 +371,8 @@ end
 
 # msg[e] ← damping·msg[e] + (1 - damping)·(-log Σ_{f≠e} exp(x_f)) for the edges `es`.
 # The sum without e is the total minus e's term, except for a term above half the total
-# (at most one), whose complement is summed directly to avoid cancellation.
+# (at most one), whose complement is summed directly, relative to its own largest term:
+# no cancellation, and no underflow when e's term dwarfs the others.
 function _exclusive_update!(msg::Vector{Float64}, es, x::F, damping::Real) where {F}
     m = -Inf
     for e in es
@@ -369,14 +384,7 @@ function _exclusive_update!(msg::Vector{Float64}, es, x::F, damping::Real) where
     end
     for e in es
         te = exp(x(e) - m)
-        rest = tot - te
-        if te > tot / 2
-            rest = 0.0
-            for f in es
-                f == e || (rest += exp(x(f) - m))
-            end
-        end
-        new = -(m + log(rest))
+        new = te > tot / 2 ? -_lse(f -> f == e ? -Inf : x(f), es) : -(m + log(tot - te))
         msg[e] = damping * msg[e] + (1 - damping) * new
     end
     return msg
@@ -401,14 +409,17 @@ end
 # ⟨g, β⟩ = Σλ + Σμ - Σ_e β_e (λ_i + μ_j - g_e). So the gap is at most
 # Σ_e β_e (λ_i + μ_j - g_e). μ comes from the BP messages (exact at a fixed point) and
 # λ_i = max_j (g_ij - μ_j); likewise with the roles swapped, and the smaller is used.
+# A belief can round to 0 or 1, so log β is then taken from the messages, and log(1-β)
+# of a belief above 1/2 from the other beliefs of its row, which sum to 1-β.
 function _bethe_gap(s::_Support, β, lB, lam, lbm, logr, logc, active_row, active_col)
     ne = length(β)
     g = zeros(ne)
+    lβ = [β[e] > 0 ? log(β[e]) : lB[e] + lam[e] + lbm[e] for e in 1:ne]
     for e in 1:ne
         active_row[s.row[e]] || continue
-        b = β[e]
-        (0 < b < 1) || return Inf
-        g[e] = s.la[e] - log(b) - log1p(-b) - 2
+        l1m = β[e] <= 0.5 ? log1p(-β[e]) :
+              _lse(f -> f == e ? -Inf : lβ[f], _rowedges(s, s.row[e]))
+        g[e] = s.la[e] - lβ[e] - l1m - 2
         isfinite(g[e]) || return Inf
     end
     n = s.n
@@ -509,8 +520,9 @@ The result of [`bethe_permanent`](@ref). Fields:
   (sparse for sparse input; the
   approximate marginals: the probability that a random perfect matching, weighted by
   its product of entries, uses each entry);
-* `iterations`, `residual` (largest deviation of a row or column sum of the beliefs
-  from 1 before the final polishing), `converged` (`residual <= tol`);
+* `iterations`, `residual` (at the last sweep, the larger of two numbers: the largest
+  deviation of a row or column sum of the beliefs from 1, before the final polishing,
+  and the largest change of a belief), `converged` (`residual <= tol`);
 * `loglower`, `logupper`: a certified bracket `loglower ≤ log per(A) ≤ logupper`;
 * `gap`: the certified bound on `log Bethe(A) - logbethe` used in `logupper`;
 * `girths`: the girth of each fully indecomposable block's support (`typemax(Int)` for
@@ -548,6 +560,9 @@ The entries on no perfect matching are removed and the matrix is split into its 
 indecomposable blocks (as `permanent` does); each block is balanced by Sinkhorn scaling
 and then belief propagation is run to its fixed point, in the log domain and over the
 nonzero entries only (`O(nnz)` per sweep), with the given `damping` of the messages.
+It stops when the row and column sums of the beliefs are within `tol` of 1 and a sweep
+changes no belief by more than about `tol`; where convergence is slow, the remaining error
+of a belief can be many times larger than `tol`.
 The result is deterministic and runs on one thread. A `SparseMatrixCSC` (with
 SparseArrays loaded) is read through its stored entries, in memory proportional to its
 nonzeros, and `beliefs` is then a `SparseMatrixCSC`; the values are those of

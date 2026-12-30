@@ -1793,6 +1793,30 @@ end
     @test b.beliefs ≈ fill(1 / 6, 6, 6) && b.converged
     @test b.gap < 1e-9 && b.girths == [4]
     @test b.logbethe ≈ 36 * (1 / 6 * log(6) + 5 / 6 * log(5 / 6))
+    # Convergence means a fixed point, not only row and column sums of 1, which every
+    # block [p 1-p; 1-p p] has: v0.2.2 stopped at beliefs wrong by 0.023 on the first of
+    # these with e = 1e-6, and called them converged. Reference: the same iteration in
+    # 256-bit arithmetic, whose beliefs are the identity to 1e-40.
+    for e in (1e-3, 1e-6, 1e-9, 1e-200)
+        A = [1 0.7 e; 0.7 1 e; e e 1]
+        b = bethe_permanent(A)
+        @test b.converged && maximum(abs.(b.beliefs - I)) < 1e-8
+        @test abs(b.logbethe) < 1e-8 && b.gap < 1e-8          # log Bethe = 0
+        @test b.logbethe <= log(permanent(A)) <= b.logupper < Inf
+    end
+    # A maximum in the interior, from the same 256-bit iteration.
+    A = [1.0 0.97 0.052 0.067; 0.97 1.0 0.07 0.041; 0.014 0.087 1.0 0.95; 0.098 0.061 0.37 1.0]
+    b = bethe_permanent(A)
+    @test b.converged && b.gap < 1e-9
+    @test b.beliefs ≈ [0.8769130049648883 0.11876857876198911 0.0021544343098443275 0.0021639819632782806
+                       0.11909989821038576 0.8766658496424935 0.0029083981687626787 0.001325853978358114
+                       0.0003726752069162719 0.002319634348337308 0.9897018127667064 0.00760587767804004
+                       0.003614421617809688 0.0022459372471801335 0.005235354754686614 0.9889042863803236] atol = 1e-7   # v0.2.2: 5e-5
+    @test b.logbethe ≈ 0.0012290962374494302 atol = 1e-12
+    # Too few sweeps for a slow drift to the boundary: said so, and the bracket holds.
+    A = [1 1-1e-7 1e-9; 1-1e-7 1 1e-9; 1e-9 1e-9 1]
+    b = bethe_permanent(A; maxiter = 50)
+    @test !b.converged && b.loglower <= log(permanent(A)) <= b.logupper
     # Exact cases: one perfect matching, or none; empty and 1×1.
     T = [1 2 0 0; 0 3 4 0; 0 0 5 6; 0 0 0 7]
     @test permanent_bounds(T) == (log(105), log(105)) || all(permanent_bounds(T) .≈ log(105))

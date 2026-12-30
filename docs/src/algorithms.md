@@ -666,7 +666,9 @@ b_{ij} = \Bigl(\sum_{l\ne i} B_{lj} a_{lj}\Bigr)^{-1}, \quad
 
 in the log domain with damped messages, ``O(\mathrm{nnz})`` per sweep. At a fixed point
 ``\beta`` is doubly stochastic and ``\partial F/\partial\beta_{ij} = \lambda_i + \mu_j``,
-the optimality condition. The beliefs are then made doubly stochastic to rounding by a
+the optimality condition. The converse fails (every block ``[p, 1-p;\, 1-p, p]`` is doubly
+stochastic), so the iteration stops only when, besides unit row and column sums, a sweep
+no longer changes the beliefs. The beliefs are then made doubly stochastic to rounding by a
 final Sinkhorn pass, and
 
 * ``F(\beta)`` is a certified lower bound on ``\log\operatorname{per}(A)``;

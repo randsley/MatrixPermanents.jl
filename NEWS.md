@@ -1,5 +1,21 @@
 # News
 
+## Unreleased
+
+### Fixed
+
+* **`bethe_permanent` could stop too early and report `converged = true`.** It stopped as
+  soon as the rows and columns of the beliefs summed to 1, which does not make them a
+  solution: every 2 × 2 block `[p 1-p; 1-p p]` has such sums. On matrices with nearly
+  separate pairs the beliefs could be wrong: by 0.023 for
+  `[1 .7 1e-6; .7 1 1e-6; 1e-6 1e-6 1]`. The iteration now also requires that a sweep no
+  longer changes the beliefs, and `residual` includes that change. The bounds were valid
+  before, but could be looser than necessary. Some matrices need more sweeps than before,
+  and a few that were called converged no longer are. `permanent_bounds` and
+  `permanent_estimate` use the same iteration, so their bounds can change slightly.
+* **The certified upper bound of `bethe_permanent`** is no longer `Inf` when a belief
+  rounds to 0 or 1, and entries as small as 10⁻²⁰⁰ no longer make the result `NaN`.
+
 ## v0.2.2
 
 ### Fixed
