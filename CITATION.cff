@@ -42,6 +42,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.25759901
     description: "Version 0.2.2"
+  - type: doi
+    value: 10.5281/zenodo.25790494
+    description: "Version 0.2.3"
 keywords:
   - permanent
   - Julia
