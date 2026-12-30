@@ -116,8 +116,8 @@ If you use MatrixPermanents.jl in your work, please cite the preprint:
 }
 ```
 
-To cite a specific release of the software, use its Zenodo record: version 0.2.3 is
-[10.5281/zenodo.25790494](https://doi.org/10.5281/zenodo.25790494), and the concept DOI
+To cite a specific release of the software, use its Zenodo record: version 0.2.4 is
+[10.5281/zenodo.25810389](https://doi.org/10.5281/zenodo.25810389), and the concept DOI
 [10.5281/zenodo.24972524](https://doi.org/10.5281/zenodo.24972524) always resolves to the
 latest version.
 
