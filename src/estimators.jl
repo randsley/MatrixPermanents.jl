@@ -260,10 +260,23 @@ function _sis_whole(A::AbstractMatrix, nsamples, conf::Float64, seed64::UInt64,
     s = _support_from_entries(n, I, J, Float64[_logpos(x) for x in X], _is_sparse(A))
     n == 0 && return _exact_estimate(Float64, 0.0, 1.0)
     s.matched || return _exact_estimate(Float64, -Inf, 0.0)
-    # Each block is sampled from its entries converted to Float64.
+    parts = PermanentEstimate{Float64}[]
+    for (sb, x, bseed) in _sis_blocks(s, n, I, J, X, seed64)
+        push!(parts, sb === nothing ? _exact_block(Float64, fill(x, 1, 1), threads, marginals) :
+                     _sis_result(sb, nsamples, conf, bseed, threads, marginals, proposal))
+    end
+    M = !marginals ? nothing : s.sparse ? _assemble_marginals_sparse(n, s.blocks, parts) :
+        _assemble_marginals(n, s.blocks, parts)
+    return _combine_estimates(parts, conf, seed64, M)
+end
+
+# The blocks of the support `s` of the entries (I, J, X), as they are sampled: for each, its
+# own support from the entries converted to Float64 (`nothing` for a single entry), the
+# entry itself if single, and the seed of its random streams.
+function _sis_blocks(s::_Support, n::Int, I, J, X, seed64::UInt64)
     ptr, perm = _csr_order(n, I, J)
     nb = length(s.blocks)
-    parts = PermanentEstimate{Float64}[]
+    out = Tuple{Union{Nothing, _Support}, Float64, UInt64}[]
     loc = zeros(Int, n)
     for (k, (r, c)) in enumerate(s.blocks)
         for (q, j) in enumerate(c)
@@ -276,18 +289,15 @@ function _sis_whole(A::AbstractMatrix, nsamples, conf::Float64, seed64::UInt64,
             push!(bI, p); push!(bJ, loc[j]); push!(bV, Float64(X[perm[t]]))
         end
         if length(r) == 1
-            push!(parts, _exact_block(Float64, fill(bV[1], 1, 1), threads, marginals))
+            push!(out, (nothing, bV[1], seed64))
         else
             bseed = nb == 1 ? seed64 : last(_splitmix64(seed64 + UInt64(k)))
             sb = _support_from_entries(length(r), bI, bJ, Float64[_logpos(x) for x in bV],
                                        s.sparse)
-            push!(parts, _sis_result(sb, nsamples, conf, bseed, threads, marginals,
-                                     proposal))
+            push!(out, (sb, NaN, bseed))
         end
     end
-    M = !marginals ? nothing : s.sparse ? _assemble_marginals_sparse(n, s.blocks, parts) :
-        _assemble_marginals(n, s.blocks, parts)
-    return _combine_estimates(parts, conf, seed64, M)
+    return out
 end
 
 _nonnegative_real(A::AbstractMatrix) = eltype(A) <: Real && all(x -> x >= 0, A)

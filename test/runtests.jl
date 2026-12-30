@@ -2549,6 +2549,87 @@ end
     @test occursin("marginals", msg(() -> permanent_estimate(A4; method = :walk, marginals = true)))
 end
 
+@testset "sample_permutations" begin
+    msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
+    rng = Xoshiro(20261230)
+    draw(A; kw...) = (S = Tuple{Vector{Int}, Float64}[];
+                      r = sample_permutations((σ, l) -> push!(S, (copy(σ), l)), A; kw...); (r, S))
+    allperms(v) = isempty(v) ? [Int[]] : [[x; p] for x in v for p in allperms(filter(!=(x), v))]
+    weight(A, p) = prod(A[i, p[i]] for i in eachindex(p); init = 1.0)
+    # The same trajectories as permanent_estimate: the same estimate and marginals, on one
+    # block, for a number of samples that is not a multiple of the block length.
+    S24 = [abs(i - j) <= 2 || rand(rng) < 0.08 ? exp(randn(rng)) : 0.0 for i in 1:24, j in 1:24]
+    for proposal in (:sinkhorn, :bp)
+        r, S = draw(S24; nsamples = 700, seed = 5, proposal)
+        e = permanent_estimate(S24; method = :sis, nsamples = 700, seed = 5, proposal, marginals = true)
+        @test length(e.blocks) == 1
+        @test r.logvalue ≈ e.logvalue && r.logstderr ≈ e.logstderr && r.ess ≈ e.ess
+        @test (r.loglower, r.logupper, r.nsamples, r.seed) == (e.loglower, e.logupper, 700, 5)
+        P = zeros(24, 24)
+        for (σ, l) in S, i in 1:24
+            P[i, σ[i]] += exp(l - e.logvalue)
+        end
+        @test P ./ sum(exp(l - e.logvalue) for (_, l) in S) ≈ e.marginals
+    end
+    # Each weight is w(σ)/q(σ): a dense 5 × 5 block is finished exactly by :bp, so every
+    # weight is the permanent and σ has its exact distribution (χ² with 119 degrees of freedom).
+    A = rand(rng, 5, 5) .+ 0.2
+    r, S = draw(A; nsamples = 60_000, seed = 1)
+    @test all(l ≈ log(permanent(A)) for (_, l) in S) && r.ess ≈ 60_000
+    seen = Dict{Vector{Int}, Int}()
+    foreach(((σ, _),) -> seen[σ] = get(seen, σ, 0) + 1, S)
+    χ2 = sum((get(seen, p, 0) - w)^2 / w for p in allperms(1:5)
+             for w in (60_000 * weight(A, p) / permanent(A),))
+    @test abs(χ2 - 119) < 5 * sqrt(2 * 119)
+    # Three permuted blocks (3, 4 and 1 rows), with entries on no perfect matching: any
+    # function of the whole permutation, with both proposals.
+    M = zeros(8, 8)
+    M[1:3, 1:3] = rand(rng, 3, 3); M[4:7, 4:7] = rand(rng, 4, 4); M[8, 8] = 2.5; M[1:3, 4:8] .= 1
+    M = M[randperm(rng, 8), randperm(rng, 8)]
+    h(σ) = count(i -> σ[i] == i, 1:8) + 2.0 * (σ[1] < σ[5]) * σ[3]
+    exact = sum(h(p) * weight(M, p) for p in allperms(1:8))
+    for proposal in (:sinkhorn, :bp)
+        r, S = draw(M; nsamples = 20_000, seed = 3, proposal)
+        x = [h(σ) * exp(l) for (σ, l) in S]
+        m = sum(x) / 20_000
+        @test abs(m - exact) < 4 * sqrt(sum(abs2, x .- m) / 20_000^2)
+        @test all(isperm(σ) && weight(M, σ) > 0 for (σ, _) in S)
+        @test abs(r.logvalue - log(permanent(M))) < max(4 * r.logstderr, 1e-12)
+        @test r.loglower <= log(permanent(M)) <= r.logupper && r.status === :ok
+        @test r.estimate ≈ sum(exp(l) for (_, l) in S) / 20_000
+    end
+    # Failed trajectories are not passed on, but count in the mean.
+    F = Float64.([i == j || j == mod1(i + 1, 18) || rand(rng) < 0.12 for i in 1:18, j in 1:18])
+    r, S = draw(F; nsamples = 5000, seed = 1, proposal = :sinkhorn)
+    @test all(isfinite(l) for (_, l) in S) && r.estimate ≈ sum(exp(l) for (_, l) in S) / 5000
+    @test length(S) == round(Int, 5000 * MP._sis_estimate(MP._sis_graph(F), 5000, UInt64(1), false, false).pmatch)
+    # The same samples in the same order on any number of threads, and for sparse input.
+    a = draw(S24; nsamples = 1500, seed = 8)
+    b = draw(S24; nsamples = 1500, seed = 8, threads = false)
+    c = draw(sparse(S24); nsamples = 1500, seed = 8)
+    @test a[2] == b[2] == c[2] && a[1].logvalue === b[1].logvalue === c[1].logvalue
+    # `f` may change σ, and its errors reach the caller.
+    d = Vector{Int}[]
+    sample_permutations((σ, l) -> (push!(d, copy(σ)); fill!(σ, 0)), S24; nsamples = 1500, seed = 8)
+    @test d == first.(a[2])
+    @test_throws "stop here" sample_permutations((σ, l) -> error("stop here"), S24; seed = 1)
+    # No choice, no permutation, no rows; weights beyond the range of Float64.
+    r, S = draw([1 2 0; 0 3 4; 0 0 5]; nsamples = 3)
+    @test r.estimate ≈ 15 && r.loglower ≈ r.logupper ≈ log(15) && first.(S) == fill([1, 2, 3], 3)
+    r, S = draw([1 1 0; 1 1 0; 1 1 0])
+    @test r.estimate == 0 && isempty(S)
+    r, S = draw(zeros(0, 0); nsamples = 2)
+    @test r.estimate == 1 && S == fill((Int[], 0.0), 2)
+    r, S = draw(fill(1e200, 6, 6); nsamples = 100, seed = 1)
+    @test r.logvalue ≈ 6 * log(1e200) + log(720) && r.estimate == Inf && all(l ≈ r.logvalue for (_, l) in S)
+    # Refusals.
+    none(σ, l) = nothing
+    @test occursin("non-negative", msg(() -> sample_permutations(none, [1.0 -1; 1 1])))
+    @test occursin("square", msg(() -> sample_permutations(none, ones(2, 3))))
+    @test occursin("at least 2", msg(() -> sample_permutations(none, ones(2, 2); nsamples = 1)))
+    @test occursin("unknown proposal", msg(() -> sample_permutations(none, ones(2, 2); proposal = :nope)))
+end
+
 @testset "hafnian, loop hafnian and permanental polynomial" begin
     rng = Xoshiro(20261215)
     msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
@@ -2684,7 +2765,13 @@ end
     @inferred permanent_estimate(rand(5, 5); method = :bethe)
     @test_call permanent_estimate(rand(5, 5); method = :sis, nsamples = 100, marginals = true)
     @inferred permanent_estimate(rand(5, 5); method = :sis, nsamples = 100, marginals = true)
+    count_fixed(σ, l) = (count(i -> σ[i] == i, eachindex(σ)); nothing)
+    @test_call sample_permutations(count_fixed, rand(5, 5); nsamples = 100)
+    @inferred sample_permutations(count_fixed, rand(5, 5); nsamples = 100)
     g = MP._sis_graph(rand(Xoshiro(1), 8, 8))
+    part = [MP._SamplePart(g, collect(1:8), collect(1:8), UInt64(1))]
+    @test_opt target_modules = (MatrixPermanents,) MP._sample_permutations(
+        count_fixed, part, zeros(Int, 8), 0.0, 0.0, 1.0, 100, UInt64(1), false)
     @test_opt target_modules = (MatrixPermanents,) MP._sis_block(g, UInt64(1), 1, 10, zeros(length(g.w)))
     @test_opt target_modules = (MatrixPermanents,) MP._sis_estimate(g, 100, UInt64(1), false, true)
     gb = MP._sis_graph([abs(i - j) <= 2 ? 1.0 + i / j : 0.0 for i in 1:20, j in 1:20]; bp = true)

@@ -1,5 +1,14 @@
 # News
 
+## Unreleased
+
+### Added
+
+* **`sample_permutations(f, A)`** calls `f(σ, logw)` for each weighted permutation that
+  sequential importance sampling draws, so that any average over the permutations can be
+  estimated, not only the permanent and the edge marginals. `f` is called for one sample at
+  a time, in an order that does not depend on the number of threads.
+
 ## v0.2.4
 
 ### Improved

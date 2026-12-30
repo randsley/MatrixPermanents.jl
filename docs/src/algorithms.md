@@ -823,6 +823,11 @@ of 256 on independent streams, reduced in a fixed order, so results do not depen
 the number of threads. Estimating each block separately avoids the weight dispersion
 that whole-matrix trajectories accumulate across blocks.
 
+[`sample_permutations`](@ref) hands the same trajectories to a function of the caller's,
+one permutation and log weight at a time. There a sample must be a permutation of the whole
+matrix, so its weight is the product of the blocks' weights, and the dispersion that
+separate estimates avoid does accumulate. Its `ess` and `logstderr` are those of the products.
+
 **Belief-propagation proposals** (`proposal = :bp`, the choice of `:auto`) follow
 [ChenLiu2026](@citet) (a preprint). Sinkhorn scaling ignores the coupling around
 cycles. On a weighted 6-cycle whose two matchings weigh 2 and 10, it gives the heavier

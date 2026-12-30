@@ -40,6 +40,7 @@ shows what `permanent` would do with a matrix, without computing the permanent, 
 | keep a large sparse matrix sparse | `using SparseArrays`, then pass a `SparseMatrixCSC` to `permanent_bounds`, `bethe_permanent`, `MatrixPermanents.sinkhorn`, `MatrixPermanents.dominance` or `permanent_estimate`: memory proportional to the nonzeros, sparse `beliefs`, `S` and `marginals` |
 | estimate the permanent of a large sparse non-negative matrix | `permanent_estimate(A; method = :sis, nsamples = 10^5)`: unbiased sequential importance sampling, with effective sample size and a certified bracket |
 | estimate edge marginals a_ij per(A_ij)/per(A) of a non-negative matrix | `permanent_estimate(A; method = :sis, marginals = true).marginals` |
+| estimate anything else about the weighted permutations (covariances, cycle lengths, …) | `sample_permutations(f, A)`: calls `f(σ, logw)` for each sampled permutation and its log weight |
 | estimate any square permanent with an additive guarantee | `permanent_estimate(A; nsamples = 10^7)` (Gurvits): estimate, standard error and a guaranteed bound |
 | see whether the walk estimator applies | `MatrixPermanents.dominance(A).mu` (the walk needs ``\mu > 1``, `:auto` ``\mu \ge 1.25``), or `MatrixPermanents.plan(A).regime` |
 | make an estimate reproducible | `permanent_estimate(A; seed = 1)`; the result is the same on any number of threads |
@@ -72,6 +73,7 @@ MatrixPermanents.BethePermanent
 MatrixPermanents.sinkhorn
 permanent_estimate
 MatrixPermanents.PermanentEstimate
+sample_permutations
 hafnian
 loop_hafnian
 permanental_polynomial
