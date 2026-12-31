@@ -1,6 +1,6 @@
 # News
 
-## Unreleased
+## v0.2.5
 
 ### Added
 
