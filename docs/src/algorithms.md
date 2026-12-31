@@ -842,9 +842,13 @@ f_e = (1 + S_e a_e b_e)^{-(1-\gamma_e)/2}.
 ```
 
 Its positive fixed points minimise a convex fractional Bethe free energy (their
-Theorem 3.2). ``\gamma_e = 1`` gives standard Bethe belief propagation.
-``\gamma_e \in \{3/4, 1/2\}`` is chosen on edges in many 4-cycles, from the return
-probability of a 4-step non-backtracking walk (their eq. (5)).
+Theorem 3.2). ``\gamma_e \in \{3/4, 1/2\}`` is chosen on edges in many 4-cycles, from the
+return probability of a 4-step non-backtracking walk (their eq. (5)). On the other edges they
+use ``\gamma_e = 1``, standard Bethe belief propagation, and we use ``15/16``. With
+``\gamma = 1`` the messages can collapse onto a single permutation, on matrices such as
+``I + A`` with a sparse ``A`` whose entries are below 1. Its beliefs are then 0 and 1, far
+from the marginals. The other permutations are drawn too rarely and carry huge weights when
+they are, so most estimates are too low, and neither `logstderr` nor `ess` shows it.
 
 - **Root.** The messages are iterated with damping to a fixed point (up to 600 or 800
   sweeps).
@@ -852,7 +856,7 @@ probability of a 4-step non-backtracking walk (their eq. (5)).
   column with probability
   ``q = (1-\varepsilon)\,\hat p + \varepsilon\, S_e/\sum S``, where
   ``\hat p \propto S_e b_e f_e`` (``S_e a_e f_e`` for a column pivot) and
-  ``\varepsilon = 0.005``. The defensive term gives every active entry a positive
+  ``\varepsilon = 0.05`` (theirs is 0.005). The defensive term gives every active entry a positive
   probability whatever the messages, so the estimator stays unbiased.
 - **Repair.** After the pair is removed, the messages are relaxed outward from the
   vertices that lost an edge, in FIFO order. A neighbour is queued when an edge's
@@ -864,8 +868,14 @@ probability of a 4-step non-backtracking walk (their eq. (5)).
   essential. On a small residual such as a single 4-cycle, belief propagation with
   ``\gamma = 1`` drives its beliefs to 0 and 1, and the weights acquire a heavy tail.
 
+Both departures were chosen by the variance of the weights, measured on samples of the exact
+distribution or, for more than 18 rows, of a re-weighted reference sample. On 18-row matrices
+``I + A/2``, the worst ``\mathbb{E}[w^2]/Z^2`` had been 850. On 100-row 3-regular and grid
+blocks, where ``\gamma = 1`` works, the change multiplies it by about 2 to 2.5.
+
 A trajectory costs more than with Sinkhorn proposals, but the effective sample size is
-far larger on sparse and weighted blocks. On blocks of 100 to 300 rows that are
+far larger on sparse and weighted blocks. The figures that follow were measured with the
+settings of the paper, before these two changes. On blocks of 100 to 300 rows that are
 banded, cyclic, 3-regular or grid-shaped, ESS per second rose by 2× to 70×. On
 3-regular and banded blocks, the Sinkhorn estimate fell several standard errors below
 the value. In those cases its ESS was 1 to 14 out of 2000. Blocks of up to 12 rows are

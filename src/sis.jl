@@ -35,8 +35,12 @@
 # f_e = t_e^(-(1-γ_e)/2),
 #     a_ij = f_ij / Σ_{k≠j} S_ik b_ik f_ik,   b_ij = f_ij / Σ_{l≠i} S_lj a_lj f_lj,
 # whose positive fixed points are the minimisers of a convex fractional Bethe free
-# energy (their Theorem 3.2), with beliefs β_e = S_e a_e b_e / t_e. γ_e ∈ {1, 3/4, 1/2}
-# (code 0, 1, 2) is chosen per edge from its four-cycle score (their eq. (5)).
+# energy (their Theorem 3.2), with beliefs β_e = S_e a_e b_e / t_e. γ_e ∈ {15/16, 3/4, 1/2}
+# (code 3, 1, 2) is chosen per edge from its four-cycle score (their eq. (5)). They use 1
+# (code 0) where we use 15/16: with γ = 1 the messages can collapse onto one permutation,
+# giving beliefs 0 and 1 far from the marginals, on matrices such as I + A with a sparse
+# A < 1. The other permutations are then drawn by the defensive term alone, too rarely:
+# estimates come out low, with a standard error and ess that do not show it.
 struct _SISBP
     gam::Vector{UInt8}
     a0::Vector{Float64}                # root messages
@@ -105,7 +109,7 @@ end
 # non-backtracking walk leaving along e = (i, j) returns to it after 4 steps, each step
 # from y (entered from x) to z ≠ x with probability S_yz / Σ_{z'≠x} S_yz'. It is 1 on
 # an isolated 4-cycle and 0 on edges in no 4-cycle. With h = min(1, √G4): γ = 1/2 if
-# h ≥ 0.75, 3/4 if h ≥ 0.25, else 1.
+# h ≥ 0.75, 3/4 if h ≥ 0.25, else 15/16.
 function _sis_gamma(g::_SISGraph)
     n = g.n
     R = zeros(n); C = zeros(n)
@@ -138,7 +142,7 @@ function _sis_gamma(g::_SISGraph)
                 end
             end
             h = min(1.0, sqrt(G4))
-            gam[e] = h >= 0.75 ? 0x02 : h >= 0.25 ? 0x01 : 0x00
+            gam[e] = h >= 0.75 ? 0x02 : h >= 0.25 ? 0x01 : 0x03
         end
         for e in g.rptr[i]:(g.rptr[i + 1] - 1)
             rowval[g.ecol[e]] = 0.0
@@ -147,8 +151,15 @@ function _sis_gamma(g::_SISGraph)
     return gam
 end
 
-# f_e = t^(-(1-γ)/2) for γ = 1, 3/4, 1/2, by square roots.
-@inline _bp_f(t::Float64, c::UInt8) = c == 0x00 ? 1.0 : c == 0x01 ? 1 / sqrt(sqrt(sqrt(t))) : 1 / sqrt(sqrt(t))
+# f_e = t^(-(1-γ)/2) for γ = 1, 3/4, 1/2, 15/16 (codes 0 to 3), by square roots.
+@inline function _bp_f(t::Float64, c::UInt8)
+    c == 0x00 && return 1.0
+    q = sqrt(sqrt(t))
+    c == 0x02 && return 1 / q
+    q = sqrt(q)
+    c == 0x01 && return 1 / q
+    return 1 / sqrt(sqrt(q))
+end
 @inline _bp_clip(x::Float64) = clamp(x, SIS_BP_CLIP_LO, SIS_BP_CLIP_HI)
 
 # Update the messages on the side of vertex x (row: a, column: b) from the other side's

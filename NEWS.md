@@ -9,6 +9,17 @@
   estimated, not only the permanent and the edge marginals. `f` is called for one sample at
   a time, in an order that does not depend on the number of threads.
 
+### Fixed
+
+* **Sampling with `proposal = :bp` could give estimates that were too low, without a warning.**
+  This is what `method = :auto` uses. On sparse matrices close to the identity, such as
+  `I + A/2`, belief propagation could settle on a single permutation and almost never draw the
+  others. On one 16 × 16 matrix the log-permanent came out 0.105 too low with a reported
+  standard error of 0.016, and a marginal was wrong by 0.07. The proposals now use a fractional
+  exponent of 15/16 instead of 1, and a safety term of 5 % instead of 0.5 %. Sampled results
+  for a given `seed` change. On some regular 0/1 matrices more samples are needed than before
+  for the same accuracy, about twice as many. `:sinkhorn` is unchanged.
+
 ## v0.2.4
 
 ### Improved

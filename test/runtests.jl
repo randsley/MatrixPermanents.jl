@@ -2411,16 +2411,17 @@ end
     sc = [g.w[e] * bp.b0[e] * MP._bp_f(1 + g.w[e] * bp.a0[e] * bp.b0[e], 0x01) for e in g.rptr[1]:(g.rptr[2] - 1)]
     @test sc[2] / sum(sc) ≈ 1 / (1 + 5^(-4 / 3)) rtol = 1e-4
     @test sc[2] / sum(sc) ≈ 0.8952792878385298 rtol = 1e-6
-    # Four-cycle scores: none on the 6-cycle (γ = 1), an isolated 4-cycle gets γ = 1/2.
-    @test all(iszero, MP._sis_graph(C6; bp = true).bp.gam)
+    # Four-cycle scores: none on the 6-cycle (γ = 15/16), an isolated 4-cycle gets γ = 1/2.
+    @test all(==(0x03), MP._sis_graph(C6; bp = true).bp.gam)
+    @test [MP._bp_f(3.0, UInt8(c)) for c in 0:3] ≈ 3.0 .^ (-(1 .- [1, 3/4, 1/2, 15/16]) ./ 2)
     @test all(==(0x02), MP._sis_graph(rand(rng, 2, 2) .+ 0.1; bp = true).bp.gam)
     # With every γ = 1 the root beliefs are the Bethe beliefs.
     A = rand(rng, 10, 10)
-    g = MP._sis_graph(A; bp = true)
-    @test all(iszero, g.bp.gam)
+    g = MP._sis_graph(A)
+    bp = MP._sis_bp_root(g, zeros(UInt8, length(g.w)))
     β = zeros(10, 10)
     for e in eachindex(g.w)
-        t = g.w[e] * g.bp.a0[e] * g.bp.b0[e]
+        t = g.w[e] * bp.a0[e] * bp.b0[e]
         β[g.erow[e], g.ecol[e]] = t / (1 + t)
     end
     @test maximum(abs.(β .- bethe_permanent(A).beliefs)) < 1e-4
@@ -2445,6 +2446,23 @@ end
     m̄ = sum(ests) / length(ests)
     sd = sqrt(sum((ests .- m̄) .^ 2) / (length(ests) - 1))
     @test abs(m̄ - 1) < 4 * sd / sqrt(length(ests))
+    # I + A/2 with a sparse A: with γ = 1 the root beliefs are the identity, where the exact
+    # marginals of the diagonal are 0.73 to 0.86, and the estimates came out up to 10 % low.
+    rng3 = Xoshiro(3)
+    A = [i != j && (rand(rng3) < 0.2 || j == mod1(i + 1, 16)) ? rand(rng3) : 0.0 for i in 1:16, j in 1:16]
+    M = I + A / 2
+    g = MP._sis_graph(M)
+    collapsed = MP._sis_bp_root(g, zeros(UInt8, length(g.w)))
+    chosen = MP._sis_graph(M; bp = true).bp
+    top(bp) = maximum(t / (1 + t) for t in g.w .* bp.a0 .* bp.b0)
+    @test top(collapsed) > 0.9999 && top(chosen) < 0.98
+    lm = logpermanent(M)[1]
+    X = MP._exact_marginals(M)
+    for seed in 1:20
+        r = permanent_estimate(M; method = :sis, proposal = :bp, nsamples = 5000, seed, marginals = true)
+        @test abs(r.logvalue - lm) < 4 * r.logstderr && r.logstderr < 0.02
+        @test maximum(abs.(r.marginals .- X)) < 0.05
+    end
     # Marginals against the exact ones.
     r = permanent_estimate(S; method = :sis, proposal = :bp, nsamples = 4000, seed = 3,
                            marginals = true)

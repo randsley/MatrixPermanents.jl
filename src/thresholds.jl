@@ -188,8 +188,10 @@ const NP_LEAKAGES = (0.05, 0.1, 0.25, 0.5, Inf)
 
 # permanent_estimate(method = :sis, proposal = :bp): Chen & Liu's defaults (arXiv:
 # 2612.17129, eq. (1), Algorithm 2 and Appendix B.1): defensive mixture weight, relative
-# message change that propagates a repair, message clipping, root tolerance.
-const SIS_BP_DEFENSIVE = 0.005
+# message change that propagates a repair, message clipping, root tolerance. Except the
+# mixture weight, theirs being 0.005: a permutation that the messages exclude by mistake is
+# drawn through it alone, with a weight up to 1/0.005 larger at each such step.
+const SIS_BP_DEFENSIVE = 0.05
 const SIS_BP_TAU = 0.05
 const SIS_BP_CLIP_LO = exp(-35.0)
 const SIS_BP_CLIP_HI = exp(35.0)
